@@ -295,10 +295,13 @@ export function getFaixaCalendarDate(faixa: string, refDate: Date): { dateLabel:
 }
 
 // Helper para calcular a faixa de prazo (SLA) para Venda (PREVENTREGA) e Abastecimento (DTPEDIDO)
-// Regra: Para Venda, Sábado e Domingo NÃO entram como dia útil; se o prazo cair no Sábado ou Domingo, é classificado como "Erro"
+// Regra: Para Venda (e ABA Vendas: RET, LEN, RLE), Sábado e Domingo NÃO entram como dia útil; se o prazo cair no Sábado ou Domingo, é classificado como "Erro"
 export function getPrazoFaixa(row: any, isAba: boolean, refDate: Date): string {
+  const cod = String(row?.codmodal || row?.CODMODAL || row?.calc_codmodal || '').trim().toUpperCase()
+  const isAbaVendas = cod === 'RET' || cod === 'LEN' || cod === 'RLE'
+  const isAbaEffective = isAba && !isAbaVendas
   const msPerDay = 1000 * 60 * 60 * 24
-  if (isAba) {
+  if (isAbaEffective) {
     // Para Abastecimento: usa DTPEDIDO (Aging do pedido)
     const dt = parseDateOnly(row.dtpedido || row.DTPEDIDO)
     if (!dt) return 'D+'
@@ -313,7 +316,7 @@ export function getPrazoFaixa(row: any, isAba: boolean, refDate: Date): string {
     if (diffDays === 7) return 'D7'
     return 'D+'
   } else {
-    // Para Venda: usa PREVENTREGA considerando apenas DIAS ÚTEIS (sem Sábado e Domingo)
+    // Para Venda (e ABA Vendas: RET, LEN, RLE): usa PREVENTREGA considerando apenas DIAS ÚTEIS (sem Sábado e Domingo)
     const dt = parseDateOnly(row.preventrega || row.PREVENTREGA || row.data_entrega_prevista || row.DATA_ENTREGA_PREVISTA || row.prazo_entrega || row.PRAZO_ENTREGA)
     if (!dt) return 'D+'
 
@@ -1051,8 +1054,11 @@ export const PcpJsMartinsPage: React.FC = () => {
     } catch { }
   }, [planViewMode])
 
-  // Flag que identifica se o filtro ativo está exclusivamente em Abastecimento
+  // Flag que identifica se o filtro ativo está exclusivamente em Abastecimento (excluindo ABA VENDAS)
   const isAbaFiltered = useMemo(() => {
+    if (planFilterCodModais.length > 0 && planFilterCodModais.every(c => c === 'RET' || c === 'LEN' || c === 'RLE')) {
+      return false
+    }
     if (planFilterTipoModal.length > 0 && planFilterTipoModal.includes('Abastecimento') && !planFilterTipoModal.includes('Venda') && !planFilterTipoModal.includes('Tranfs')) {
       return true
     }
@@ -1060,7 +1066,7 @@ export const PcpJsMartinsPage: React.FC = () => {
       return true
     }
     return false
-  }, [planFilterTipoModal, planFilterModalidades])
+  }, [planFilterTipoModal, planFilterModalidades, planFilterCodModais])
 
   // Alternância de visualização do painel lateral direito: 'linha' (Por Linha & Itens) | 'datas' (Dt. Pedido x Prev. Entrega) | 'visao3' (Painel Operacional) | 'agingModal' (Aging x Modalidade)
   const [planRightTab, setPlanRightTab] = useState<'linha' | 'datas' | 'visao3' | 'agingModal'>(() => {
@@ -3596,7 +3602,8 @@ export const PcpJsMartinsPage: React.FC = () => {
         const enrichedBase = allRows.map((r: any) => {
           const cod = String(r.codmodal || r.CODMODAL || '').trim().toUpperCase()
           const modalidade = modalMap[cod] || String(r.descricaomodal || r.DESCRICAOMODAL || '-')
-          const isAba = modalidade.trim().toUpperCase() === 'ABA'
+          const isAbaVendas = cod === 'RET' || cod === 'LEN' || cod === 'RLE'
+          const isAba = modalidade.trim().toUpperCase() === 'ABA' && !isAbaVendas
 
           const rawRota = String(r.descricaorota || r.DESCRICAOROTA || '').trim()
           const rawCep = r.cep_entrega || r.CEP_ENTREGA
@@ -3606,8 +3613,8 @@ export const PcpJsMartinsPage: React.FC = () => {
           const filEntregaKey = String(r.filentrega || r.FILENTREGA || '').trim().toUpperCase()
           const rotaKey = resolvedRota.trim().toUpperCase()
 
-          if (isAba) {
-            // Se modalidade for ABA (Abastecimento), prioridade máxima para FILENTREGA no cadastro (ex: 1349 -> 1349-Limoeiro QUI)
+          if (isAba || isAbaVendas) {
+            // Se modalidade for ABA (Abastecimento) ou ABA Vendas (RET, LEN, RLE), prioridade máxima para FILENTREGA no cadastro (ex: 1349 -> 1349-Limoeiro QUI)
             rotaInfo = findRotaInfo(filEntregaKey) || findRotaInfo(rotaKey) || { destino: '-', regiao: '-' }
           } else {
             // Se for VENDA (PRO, Rodoviário, Courier) ou outras, prioridade máxima para a ROTA cadastrada (ex: 994-EC1 CE LIMOEIRO DO NORTE -> LIMOEIRO DO NORTE)
@@ -4045,11 +4052,14 @@ export const PcpJsMartinsPage: React.FC = () => {
           modData.valorTotal += row.calc_vltotal
           modData.pesoTotal += row.calc_peso
 
+          const itemCodUpper = String(row.calc_codmodal || row.codmodal || row.CODMODAL || '').trim().toUpperCase()
+          const isAbaVendasItem = itemCodUpper === 'RET' || itemCodUpper === 'LEN' || itemCodUpper === 'RLE'
+
           modData.itens.push({
             modalidade: mod,
             linha: String(row.calc_linha || row.linha || row.LINHA || '-'),
             codmodal: formatItemCode(row.codmodal || row.CODMODAL || '-'),
-            preventrega: String(row.preventrega || row.PREVENTREGA || (row.calc_tipo_modal === 'Abastecimento' ? (row.dtpedido || row.DTPEDIDO) : '') || ''),
+            preventrega: String(row.preventrega || row.PREVENTREGA || ((row.calc_tipo_modal === 'Abastecimento' && !isAbaVendasItem) ? (row.dtpedido || row.DTPEDIDO) : '') || ''),
             prazo: row.calc_prazo,
             numlote: formatItemCode(row.numlote || row.NUMLOTE || '-'),
             statusOperacao: st,
