@@ -710,14 +710,15 @@ export const PcpJsMartinsPage: React.FC = () => {
     return map
   }, [modalParams])
 
-  // Função auxiliar para prioridade e ordenação dos modais: Rodoviário (1) -> Courrier (2) -> ABA (3) -> Outros (4)
+  // Função auxiliar para prioridade e ordenação dos modais: Rodoviário (1) -> Courrier (2) -> ABA Vendas (3) -> ABA (4) -> Outros (5)
   const getCodModalGroupPriority = (cod: string, modalidade?: string): number => {
     const c = (cod || '').trim().toUpperCase()
     const m = ((modalidade || modalMap[c]) || '').trim().toUpperCase()
     if (m.includes('RODO') || c === 'RD1' || c === 'PRO' || c === 'TRA' || c === 'ROM' || c === 'RBL' || c === 'RBK') return 1
     if (m.includes('COUR') || m.includes('SEDEX') || m.includes('RDP') || c === 'CD0' || c === 'COU' || c === 'COP' || c === 'CSE' || c === 'COG' || c === 'DEN' || c === 'ESE' || c === 'CBK' || c === 'DTZ') return 2
-    if (m.includes('ABA') || c === 'LEN' || c === 'PRF' || c === 'PRM' || c === 'RET' || c === 'RLE' || c === 'SOA' || c === 'EAL' || c === 'SPO' || c === 'ABR' || c === 'INA' || c === 'POF' || c === 'ATV') return 3
-    return 4
+    if (c === 'RET' || c === 'LEN' || c === 'RLE') return 3
+    if (m.includes('ABA') || c === 'PRF' || c === 'PRM' || c === 'SOA' || c === 'EAL' || c === 'SPO' || c === 'ABR' || c === 'INA' || c === 'POF' || c === 'ATV' || c === 'DIN' || c === 'DIP' || c === 'REG' || c === 'TEL') return 4
+    return 5
   }
 
   const rotaMap = useMemo(() => {
@@ -3750,10 +3751,11 @@ export const PcpJsMartinsPage: React.FC = () => {
           return a.cod.localeCompare(b.cod)
         })
 
-        // Agrupamento dos modais para a barra de segmentação: Rodoviário, Courrier, ABA e Outros
-        const groupedCodModais: { name: string; key: 'rodo' | 'courrier' | 'aba' | 'outros'; items: typeof availableCodModais }[] = [
+        // Agrupamento dos modais para a barra de segmentação: Rodoviário, Courrier, ABA Vendas, ABA e Outros
+        const groupedCodModais: { name: string; key: 'rodo' | 'courrier' | 'aba_vendas' | 'aba' | 'outros'; items: typeof availableCodModais }[] = [
           { name: 'Rodoviário', key: 'rodo', items: [] },
           { name: 'Courrier', key: 'courrier', items: [] },
+          { name: 'ABA Vendas', key: 'aba_vendas', items: [] },
           { name: 'ABA', key: 'aba', items: [] },
           { name: 'Outros', key: 'outros', items: [] },
         ]
@@ -3762,7 +3764,8 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (p === 1) groupedCodModais[0].items.push(item)
           else if (p === 2) groupedCodModais[1].items.push(item)
           else if (p === 3) groupedCodModais[2].items.push(item)
-          else groupedCodModais[3].items.push(item)
+          else if (p === 4) groupedCodModais[3].items.push(item)
+          else groupedCodModais[4].items.push(item)
         })
         const activeCodModalGroups = groupedCodModais.filter(g => g.items.length > 0)
 
