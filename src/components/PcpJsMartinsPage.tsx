@@ -410,6 +410,14 @@ export const parseDateOrPrazoToTimestamp = (val: any): number => {
   return 9999999999999
 }
 
+// Micro-componente seguro para sincronizar a contagem de itens do planejamento para o menu superior
+const PlanningCountSync: React.FC<{ count: number; onSync: (c: number) => void }> = ({ count, onSync }) => {
+  useEffect(() => {
+    onSync(count)
+  }, [count, onSync])
+  return null
+}
+
 // Componente moderno de Dropdown com Múltipla Seleção (Multi-Select) para filtros de planejamento
 interface MultiSelectDropdownProps {
   label: string
@@ -1851,6 +1859,35 @@ export const PcpJsMartinsPage: React.FC = () => {
     }
   }, [loadPlanningData])
 
+  // Contagem de itens ativos do planejamento visível no menu superior
+  const [activePlanningCount, setActivePlanningCount] = useState<number>(0)
+
+  // Função central para redefinir todas as segmentações do planejamento
+  const handleClearAllPlanningFilters = useCallback(() => {
+    setPlanFilterRegioes([])
+    setPlanFilterDestinos([])
+    setPlanFilterModalidades([])
+    setPlanFilterCodModais([])
+    setPlanFilterLinhas([])
+    setPlanFilterTipoModal([])
+    setPlanFilterFllibfat([])
+    setPlanFilterStatusOp([])
+    setPlanFilterPrazos([])
+    setPlanSearchTerm('')
+    try {
+      localStorage.removeItem('magalog_pcp_plan_regioes')
+      localStorage.removeItem('magalog_pcp_plan_destinos')
+      localStorage.removeItem('magalog_pcp_plan_modalidades')
+      localStorage.removeItem('magalog_pcp_plan_codmodais')
+      localStorage.removeItem('magalog_pcp_plan_linhas')
+      localStorage.removeItem('magalog_pcp_plan_tipo_modal')
+      localStorage.removeItem('magalog_pcp_plan_fllibfat')
+      localStorage.removeItem('magalog_pcp_plan_status_op')
+      localStorage.removeItem('magalog_pcp_plan_prazos')
+      localStorage.removeItem('magalog_pcp_plan_search')
+    } catch { }
+  }, [])
+
   const handleSyncOracleCarteira = async () => {
     setIsSyncModalOpen(true)
     setIsSyncingOracle(true)
@@ -2445,8 +2482,74 @@ export const PcpJsMartinsPage: React.FC = () => {
             })}
           </div>
 
+          {/* Informações e Ações Rápidas do Planejamento no Menu Superior */}
+          {activeTab === 'planejamento' && (
+            <div className="flex items-center gap-2 flex-wrap">
+              {/* Badge da Última Atualização Central da Carteira */}
+              <div
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs border shadow-2xs transition-all ${isSyncingOracle
+                  ? 'bg-blue-900/60 text-cyan-300 border-cyan-400/50 animate-pulse'
+                  : 'bg-[#020716]/60 text-slate-300 border-blue-500/20'
+                  }`}
+                title={lastSyncDateStr ? `Sincronizado no Supabase: ${lastSyncDateStr} (Clique no botão para recarregar da nuvem)` : 'Sincronização da Carteira'}
+              >
+                <Clock size={12} className={isSyncingOracle ? 'animate-spin text-cyan-400' : 'text-cyan-400'} />
+                <span className="text-slate-400 font-medium hidden 2xl:inline">Última atualização:</span>
+                <strong className="font-mono font-bold text-cyan-200">
+                  {isSyncingOracle
+                    ? 'Sincronizando...'
+                    : (lastSyncDateStr ? formatDateTimeBR(lastSyncDateStr) : '20/11/2026 às 12:22')}
+                </strong>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await forceClearAllPcpCaches()
+                    await loadPlanningData(true)
+                    await refreshLastSyncTimestamp()
+                  }}
+                  disabled={isLoadingPlanning}
+                  title="Limpar cache local e forçar recarregamento completo da nuvem"
+                  className="ml-0.5 p-0.5 rounded text-slate-400 hover:text-cyan-300 hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  <RefreshCw size={11} className={isLoadingPlanning ? 'animate-spin text-cyan-400' : ''} />
+                </button>
+              </div>
+
+              {/* Botão Limpar Segmentações */}
+              <button
+                type="button"
+                onClick={handleClearAllPlanningFilters}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl transition-all cursor-pointer shadow-2xs"
+                title="Redefinir todas as segmentações"
+              >
+                <RefreshCw size={11} className="text-slate-400" />
+                <span className="hidden sm:inline">Limpar Segmentações</span>
+              </button>
+
+              {/* Botão Atualizar Carteira */}
+              <button
+                type="button"
+                onClick={handleSyncOracleCarteira}
+                disabled={isSyncingOracle}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-gradient-to-r from-blue-600 to-sky-500 hover:from-blue-500 hover:to-sky-400 rounded-xl shadow-[0_0_15px_rgba(37,99,235,0.4)] border border-blue-400/40 hover:shadow-md transition-all cursor-pointer disabled:opacity-60 active:scale-95"
+                title="Consultar Carteira diretamente do Oracle MLPDW e sincronizar com Supabase"
+              >
+                <Database size={12} className={isSyncingOracle ? 'animate-spin' : ''} />
+                <span>{isSyncingOracle ? 'Atualizando...' : 'Atualizar Carteira'}</span>
+              </button>
+
+              {/* Badge Itens Ativos */}
+              {activePlanningCount > 0 && (
+                <span className="text-xs font-extrabold px-3 py-1.5 rounded-xl bg-cyan-950/40 text-cyan-300 border border-cyan-500/30 flex items-center gap-1.5 shadow-2xs">
+                  <Boxes size={12} className="text-cyan-400" />
+                  <span>{activePlanningCount.toLocaleString('pt-BR')} itens ativos</span>
+                </span>
+              )}
+            </div>
+          )}
+
           {/* Chip IA Futurista */}
-          <div className="hidden xl:flex items-center gap-2 px-3 py-1 rounded-xl bg-cyan-950/40 border border-cyan-500/30 shadow-[0_0_12px_rgba(6,182,212,0.15)]">
+          <div className="hidden 2xl:flex items-center gap-2 px-3 py-1 rounded-xl bg-cyan-950/40 border border-cyan-500/30 shadow-[0_0_12px_rgba(6,182,212,0.15)]">
             <div className="w-6 h-6 rounded-md bg-blue-900/90 border border-cyan-400/80 flex items-center justify-center text-[10px] font-black text-cyan-300 shadow-[0_0_8px_rgba(6,182,212,0.6)]">
               IA
             </div>
@@ -5575,119 +5678,8 @@ export const PcpJsMartinsPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Barra de Título e Ações Rápidas da Faixa de Segmentações */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2.5 border-b border-slate-100 relative z-10">
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <div className="p-2 rounded-xl bg-blue-50 text-blue-600 border border-blue-100 shadow-2xs">
-                    <Sliders size={16} />
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">
-                      Segmentações de Dados &amp; Filtros do Planejamento
-                    </h3>
-                    {(planFilterTipoModal.length > 0 ||
-                      planFilterStatusOp.length > 0 ||
-                      planFilterFllibfat.length > 0 ||
-                      planFilterRegioes.length > 0 ||
-                      planFilterDestinos.length > 0 ||
-                      planFilterModalidades.length > 0 ||
-                      planFilterCodModais.length > 0 ||
-                      planFilterLinhas.length > 0 ||
-                      planFilterPrazos.length > 0 ||
-                      planSearchTerm.trim() !== '') && (
-                        <span className="text-[11px] font-extrabold px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80 flex items-center gap-1.5 shadow-2xs">
-                          <CheckCircle2 size={12} className="text-emerald-600" />
-                          Filtros ativos
-                        </span>
-                      )}
-
-                    {/* Badge da Última Atualização Central da Carteira */}
-                    <div
-                      className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs border shadow-2xs transition-all ${isSyncingOracle
-                        ? 'bg-blue-50 text-blue-700 border-blue-200 animate-pulse'
-                        : 'bg-slate-50 text-slate-600 border-slate-200/90'
-                        }`}
-                      title={lastSyncDateStr ? `Sincronizado no Supabase: ${lastSyncDateStr} (Clique no botão para recarregar da nuvem)` : 'Sincronização da Carteira'}
-                    >
-                      <Clock size={12} className={isSyncingOracle ? 'animate-spin text-blue-600' : 'text-blue-500'} />
-                      <span className="text-slate-400 font-medium hidden sm:inline">Última atualização:</span>
-                      <strong className="font-mono font-bold text-slate-800">
-                        {isSyncingOracle
-                          ? 'Sincronizando agora...'
-                          : (lastSyncDateStr ? formatDateTimeBR(lastSyncDateStr) : '20/11/2026 às 12:22')}
-                      </strong>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await forceClearAllPcpCaches()
-                          await loadPlanningData(true)
-                          await refreshLastSyncTimestamp()
-                        }}
-                        disabled={isLoadingPlanning}
-                        title="Limpar cache local e forçar recarregamento completo da nuvem"
-                        className="ml-0.5 p-0.5 rounded text-slate-400 hover:text-blue-600 hover:bg-slate-200 transition-colors cursor-pointer"
-                      >
-                        <RefreshCw size={11} className={isLoadingPlanning ? 'animate-spin text-blue-600' : ''} />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 self-end sm:self-auto flex-wrap">
-                  {isLoadingPlanning && (
-                    <span className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded-full animate-pulse">
-                      <RefreshCw size={11} className="animate-spin text-blue-600" />
-                      Sincronizando...
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPlanFilterRegioes([])
-                      setPlanFilterDestinos([])
-                      setPlanFilterModalidades([])
-                      setPlanFilterCodModais([])
-                      setPlanFilterLinhas([])
-                      setPlanFilterTipoModal([])
-                      setPlanFilterFllibfat([])
-                      setPlanFilterStatusOp([])
-                      setPlanFilterPrazos([])
-                      setPlanSearchTerm('')
-                      try {
-                        localStorage.removeItem('magalog_pcp_plan_regioes')
-                        localStorage.removeItem('magalog_pcp_plan_destinos')
-                        localStorage.removeItem('magalog_pcp_plan_modalidades')
-                        localStorage.removeItem('magalog_pcp_plan_codmodais')
-                        localStorage.removeItem('magalog_pcp_plan_linhas')
-                        localStorage.removeItem('magalog_pcp_plan_tipo_modal')
-                        localStorage.removeItem('magalog_pcp_plan_fllibfat')
-                        localStorage.removeItem('magalog_pcp_plan_status_op')
-                        localStorage.removeItem('magalog_pcp_plan_prazos')
-                        localStorage.removeItem('magalog_pcp_plan_search')
-                      } catch { }
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200/90 rounded-full shadow-2xs hover:shadow-xs transition-all cursor-pointer"
-                    title="Redefinir todas as segmentações"
-                  >
-                    <RefreshCw size={11} className="text-slate-500" />
-                    <span>Limpar Segmentações</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSyncOracleCarteira}
-                    disabled={isSyncingOracle}
-                    className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold text-white bg-[#0066ff] hover:bg-blue-600 rounded-full shadow-[0_2px_10px_rgba(0,102,255,0.3)] hover:shadow-md transition-all cursor-pointer disabled:opacity-60 active:scale-95"
-                    title="Consultar Carteira diretamente do Oracle MLPDW e sincronizar com Supabase"
-                  >
-                    <Database size={12} className={isSyncingOracle ? 'animate-spin' : ''} />
-                    <span>{isSyncingOracle ? 'Atualizando...' : 'Atualizar Carteira'}</span>
-                  </button>
-                  <span className="text-xs font-extrabold px-3 py-1.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/80 flex items-center gap-1.5">
-                    <Boxes size={12} className="text-blue-600" />
-                    <span>{enrichedFiltered.length.toLocaleString('pt-BR')} itens ativos</span>
-                  </span>
-                </div>
-              </div>
+              {/* Sincronizador de itens filtrados para o menu superior */}
+              <PlanningCountSync count={enrichedFiltered.length} onSync={setActivePlanningCount} />
 
               {/* Linha 1: Slicers (Topo-Esquerdo sem títulos), Filtros em Linha (Logo abaixo) e Cards Rápidos de Visão Geral (Direita) */}
               <div className="flex flex-col xl:flex-row items-start justify-between gap-4 xl:gap-6 pt-1 pb-1 relative z-20">
