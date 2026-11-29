@@ -5689,52 +5689,37 @@ export const PcpJsMartinsPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Linha 1: Slicers (Esquerda) e Filtros Empilhados (Próximos) + Cards Rápidos de Visão Geral (Direita) */}
-              <div className="flex flex-col xl:flex-row items-start xl:items-center justify-between gap-4 xl:gap-6 pt-1 pb-1 relative z-20">
-                {/* Bloco Esquerda + Filtros agrupados sem espaçamento excessivo */}
-                <div className="flex flex-col md:flex-row items-start md:items-center gap-4 xl:gap-6 shrink-0">
-                  {/* Slicers Rápidos (compactos e juntos) */}
-                  <div className="flex flex-col gap-2 shrink-0">
+              {/* Linha 1: Slicers (Topo-Esquerdo sem títulos), Filtros em Linha (Logo abaixo) e Cards Rápidos de Visão Geral (Direita) */}
+              <div className="flex flex-col xl:flex-row items-start justify-between gap-4 xl:gap-6 pt-1 pb-1 relative z-20">
+                {/* Bloco Esquerda: Slicers alinhados no canto superior esquerdo + Filtros em linha logo abaixo */}
+                <div className="flex flex-col gap-2 flex-1 min-w-0">
+                  {/* Slicers Rápidos (sem os títulos, alinhados no topo-esquerdo) */}
+                  <div className="flex flex-col gap-1.5">
                     {/* 1ª Linha: Liberação de Faturamento (FLLIBFAT) */}
-                    <div className="flex flex-wrap items-center gap-2">
-                      <div className="flex items-center gap-2 w-[165px] shrink-0">
-                        <div className="w-6 h-6 rounded-lg bg-[#071739] text-cyan-400 flex items-center justify-center shrink-0 shadow-xs">
-                          <FileText size={13} />
-                        </div>
-                        <span className="text-[10.5px] font-extrabold text-slate-800 uppercase tracking-wider">
-                          Lib. Faturamento:
-                        </span>
-                        {planFilterFllibfat.length > 0 && (
-                          <span className="text-[9.5px] text-indigo-700 bg-indigo-100 px-1.5 py-0.2 rounded font-extrabold">
-                            {planFilterFllibfat.length}
-                          </span>
-                        )}
-                      </div>
+                    <div className="flex items-center gap-1 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setPlanFilterFllibfat([])}
+                        className={`px-3 py-1 text-xs font-bold rounded-full transition-all cursor-pointer ${planFilterFllibfat.length === 0
+                          ? 'bg-[#0066ff] text-white shadow-md ring-2 ring-blue-300'
+                          : 'bg-slate-100/90 text-slate-700 hover:bg-slate-200'
+                          }`}
+                      >
+                        Todos
+                      </button>
 
-                      <div className="flex items-center gap-1 flex-wrap">
-                        <button
-                          type="button"
-                          onClick={() => setPlanFilterFllibfat([])}
-                          className={`px-3 py-1 text-xs font-bold rounded-full transition-all cursor-pointer ${planFilterFllibfat.length === 0
-                            ? 'bg-[#0066ff] text-white shadow-md ring-2 ring-blue-300'
-                            : 'bg-slate-100/90 text-slate-700 hover:bg-slate-200'
-                            }`}
-                        >
-                          Todos
-                        </button>
-
-                        {[
-                          { id: 'S', label: 'S', desc: 'Liberado', activeColor: 'bg-[#0066ff] text-white shadow-md' },
-                          { id: 'N', label: 'N', desc: 'Bloqueado', activeColor: 'bg-amber-600 text-white shadow-md' }
-                        ].map(item => {
-                          const isSelected = planFilterFllibfat.includes(item.id)
-                          return (
-                            <button
-                              key={item.id}
-                              type="button"
-                              onClick={() => {
-                                setPlanFilterFllibfat(prev =>
-                                  prev.includes(item.id)
+                      {[
+                        { id: 'S', label: 'S', desc: 'Liberado', activeColor: 'bg-[#0066ff] text-white shadow-md' },
+                        { id: 'N', label: 'N', desc: 'Bloqueado', activeColor: 'bg-amber-600 text-white shadow-md' }
+                      ].map(item => {
+                        const isSelected = planFilterFllibfat.includes(item.id)
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              setPlanFilterFllibfat(prev =>
+                                prev.includes(item.id)
                                   ? prev.filter(t => t !== item.id)
                                   : [...prev, item.id]
                               )
@@ -5752,35 +5737,19 @@ export const PcpJsMartinsPage: React.FC = () => {
                           </button>
                         )
                       })}
-                    </div>
 
-                    {planFilterFllibfat.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setPlanFilterFllibfat([])}
-                        className="text-[10px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer underline ml-1"
-                      >
-                        Limpar
-                      </button>
-                    )}
-                  </div>
-
-                  {/* 2ª Linha: Status Operação */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="flex items-center gap-2 w-[165px] shrink-0">
-                      <div className="w-6 h-6 rounded-lg bg-[#071739] text-cyan-400 flex items-center justify-center shrink-0 shadow-xs">
-                        <CalendarDays size={13} />
-                      </div>
-                      <span className="text-[10.5px] font-extrabold text-slate-800 uppercase tracking-wider">
-                        Status Operação:
-                      </span>
-                      {planFilterStatusOp.length > 0 && (
-                        <span className="text-[9.5px] text-sky-700 bg-sky-100 px-1.5 py-0.2 rounded font-extrabold">
-                          {planFilterStatusOp.length}
-                        </span>
+                      {planFilterFllibfat.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setPlanFilterFllibfat([])}
+                          className="text-[10px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer underline ml-1"
+                        >
+                          Limpar
+                        </button>
                       )}
                     </div>
 
+                    {/* 2ª Linha: Status Operação */}
                     <div className="flex items-center gap-1 flex-wrap">
                       <button
                         type="button"
@@ -5819,36 +5788,19 @@ export const PcpJsMartinsPage: React.FC = () => {
                           </button>
                         )
                       })}
-                    </div>
 
-                    {planFilterStatusOp.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setPlanFilterStatusOp([])}
-                        className="text-[10px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer underline ml-1"
-                      >
-                        Limpar
-                      </button>
-                    )}
-                  </div>
-
-                  {/* 3ª Linha: Tipo Modal */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="flex items-center gap-2 w-[165px] shrink-0">
-                      <div className="w-6 h-6 rounded-lg bg-[#071739] text-cyan-400 flex items-center justify-center shrink-0 shadow-xs">
-                        <Tag size={13} />
-                      </div>
-                      <span className="text-[10.5px] font-extrabold text-slate-800 uppercase tracking-wider">
-                        Tipo Modal:
-                      </span>
-                      <HelpCircle size={11} className="text-slate-400 cursor-help" title="Filtro rápido por perfil logístico do modal" />
-                      {planFilterTipoModal.length > 0 && (
-                        <span className="text-[9.5px] text-blue-700 bg-blue-100 px-1.5 py-0.2 rounded font-extrabold">
-                          {planFilterTipoModal.length}
-                        </span>
+                      {planFilterStatusOp.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setPlanFilterStatusOp([])}
+                          className="text-[10px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer underline ml-1"
+                        >
+                          Limpar
+                        </button>
                       )}
                     </div>
 
+                    {/* 3ª Linha: Tipo Modal */}
                     <div className="flex items-center gap-1 flex-wrap">
                       <button
                         type="button"
@@ -5891,111 +5843,115 @@ export const PcpJsMartinsPage: React.FC = () => {
                           </button>
                         )
                       })}
-                    </div>
 
-                    {planFilterTipoModal.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setPlanFilterTipoModal([])}
-                        className="inline-flex items-center gap-1 text-[10px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer ml-1"
-                      >
-                        <Trash2 size={11} />
-                        <span>Limpar</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Separador vertical elegante entre Slicers e Filtros */}
-                <div className="hidden md:block w-px h-28 bg-slate-200/90 shrink-0 self-center" />
-
-                {/* Filtros Empilhados (Próximos dos Slicers) */}
-                <div className="flex flex-col gap-1 w-full sm:w-[250px] md:w-[270px] shrink-0 bg-slate-50/80 p-2 rounded-xl border border-slate-200/80 shadow-2xs relative z-30">
-                  {/* 1. Busca Destino / Rota / Pedido */}
-                  <div className="space-y-0.5">
-                    <div className="flex items-center justify-between">
-                      <label className="text-[9.5px] font-extrabold text-slate-500 uppercase tracking-wider flex items-center gap-1">
-                        <Search size={10} className="text-blue-600" />
-                        <span>Busca Rápida</span>
-                      </label>
-                      {planSearchTerm.trim() && (
-                        <span className="text-[8.5px] font-black px-1.5 py-0.2 rounded bg-blue-100 text-blue-700">
-                          {searchTokens.length > 1 ? `${searchTokens.length} itens` : 'ativo'}
-                        </span>
-                      )}
-                    </div>
-                    <div className="relative">
-                      <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" size={12} />
-                      <input
-                        type="text"
-                        value={planSearchTerm}
-                        onChange={e => setPlanSearchTerm(e.target.value)}
-                        placeholder="Destino, pedidos..."
-                        className="w-full pl-7 pr-6 py-1 text-[11.5px] rounded-lg border border-slate-200 focus:outline-none focus:ring-1.5 focus:ring-blue-500 bg-white hover:bg-slate-50/50 transition-colors shadow-2xs placeholder:text-slate-400"
-                      />
-                      {planSearchTerm && (
+                      {planFilterTipoModal.length > 0 && (
                         <button
                           type="button"
-                          onClick={() => setPlanSearchTerm('')}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                          title="Limpar busca"
+                          onClick={() => setPlanFilterTipoModal([])}
+                          className="inline-flex items-center gap-1 text-[10px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer ml-1"
                         >
-                          <X size={11} />
+                          <Trash2 size={11} />
+                          <span>Limpar</span>
                         </button>
                       )}
                     </div>
                   </div>
 
-                  {/* 2. Filtro de Destino */}
-                  <MultiSelectDropdown
-                    label="Destino"
-                    options={uniqueDestinosList}
-                    selected={planFilterDestinos}
-                    onChange={setPlanFilterDestinos}
-                    placeholder="Todos os Destinos"
-                    searchable={true}
-                    compact={true}
-                    icon={<MapPin size={11} />}
-                  />
+                  {/* 2. Filtros em Linha (Horizontal, abaixo dos Slicers) */}
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100/90 relative z-30">
+                    {/* 1. Busca Destino / Rota / Pedido */}
+                    <div className="w-[190px] sm:w-[210px] space-y-0.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-[9.5px] font-extrabold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+                          <Search size={10} className="text-blue-600" />
+                          <span>Busca Rápida</span>
+                        </label>
+                        {planSearchTerm.trim() && (
+                          <span className="text-[8.5px] font-black px-1.5 py-0.2 rounded bg-blue-100 text-blue-700">
+                            {searchTokens.length > 1 ? `${searchTokens.length} itens` : 'ativo'}
+                          </span>
+                        )}
+                      </div>
+                      <div className="relative">
+                        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" size={12} />
+                        <input
+                          type="text"
+                          value={planSearchTerm}
+                          onChange={e => setPlanSearchTerm(e.target.value)}
+                          placeholder="Destino, pedidos..."
+                          className="w-full pl-7 pr-6 py-1 text-[11.5px] rounded-lg border border-slate-200 focus:outline-none focus:ring-1.5 focus:ring-blue-500 bg-white hover:bg-slate-50/50 transition-colors shadow-2xs placeholder:text-slate-400"
+                        />
+                        {planSearchTerm && (
+                          <button
+                            type="button"
+                            onClick={() => setPlanSearchTerm('')}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                            title="Limpar busca"
+                          >
+                            <X size={11} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
 
-                  {/* 3. Filtro de Região */}
-                  <MultiSelectDropdown
-                    label="Região"
-                    options={uniqueRegioesList}
-                    selected={planFilterRegioes}
-                    onChange={setPlanFilterRegioes}
-                    placeholder="Todas as Regiões"
-                    searchable={false}
-                    compact={true}
-                    icon={<Globe size={11} />}
-                  />
+                    {/* 2. Filtro de Destino */}
+                    <div className="w-[160px] sm:w-[180px]">
+                      <MultiSelectDropdown
+                        label="Destino"
+                        options={uniqueDestinosList}
+                        selected={planFilterDestinos}
+                        onChange={setPlanFilterDestinos}
+                        placeholder="Todos os Destinos"
+                        searchable={true}
+                        compact={true}
+                        icon={<MapPin size={11} />}
+                      />
+                    </div>
 
-                  {/* 4. Filtro de Modalidade */}
-                  <MultiSelectDropdown
-                    label="Modalidade (Aux)"
-                    options={uniqueModalidadesList}
-                    selected={planFilterModalidades}
-                    onChange={setPlanFilterModalidades}
-                    placeholder="Todas as Modalidades"
-                    searchable={false}
-                    compact={true}
-                    icon={<LayoutGrid size={11} />}
-                  />
+                    {/* 3. Filtro de Região */}
+                    <div className="w-[140px] sm:w-[155px]">
+                      <MultiSelectDropdown
+                        label="Região"
+                        options={uniqueRegioesList}
+                        selected={planFilterRegioes}
+                        onChange={setPlanFilterRegioes}
+                        placeholder="Todas as Regiões"
+                        searchable={false}
+                        compact={true}
+                        icon={<Globe size={11} />}
+                      />
+                    </div>
 
-                  {/* 5. Filtro de Linha */}
-                  <MultiSelectDropdown
-                    label="Linha"
-                    options={uniqueLinhasList}
-                    selected={planFilterLinhas}
-                    onChange={setPlanFilterLinhas}
-                    placeholder="Todas as Linhas"
-                    searchable={true}
-                    align="right"
-                    compact={true}
-                    icon={<Link size={11} />}
-                  />
+                    {/* 4. Filtro de Modalidade */}
+                    <div className="w-[150px] sm:w-[165px]">
+                      <MultiSelectDropdown
+                        label="Modalidade (Aux)"
+                        options={uniqueModalidadesList}
+                        selected={planFilterModalidades}
+                        onChange={setPlanFilterModalidades}
+                        placeholder="Todas as Modalidades"
+                        searchable={false}
+                        compact={true}
+                        icon={<LayoutGrid size={11} />}
+                      />
+                    </div>
+
+                    {/* 5. Filtro de Linha */}
+                    <div className="w-[150px] sm:w-[165px]">
+                      <MultiSelectDropdown
+                        label="Linha"
+                        options={uniqueLinhasList}
+                        selected={planFilterLinhas}
+                        onChange={setPlanFilterLinhas}
+                        placeholder="Todas as Linhas"
+                        searchable={true}
+                        align="right"
+                        compact={true}
+                        icon={<Link size={11} />}
+                      />
+                    </div>
+                  </div>
                 </div>
-              </div>
 
               {/* Lado Direito: Cards Rápidos de Visão Geral (4 Colunas elegantes alinhadas à direita) */}
               <div className="w-full xl:w-auto xl:min-w-[560px] xl:max-w-[760px] 2xl:min-w-[660px] 2xl:max-w-[840px] shrink-0 xl:ml-auto">
