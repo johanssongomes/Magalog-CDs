@@ -420,6 +420,7 @@ interface MultiSelectDropdownProps {
   searchable?: boolean
   align?: 'left' | 'right'
   icon?: React.ReactNode
+  compact?: boolean
 }
 
 const MultiSelectDropdown: React.FC<MultiSelectDropdownProps> = ({
@@ -430,7 +431,8 @@ const MultiSelectDropdown: React.FC<MultiSelectDropdownProps> = ({
   placeholder = 'Todos',
   searchable = true,
   align = 'left',
-  icon
+  icon,
+  compact = false
 }) => {
   const [isOpen, setIsOpen] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
@@ -473,14 +475,14 @@ const MultiSelectDropdown: React.FC<MultiSelectDropdownProps> = ({
   }
 
   return (
-    <div className={`relative space-y-1 ${isOpen ? 'z-50' : 'z-10'}`} ref={dropdownRef}>
+    <div className={`relative ${compact ? 'space-y-0.5' : 'space-y-1'} ${isOpen ? 'z-50' : 'z-10'}`} ref={dropdownRef}>
       <div className="flex items-center justify-between">
-        <label className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+        <label className={`${compact ? 'text-[9.5px]' : 'text-[10px]'} font-extrabold text-slate-500 uppercase tracking-wider flex items-center gap-1`}>
           {icon && <span className="text-blue-600">{icon}</span>}
           <span>{label}</span>
         </label>
         {selected.length > 0 && (
-          <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-blue-100 text-blue-700">
+          <span className={`${compact ? 'text-[8.5px] px-1 py-0' : 'text-[9px] px-1.5 py-0.2'} font-black rounded bg-blue-100 text-blue-700`}>
             {selected.length}
           </span>
         )}
@@ -489,7 +491,7 @@ const MultiSelectDropdown: React.FC<MultiSelectDropdownProps> = ({
       <button
         type="button"
         onClick={() => setIsOpen(prev => !prev)}
-        className={`w-full px-2.5 py-1.5 text-xs rounded-xl border transition-all text-left flex items-center justify-between gap-1.5 cursor-pointer shadow-2xs ${isOpen
+        className={`w-full ${compact ? 'px-2 py-1 text-[11.5px] rounded-lg' : 'px-2.5 py-1.5 text-xs rounded-xl'} border transition-all text-left flex items-center justify-between gap-1.5 cursor-pointer shadow-2xs ${isOpen
             ? 'ring-2 ring-blue-500 border-blue-500 bg-white'
             : selected.length > 0
               ? 'border-blue-400 bg-blue-50/50 text-blue-900 font-semibold'
@@ -5687,10 +5689,10 @@ export const PcpJsMartinsPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Linha com Slicers na Esquerda e os 4 Cards Rápidos na Direita (Alinhados com o Painel de Baixo) */}
-              <div className="flex flex-col xl:flex-row items-start xl:items-center justify-between gap-4 pt-1 pb-1 relative z-10">
+              {/* Linha 1: Slicers (Esquerda), Filtros Empilhados (Centro) e Cards Rápidos de Visão Geral (Direita) */}
+              <div className="flex flex-col xl:flex-row items-stretch justify-between gap-4 pt-1 pb-1 relative z-20">
                 {/* Lado Esquerdo: Segmentações Rápidas por Botões Interativos (Slicers) */}
-                <div className="flex flex-col gap-2 flex-1">
+                <div className="flex flex-col justify-between gap-2.5 shrink-0 w-full xl:w-auto xl:min-w-[340px] 2xl:min-w-[370px]">
                   {/* 1ª Linha: Liberação de Faturamento (FLLIBFAT) */}
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="flex items-center gap-2 w-[165px] shrink-0">
@@ -5902,37 +5904,124 @@ export const PcpJsMartinsPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Lado Direito: Cards Rápidos de Visão Geral (Alinhados com o Painel de Baixo) */}
-                <div className="w-full xl:w-auto xl:min-w-[620px] xl:max-w-[760px] 2xl:min-w-[680px] 2xl:max-w-[820px] shrink-0">
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 w-full">
+                {/* Coluna Central: Os 5 Filtros Empilhados (Busca Rápida, Destino, Região, Modalidade, Linha) */}
+                <div className="flex flex-col gap-1.5 w-full xl:w-[280px] 2xl:w-[320px] shrink-0 bg-slate-50/70 p-2.5 rounded-2xl border border-slate-200/80 shadow-2xs relative z-30">
+                  {/* 1. Busca Destino / Rota / Pedido */}
+                  <div className="space-y-0.5">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[9.5px] font-extrabold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+                        <Search size={10} className="text-blue-600" />
+                        <span>Busca Rápida</span>
+                      </label>
+                      {planSearchTerm.trim() && (
+                        <span className="text-[8.5px] font-black px-1.5 py-0.2 rounded bg-blue-100 text-blue-700">
+                          {searchTokens.length > 1 ? `${searchTokens.length} itens` : 'ativo'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" size={12} />
+                      <input
+                        type="text"
+                        value={planSearchTerm}
+                        onChange={e => setPlanSearchTerm(e.target.value)}
+                        placeholder="Destino, pedidos..."
+                        className="w-full pl-7 pr-6 py-1 text-[11.5px] rounded-lg border border-slate-200 focus:outline-none focus:ring-1.5 focus:ring-blue-500 bg-white hover:bg-slate-50/50 transition-colors shadow-2xs placeholder:text-slate-400"
+                      />
+                      {planSearchTerm && (
+                        <button
+                          type="button"
+                          onClick={() => setPlanSearchTerm('')}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                          title="Limpar busca"
+                        >
+                          <X size={11} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 2. Filtro de Destino */}
+                  <MultiSelectDropdown
+                    label="Destino"
+                    options={uniqueDestinosList}
+                    selected={planFilterDestinos}
+                    onChange={setPlanFilterDestinos}
+                    placeholder="Todos os Destinos"
+                    searchable={true}
+                    compact={true}
+                    icon={<MapPin size={11} />}
+                  />
+
+                  {/* 3. Filtro de Região */}
+                  <MultiSelectDropdown
+                    label="Região"
+                    options={uniqueRegioesList}
+                    selected={planFilterRegioes}
+                    onChange={setPlanFilterRegioes}
+                    placeholder="Todas as Regiões"
+                    searchable={false}
+                    compact={true}
+                    icon={<Globe size={11} />}
+                  />
+
+                  {/* 4. Filtro de Modalidade */}
+                  <MultiSelectDropdown
+                    label="Modalidade (Aux)"
+                    options={uniqueModalidadesList}
+                    selected={planFilterModalidades}
+                    onChange={setPlanFilterModalidades}
+                    placeholder="Todas as Modalidades"
+                    searchable={false}
+                    compact={true}
+                    icon={<LayoutGrid size={11} />}
+                  />
+
+                  {/* 5. Filtro de Linha */}
+                  <MultiSelectDropdown
+                    label="Linha"
+                    options={uniqueLinhasList}
+                    selected={planFilterLinhas}
+                    onChange={setPlanFilterLinhas}
+                    placeholder="Todas as Linhas"
+                    searchable={true}
+                    align="right"
+                    compact={true}
+                    icon={<Link size={11} />}
+                  />
+                </div>
+
+                {/* Lado Direito: Cards Rápidos de Visão Geral (Grid 2x2 Harmônico com a Altura) */}
+                <div className="w-full xl:w-[320px] 2xl:w-[360px] shrink-0 flex flex-col justify-center">
+                  <div className="grid grid-cols-2 gap-2 w-full h-full">
                     {/* Card 1: Total Pedidos */}
-                    <div className="px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-gradient-to-b from-white to-slate-50/90 border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-blue-200 transition-all flex flex-col justify-center">
-                      <span className="text-[10.5px] sm:text-[11px] font-extrabold text-slate-500 uppercase tracking-wider block">Total Pedidos</span>
-                      <span className="text-xl sm:text-2xl font-black text-slate-900 leading-tight block mt-0.5">
+                    <div className="px-3.5 py-2.5 rounded-2xl bg-gradient-to-b from-white to-slate-50/90 border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-blue-200 transition-all flex flex-col justify-center">
+                      <span className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wider block">Total Pedidos</span>
+                      <span className="text-xl font-black text-slate-900 leading-tight block mt-0.5">
                         {(planViewMode === 'comparativo' ? compTotals.totalPedidos : geralPedidos).toLocaleString('pt-BR')}
                       </span>
                     </div>
 
                     {/* Card 2: Volume Peças */}
-                    <div className="px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-gradient-to-b from-white to-slate-50/90 border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-blue-300 transition-all flex flex-col justify-center">
-                      <span className="text-[10.5px] sm:text-[11px] font-extrabold text-slate-500 uppercase tracking-wider block">Volume Peças</span>
-                      <span className="text-xl sm:text-2xl font-black text-blue-600 leading-tight block mt-0.5">
+                    <div className="px-3.5 py-2.5 rounded-2xl bg-gradient-to-b from-white to-slate-50/90 border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-blue-300 transition-all flex flex-col justify-center">
+                      <span className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wider block">Volume Peças</span>
+                      <span className="text-xl font-black text-blue-600 leading-tight block mt-0.5">
                         {Math.round(planViewMode === 'comparativo' ? compTotals.totalQtd : geralQtd).toLocaleString('pt-BR')}
                       </span>
                     </div>
 
                     {/* Card 3: Cubagem (m³) */}
-                    <div className="px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-gradient-to-b from-white to-slate-50/90 border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-purple-300 transition-all flex flex-col justify-center">
-                      <span className="text-[10.5px] sm:text-[11px] font-extrabold text-slate-500 uppercase tracking-wider block">Cubagem (m³)</span>
-                      <span className="text-xl sm:text-2xl font-black text-purple-600 leading-tight block mt-0.5">
+                    <div className="px-3.5 py-2.5 rounded-2xl bg-gradient-to-b from-white to-slate-50/90 border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-purple-300 transition-all flex flex-col justify-center">
+                      <span className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wider block">Cubagem (m³)</span>
+                      <span className="text-xl font-black text-purple-600 leading-tight block mt-0.5">
                         {(planViewMode === 'comparativo' ? compTotals.totalCub : geralCub).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
                       </span>
                     </div>
 
                     {/* Card 4: Faturamento */}
-                    <div className="px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-gradient-to-b from-white to-slate-50/90 border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-emerald-300 transition-all flex flex-col justify-center">
-                      <span className="text-[10.5px] sm:text-[11px] font-extrabold text-slate-500 uppercase tracking-wider block">Faturamento</span>
-                      <span className="text-xl sm:text-2xl font-black text-emerald-600 leading-tight block mt-0.5">
+                    <div className="px-3.5 py-2.5 rounded-2xl bg-gradient-to-b from-white to-slate-50/90 border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-emerald-300 transition-all flex flex-col justify-center">
+                      <span className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wider block">Faturamento</span>
+                      <span className="text-xl font-black text-emerald-600 leading-tight block mt-0.5">
                         {(planViewMode === 'comparativo' ? compTotals.totalValor : geralValor).toLocaleString('pt-BR', { notation: 'compact', style: 'currency', currency: 'BRL' })}
                       </span>
                     </div>
@@ -5940,128 +6029,45 @@ export const PcpJsMartinsPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Linha 2: Segmentações por Seleção & Busca Rápida (5 Colunas com Múltipla Seleção e Ícones) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 pt-3 border-t border-slate-100 relative z-30">
-                {/* 1. Busca Destino / Rota / Pedido */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <label className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wider flex items-center gap-1">
-                      <Search size={11} className="text-blue-600" />
-                      <span>Busca Rápida</span>
-                    </label>
-                    {planSearchTerm.trim() && (
-                      <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-blue-100 text-blue-700">
-                        {searchTokens.length > 1 ? `${searchTokens.length} itens` : 'ativo'}
-                      </span>
-                    )}
-                  </div>
-                  <div className="relative">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={13} />
-                    <input
-                      type="text"
-                      value={planSearchTerm}
-                      onChange={e => setPlanSearchTerm(e.target.value)}
-                      placeholder="Destino, pedidos (ex: 1195028929, 1195029365)..."
-                      className="w-full pl-8 pr-7 py-1.5 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-slate-50/70 focus:bg-white transition-colors"
-                    />
-                    {planSearchTerm && (
-                      <button
-                        type="button"
-                        onClick={() => setPlanSearchTerm('')}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                        title="Limpar busca"
-                      >
-                        <X size={12} />
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* 2. Filtro de Destino */}
-                <MultiSelectDropdown
-                  label="Destino"
-                  options={uniqueDestinosList}
-                  selected={planFilterDestinos}
-                  onChange={setPlanFilterDestinos}
-                  placeholder="Todos os Destinos"
-                  searchable={true}
-                  icon={<MapPin size={11} />}
-                />
-
-                {/* 3. Filtro de Região */}
-                <MultiSelectDropdown
-                  label="Região"
-                  options={uniqueRegioesList}
-                  selected={planFilterRegioes}
-                  onChange={setPlanFilterRegioes}
-                  placeholder="Todas as Regiões"
-                  searchable={false}
-                  icon={<Globe size={11} />}
-                />
-
-                {/* 4. Filtro de Modalidade */}
-                <MultiSelectDropdown
-                  label="Modalidade (Aux)"
-                  options={uniqueModalidadesList}
-                  selected={planFilterModalidades}
-                  onChange={setPlanFilterModalidades}
-                  placeholder="Todas as Modalidades"
-                  searchable={false}
-                  icon={<LayoutGrid size={11} />}
-                />
-
-                {/* 5. Filtro de Linha */}
-                <MultiSelectDropdown
-                  label="Linha"
-                  options={uniqueLinhasList}
-                  selected={planFilterLinhas}
-                  onChange={setPlanFilterLinhas}
-                  placeholder="Todas as Linhas"
-                  searchable={true}
-                  align="right"
-                  icon={<Link size={11} />}
-                />
-              </div>
-
-              {/* Linha 3: Segmentação por Prazos / SLA em formato de Cards Operacionais Compactos e Alinhados */}
-              <div className="pt-2 border-t border-slate-100/90 flex items-stretch gap-1.5 overflow-x-auto pb-1 select-none scrollbar-thin w-fit max-w-full relative z-0">
+              {/* Linha 2: Segmentação por Prazos / SLA em formato de Cards Operacionais Ampliados e Destacados */}
+              <div className="pt-3 border-t border-slate-100/90 flex items-stretch gap-2 overflow-x-auto pb-1.5 select-none scrollbar-thin w-fit max-w-full relative z-0">
                 {/* Card "Todos" */}
                 <button
                   type="button"
                   onClick={() => setPlanFilterPrazos([])}
                   title="Exibir todos os prazos"
-                  className={`flex flex-col rounded-lg border transition-all cursor-pointer text-left overflow-hidden w-[82px] sm:w-[85px] shrink-0 shadow-2xs hover:shadow-xs ${
+                  className={`flex flex-col rounded-xl border transition-all cursor-pointer text-left overflow-hidden w-[96px] sm:w-[104px] shrink-0 shadow-2xs hover:shadow-xs ${
                     planFilterPrazos.length === 0
                       ? 'ring-2 ring-slate-800 border-slate-800 shadow-sm'
                       : 'border-slate-200/90 hover:border-slate-300 bg-white'
                   }`}
                 >
                   <div
-                    className={`px-1.5 py-1 text-center flex flex-col items-center justify-center leading-tight ${
+                    className={`px-2 py-1.5 text-center flex flex-col items-center justify-center leading-tight ${
                       planFilterPrazos.length === 0
                         ? 'bg-[#071739] text-white border-b border-[#071739]'
                         : 'bg-slate-100 text-slate-700 border-b border-slate-200'
                     }`}
                   >
-                    <span className="text-[9px] font-semibold tracking-tight opacity-80">Geral</span>
-                    <span className="text-[11px] font-black uppercase tracking-wider">Todos</span>
+                    <span className="text-[9.5px] font-semibold tracking-tight opacity-80">Geral</span>
+                    <span className="text-[12.5px] font-black uppercase tracking-wider">Todos</span>
                   </div>
-                  <div className="px-1.5 py-1 flex flex-col gap-0.5 bg-white text-[9.5px] leading-tight">
+                  <div className="px-2 py-1.5 flex flex-col gap-1 bg-white text-[10px] leading-tight">
                     <div className="flex items-center justify-between gap-1">
-                      <span className="text-slate-400 font-bold text-[8.5px] uppercase">Ped</span>
-                      <span className="font-mono font-black text-slate-900 text-[10px]">
+                      <span className="text-slate-400 font-bold text-[9px] uppercase">Ped</span>
+                      <span className="font-mono font-black text-slate-900 text-[12px]">
                         {totalPrazosMetrics.pedidos.toLocaleString('pt-BR')}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-1">
-                      <span className="text-slate-400 font-bold text-[8.5px] uppercase">Pçs</span>
-                      <span className="font-mono font-bold text-slate-700 text-[9.5px]">
+                      <span className="text-slate-400 font-bold text-[9px] uppercase">Pçs</span>
+                      <span className="font-mono font-bold text-slate-700 text-[11px]">
                         {totalPrazosMetrics.pecas.toLocaleString('pt-BR')}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-1">
-                      <span className="text-slate-400 font-bold text-[8.5px] uppercase">m³</span>
-                      <span className="font-mono font-bold text-slate-700 text-[9.5px]">
+                      <span className="text-slate-400 font-bold text-[9px] uppercase">m³</span>
+                      <span className="font-mono font-bold text-slate-700 text-[11px]">
                         {totalPrazosMetrics.cubagem.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
                       </span>
                     </div>
@@ -6113,34 +6119,34 @@ export const PcpJsMartinsPage: React.FC = () => {
                         )
                       }}
                       title={`Filtrar por prazo ${faixa}`}
-                      className={`flex flex-col rounded-lg border transition-all cursor-pointer text-left overflow-hidden w-[82px] sm:w-[85px] shrink-0 shadow-2xs hover:shadow-xs ${
+                      className={`flex flex-col rounded-xl border transition-all cursor-pointer text-left overflow-hidden w-[96px] sm:w-[104px] shrink-0 shadow-2xs hover:shadow-xs ${
                         isSelected
                           ? `${ringStyle} shadow-sm`
                           : 'border-slate-200/90 hover:border-slate-300 bg-white'
                       }`}
                     >
-                      <div className={`px-1.5 py-1 text-center flex flex-col items-center justify-center leading-tight ${headerStyle}`}>
-                        <span className="text-[9px] font-semibold tracking-tight opacity-90">{dateInfo.dateLabel}</span>
-                        <span className="text-[11px] font-black italic tracking-wide">{faixa}</span>
+                      <div className={`px-2 py-1.5 text-center flex flex-col items-center justify-center leading-tight ${headerStyle}`}>
+                        <span className="text-[9.5px] font-semibold tracking-tight opacity-90">{dateInfo.dateLabel}</span>
+                        <span className="text-[12.5px] font-black italic tracking-wide">{faixa}</span>
                       </div>
-                      <div className="px-1.5 py-1 flex flex-col gap-0.5 bg-white text-[9.5px] leading-tight">
+                      <div className="px-2 py-1.5 flex flex-col gap-1 bg-white text-[10px] leading-tight">
                         <div className="flex items-center justify-between gap-1">
-                          <span className="text-slate-400 font-bold text-[8.5px] uppercase">Ped</span>
-                          <span className={`font-mono font-black text-[10px] ${
+                          <span className="text-slate-400 font-bold text-[9px] uppercase">Ped</span>
+                          <span className={`font-mono font-black text-[12px] ${
                             isVencido && metrics.pedidos > 0 ? 'text-rose-700' : (isErro && metrics.pedidos > 0 ? 'text-amber-800' : 'text-slate-900')
                           }`}>
                             {metrics.pedidos.toLocaleString('pt-BR')}
                           </span>
                         </div>
                         <div className="flex items-center justify-between gap-1">
-                          <span className="text-slate-400 font-bold text-[8.5px] uppercase">Pçs</span>
-                          <span className="font-mono font-bold text-slate-700 text-[9.5px]">
+                          <span className="text-slate-400 font-bold text-[9px] uppercase">Pçs</span>
+                          <span className="font-mono font-bold text-slate-700 text-[11px]">
                             {metrics.pecas.toLocaleString('pt-BR')}
                           </span>
                         </div>
                         <div className="flex items-center justify-between gap-1">
-                          <span className="text-slate-400 font-bold text-[8.5px] uppercase">m³</span>
-                          <span className="font-mono font-bold text-slate-700 text-[9.5px]">
+                          <span className="text-slate-400 font-bold text-[9px] uppercase">m³</span>
+                          <span className="font-mono font-bold text-slate-700 text-[11px]">
                             {metrics.cubagem.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
                           </span>
                         </div>
@@ -6161,7 +6167,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                 )}
               </div>
 
-              {/* Linha 4: Segmentação por CodModal agrupada por Rodoviário -> Courrier -> ABA */}
+              {/* Linha 3: Segmentação por CodModal agrupada por Rodoviário -> Courrier -> ABA */}
               {!isInitialPlanningLoaded ? (
                 <div className="pt-2 border-t border-slate-100/90 flex flex-wrap items-center gap-1.5 select-none animate-pulse">
                   <div className="h-6 w-12 rounded bg-slate-200/90" />
