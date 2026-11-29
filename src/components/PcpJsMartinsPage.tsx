@@ -6056,7 +6056,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                     </div>
 
                     {/* 3. Filtro de Linha */}
-                    <div className="w-[180px] sm:w-[200px]">
+                    <div className="w-[180px] sm:w-[210px]">
                       <MultiSelectDropdown
                         label="Linha"
                         options={uniqueLinhasList}
@@ -6067,21 +6067,6 @@ export const PcpJsMartinsPage: React.FC = () => {
                         compact={true}
                         icon={<Link size={11} />}
                         align="left"
-                      />
-                    </div>
-
-                    {/* 5. Filtro de Linha */}
-                    <div className="w-[150px] sm:w-[165px]">
-                      <MultiSelectDropdown
-                        label="Linha"
-                        options={uniqueLinhasList}
-                        selected={planFilterLinhas}
-                        onChange={setPlanFilterLinhas}
-                        placeholder="Todas as Linhas"
-                        searchable={true}
-                        align="right"
-                        compact={true}
-                        icon={<Link size={11} />}
                       />
                     </div>
                   </div>
