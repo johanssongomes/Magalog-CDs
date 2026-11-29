@@ -5715,167 +5715,233 @@ export const PcpJsMartinsPage: React.FC = () => {
               <div className="flex flex-col xl:flex-row items-start justify-between gap-4 xl:gap-6 pt-1 pb-1 relative z-20">
                 {/* Bloco Esquerda: Slicers alinhados no canto superior esquerdo + Filtros em linha logo abaixo */}
                 <div className="flex flex-col gap-2 flex-1 min-w-0">
-                  {/* Slicers Rápidos (sem os títulos, alinhados no topo-esquerdo) */}
-                  <div className="flex flex-col gap-1.5">
-                    {/* 1ª Linha: Liberação de Faturamento (FLLIBFAT) */}
-                    <div className="flex items-center gap-1 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() => setPlanFilterFllibfat([])}
-                        className={`px-3 py-1 text-xs font-bold rounded-full transition-all cursor-pointer ${planFilterFllibfat.length === 0
-                          ? 'bg-[#0066ff] text-white shadow-md ring-2 ring-blue-300'
-                          : 'bg-slate-100/90 text-slate-700 hover:bg-slate-200'
-                          }`}
-                      >
-                        Todos
-                      </button>
-
-                      {[
-                        { id: 'S', label: 'S', desc: 'Liberado', activeColor: 'bg-[#0066ff] text-white shadow-md' },
-                        { id: 'N', label: 'N', desc: 'Bloqueado', activeColor: 'bg-amber-600 text-white shadow-md' }
-                      ].map(item => {
-                        const isSelected = planFilterFllibfat.includes(item.id)
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => {
-                              setPlanFilterFllibfat(prev =>
-                                prev.includes(item.id)
-                                  ? prev.filter(t => t !== item.id)
-                                  : [...prev, item.id]
-                              )
-                            }}
-                            className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer select-none ${isSelected
-                              ? `${item.activeColor} border-transparent`
-                              : 'bg-white border-slate-200/90 text-slate-700 hover:bg-slate-50'
-                              }`}
-                          >
-                            <span className="font-extrabold">{item.label}</span>
-                            <span className={`text-[9.5px] px-1.5 py-0.2 rounded-full font-sans ${isSelected ? 'bg-white/25 text-white' : 'bg-slate-100 text-slate-600'
-                              }`}>
-                              {item.desc}
-                            </span>
-                          </button>
-                        )
-                      })}
-
-                      {planFilterFllibfat.length > 0 && (
+                  {/* Slicers Rápidos (alinhados no topo-esquerdo) */}
+                  <div className="flex items-center gap-3.5 flex-wrap">
+                    {/* Coluna 1: 3 Linhas de Segmentações (Lib. Fat, Status Op, Tipo Modal) */}
+                    <div className="flex flex-col gap-1.5">
+                      {/* 1ª Linha: Liberação de Faturamento (FLLIBFAT) */}
+                      <div className="flex items-center gap-1 flex-wrap">
                         <button
                           type="button"
                           onClick={() => setPlanFilterFllibfat([])}
-                          className="text-[10px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer underline ml-1"
+                          className={`px-3 py-1 text-xs font-bold rounded-full transition-all cursor-pointer ${planFilterFllibfat.length === 0
+                            ? 'bg-[#0066ff] text-white shadow-md ring-2 ring-blue-300'
+                            : 'bg-slate-100/90 text-slate-700 hover:bg-slate-200'
+                            }`}
                         >
-                          Limpar
+                          Todos
                         </button>
-                      )}
-                    </div>
 
-                    {/* 2ª Linha: Status Operação */}
-                    <div className="flex items-center gap-1 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() => setPlanFilterStatusOp([])}
-                        className={`px-3 py-1 text-xs font-bold rounded-full transition-all cursor-pointer ${planFilterStatusOp.length === 0
-                          ? 'bg-[#0066ff] text-white shadow-md ring-2 ring-blue-300'
-                          : 'bg-slate-100/90 text-slate-700 hover:bg-slate-200'
-                          }`}
-                      >
-                        Todos
-                      </button>
+                        {[
+                          { id: 'S', label: 'S', desc: 'Liberado', activeColor: 'bg-[#0066ff] text-white shadow-md' },
+                          { id: 'N', label: 'N', desc: 'Bloqueado', activeColor: 'bg-amber-600 text-white shadow-md' }
+                        ].map(item => {
+                          const isSelected = planFilterFllibfat.includes(item.id)
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                setPlanFilterFllibfat(prev =>
+                                  prev.includes(item.id)
+                                    ? prev.filter(t => t !== item.id)
+                                    : [...prev, item.id]
+                                )
+                              }}
+                              className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer select-none ${isSelected
+                                ? `${item.activeColor} border-transparent`
+                                : 'bg-white border-slate-200/90 text-slate-700 hover:bg-slate-50'
+                                }`}
+                            >
+                              <span className="font-extrabold">{item.label}</span>
+                              <span className={`text-[9.5px] px-1.5 py-0.2 rounded-full font-sans ${isSelected ? 'bg-white/25 text-white' : 'bg-slate-100 text-slate-600'
+                                }`}>
+                                {item.desc}
+                              </span>
+                            </button>
+                          )
+                        })}
 
-                      {[
-                        { id: 'EM CARTEIRA', prefix: 'E', label: 'Em Carteira', activeColor: 'bg-[#0066ff] text-white shadow-md' },
-                        { id: 'EM PROCESSO', prefix: 'E', label: 'Em Processo', activeColor: 'bg-amber-600 text-white shadow-md' }
-                      ].map(item => {
-                        const isSelected = planFilterStatusOp.includes(item.id)
-                        return (
+                        {planFilterFllibfat.length > 0 && (
                           <button
-                            key={item.id}
                             type="button"
-                            onClick={() => {
-                              setPlanFilterStatusOp(prev =>
-                                prev.includes(item.id)
-                                  ? prev.filter(t => t !== item.id)
-                                  : [...prev, item.id]
-                              )
-                            }}
-                            className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer select-none ${isSelected
-                              ? `${item.activeColor} border-transparent`
-                              : 'bg-white border-slate-200/90 text-slate-700 hover:bg-slate-50'
-                              }`}
+                            onClick={() => setPlanFilterFllibfat([])}
+                            className="text-[10px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer underline ml-1"
                           >
-                            <span className="font-extrabold">{item.prefix}</span>
-                            <span>{item.label}</span>
+                            Limpar
                           </button>
-                        )
-                      })}
+                        )}
+                      </div>
 
-                      {planFilterStatusOp.length > 0 && (
+                      {/* 2ª Linha: Status Operação */}
+                      <div className="flex items-center gap-1 flex-wrap">
                         <button
                           type="button"
                           onClick={() => setPlanFilterStatusOp([])}
-                          className="text-[10px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer underline ml-1"
+                          className={`px-3 py-1 text-xs font-bold rounded-full transition-all cursor-pointer ${planFilterStatusOp.length === 0
+                            ? 'bg-[#0066ff] text-white shadow-md ring-2 ring-blue-300'
+                            : 'bg-slate-100/90 text-slate-700 hover:bg-slate-200'
+                            }`}
                         >
-                          Limpar
+                          Todos
                         </button>
-                      )}
-                    </div>
 
-                    {/* 3ª Linha: Tipo Modal */}
-                    <div className="flex items-center gap-1 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() => setPlanFilterTipoModal([])}
-                        className={`px-3 py-1 text-xs font-bold rounded-full transition-all cursor-pointer ${planFilterTipoModal.length === 0
-                          ? 'bg-[#0066ff] text-white shadow-md ring-2 ring-blue-300'
-                          : 'bg-slate-100/90 text-slate-700 hover:bg-slate-200'
-                          }`}
-                      >
-                        Todos
-                      </button>
+                        {[
+                          { id: 'EM CARTEIRA', prefix: 'E', label: 'Em Carteira', activeColor: 'bg-[#0066ff] text-white shadow-md' },
+                          { id: 'EM PROCESSO', prefix: 'E', label: 'Em Processo', activeColor: 'bg-amber-600 text-white shadow-md' }
+                        ].map(item => {
+                          const isSelected = planFilterStatusOp.includes(item.id)
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                setPlanFilterStatusOp(prev =>
+                                  prev.includes(item.id)
+                                    ? prev.filter(t => t !== item.id)
+                                    : [...prev, item.id]
+                                )
+                              }}
+                              className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer select-none ${isSelected
+                                ? `${item.activeColor} border-transparent`
+                                : 'bg-white border-slate-200/90 text-slate-700 hover:bg-slate-50'
+                                }`}
+                            >
+                              <span className="font-extrabold">{item.prefix}</span>
+                              <span>{item.label}</span>
+                            </button>
+                          )
+                        })}
 
-                      {[
-                        { id: 'Venda', label: 'Venda', badge: 'RO/COU', activeColor: 'bg-[#0066ff] text-white shadow-md' },
-                        { id: 'Abastecimento', label: 'Abastecimento', badge: 'ABI', activeColor: 'bg-emerald-600 text-white shadow-md' },
-                        { id: 'Tranfs', label: 'Tranfs', badge: 'TRF', activeColor: 'bg-purple-600 text-white shadow-md' }
-                      ].map(item => {
-                        const isSelected = planFilterTipoModal.includes(item.id)
-                        return (
+                        {planFilterStatusOp.length > 0 && (
                           <button
-                            key={item.id}
                             type="button"
-                            onClick={() => {
-                              setPlanFilterTipoModal(prev =>
-                                prev.includes(item.id)
-                                  ? prev.filter(t => t !== item.id)
-                                  : [...prev, item.id]
-                              )
-                            }}
-                            className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer select-none ${isSelected
-                              ? `${item.activeColor} border-transparent`
-                              : 'bg-white border-slate-200/90 text-slate-700 hover:bg-slate-50'
-                              }`}
+                            onClick={() => setPlanFilterStatusOp([])}
+                            className="text-[10px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer underline ml-1"
                           >
-                            <span>{item.label}</span>
-                            <span className={`text-[9px] px-1.5 py-0.2 rounded-full font-mono ${isSelected ? 'bg-white/25 text-white' : 'bg-slate-100 text-slate-600'
-                              }`}>
-                              {item.badge}
-                            </span>
+                            Limpar
                           </button>
-                        )
-                      })}
+                        )}
+                      </div>
 
-                      {planFilterTipoModal.length > 0 && (
+                      {/* 3ª Linha: Tipo Modal */}
+                      <div className="flex items-center gap-1 flex-wrap">
                         <button
                           type="button"
                           onClick={() => setPlanFilterTipoModal([])}
-                          className="inline-flex items-center gap-1 text-[10px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer ml-1"
+                          className={`px-3 py-1 text-xs font-bold rounded-full transition-all cursor-pointer ${planFilterTipoModal.length === 0
+                            ? 'bg-[#0066ff] text-white shadow-md ring-2 ring-blue-300'
+                            : 'bg-slate-100/90 text-slate-700 hover:bg-slate-200'
+                            }`}
                         >
-                          <Trash2 size={11} />
-                          <span>Limpar</span>
+                          Todos
                         </button>
-                      )}
+
+                        {[
+                          { id: 'Venda', label: 'Venda', badge: 'RO/COU', activeColor: 'bg-[#0066ff] text-white shadow-md' },
+                          { id: 'Abastecimento', label: 'Abastecimento', badge: 'ABI', activeColor: 'bg-emerald-600 text-white shadow-md' },
+                          { id: 'Tranfs', label: 'Tranfs', badge: 'TRF', activeColor: 'bg-purple-600 text-white shadow-md' }
+                        ].map(item => {
+                          const isSelected = planFilterTipoModal.includes(item.id)
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                setPlanFilterTipoModal(prev =>
+                                  prev.includes(item.id)
+                                    ? prev.filter(t => t !== item.id)
+                                    : [...prev, item.id]
+                                )
+                              }}
+                              className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer select-none ${isSelected
+                                ? `${item.activeColor} border-transparent`
+                                : 'bg-white border-slate-200/90 text-slate-700 hover:bg-slate-50'
+                                }`}
+                            >
+                              <span>{item.label}</span>
+                              <span className={`text-[9px] px-1.5 py-0.2 rounded-full font-mono ${isSelected ? 'bg-white/25 text-white' : 'bg-slate-100 text-slate-600'
+                                }`}>
+                                {item.badge}
+                              </span>
+                            </button>
+                          )
+                        })}
+
+                        {planFilterTipoModal.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setPlanFilterTipoModal([])}
+                            className="inline-flex items-center gap-1 text-[10px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer ml-1"
+                          >
+                            <Trash2 size={11} />
+                            <span>Limpar</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Divisor Vertical */}
+                    <div className="hidden sm:block w-[1.5px] self-stretch bg-slate-200/90 mx-0.5" />
+
+                    {/* Coluna 2: Segmentação de Região (convertida de dropdown para botões de segmentação) */}
+                    <div className="flex flex-col justify-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => setPlanFilterRegioes([])}
+                          className={`px-3 py-1 text-xs font-bold rounded-full transition-all cursor-pointer ${planFilterRegioes.length === 0
+                            ? 'bg-[#0066ff] text-white shadow-md ring-2 ring-blue-300'
+                            : 'bg-slate-100/90 text-slate-700 hover:bg-slate-200'
+                            }`}
+                        >
+                          Todos
+                        </button>
+
+                        {uniqueRegioesList.map(regiao => {
+                          const isSelected = planFilterRegioes.includes(regiao)
+                          const regUpper = regiao.toUpperCase()
+                          const activeColor =
+                            regUpper === 'CAPITAL'
+                              ? 'bg-[#0066ff] text-white shadow-md'
+                              : regUpper === 'METROPOLITANA'
+                              ? 'bg-indigo-600 text-white shadow-md'
+                              : regUpper === 'INTERIOR'
+                              ? 'bg-teal-600 text-white shadow-md'
+                              : 'bg-blue-600 text-white shadow-md'
+
+                          return (
+                            <button
+                              key={regiao}
+                              type="button"
+                              onClick={() => {
+                                setPlanFilterRegioes(prev =>
+                                  prev.includes(regiao)
+                                    ? prev.filter(r => r !== regiao)
+                                    : [...prev, regiao]
+                                )
+                              }}
+                              className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer select-none ${isSelected
+                                ? `${activeColor} border-transparent`
+                                : 'bg-white border-slate-200/90 text-slate-700 hover:bg-slate-50'
+                                }`}
+                            >
+                              <span>{regiao}</span>
+                            </button>
+                          )
+                        })}
+
+                        {planFilterRegioes.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setPlanFilterRegioes([])}
+                            className="inline-flex items-center gap-1 text-[10px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer ml-1"
+                          >
+                            <Trash2 size={11} />
+                            <span>Limpar</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -5917,7 +5983,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                     </div>
 
                     {/* 2. Filtro de Destino */}
-                    <div className="w-[160px] sm:w-[180px]">
+                    <div className="w-[180px] sm:w-[200px]">
                       <MultiSelectDropdown
                         label="Destino"
                         options={uniqueDestinosList}
@@ -5930,21 +5996,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                       />
                     </div>
 
-                    {/* 3. Filtro de Região */}
-                    <div className="w-[140px] sm:w-[155px]">
-                      <MultiSelectDropdown
-                        label="Região"
-                        options={uniqueRegioesList}
-                        selected={planFilterRegioes}
-                        onChange={setPlanFilterRegioes}
-                        placeholder="Todas as Regiões"
-                        searchable={false}
-                        compact={true}
-                        icon={<Globe size={11} />}
-                      />
-                    </div>
-
-                    {/* 4. Filtro de Modalidade */}
+                    {/* 3. Filtro de Modalidade */}
                     <div className="w-[150px] sm:w-[165px]">
                       <MultiSelectDropdown
                         label="Modalidade (Aux)"
