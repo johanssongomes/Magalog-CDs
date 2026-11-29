@@ -5689,50 +5689,52 @@ export const PcpJsMartinsPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Linha 1: Slicers (Esquerda), Filtros Empilhados (Centro) e Cards Rápidos de Visão Geral (Direita) */}
-              <div className="flex flex-col xl:flex-row items-stretch justify-between gap-4 pt-1 pb-1 relative z-20">
-                {/* Lado Esquerdo: Segmentações Rápidas por Botões Interativos (Slicers) */}
-                <div className="flex flex-col justify-between gap-2.5 shrink-0 w-full xl:w-auto xl:min-w-[340px] 2xl:min-w-[370px]">
-                  {/* 1ª Linha: Liberação de Faturamento (FLLIBFAT) */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="flex items-center gap-2 w-[165px] shrink-0">
-                      <div className="w-6 h-6 rounded-lg bg-[#071739] text-cyan-400 flex items-center justify-center shrink-0 shadow-xs">
-                        <FileText size={13} />
-                      </div>
-                      <span className="text-[10.5px] font-extrabold text-slate-800 uppercase tracking-wider">
-                        Lib. Faturamento:
-                      </span>
-                      {planFilterFllibfat.length > 0 && (
-                        <span className="text-[9.5px] text-indigo-700 bg-indigo-100 px-1.5 py-0.2 rounded font-extrabold">
-                          {planFilterFllibfat.length}
+              {/* Linha 1: Slicers (Esquerda) e Filtros Empilhados (Próximos) + Cards Rápidos de Visão Geral (Direita) */}
+              <div className="flex flex-col xl:flex-row items-start xl:items-center justify-between gap-4 xl:gap-6 pt-1 pb-1 relative z-20">
+                {/* Bloco Esquerda + Filtros agrupados sem espaçamento excessivo */}
+                <div className="flex flex-col md:flex-row items-start md:items-center gap-4 xl:gap-6 shrink-0">
+                  {/* Slicers Rápidos (compactos e juntos) */}
+                  <div className="flex flex-col gap-2 shrink-0">
+                    {/* 1ª Linha: Liberação de Faturamento (FLLIBFAT) */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex items-center gap-2 w-[165px] shrink-0">
+                        <div className="w-6 h-6 rounded-lg bg-[#071739] text-cyan-400 flex items-center justify-center shrink-0 shadow-xs">
+                          <FileText size={13} />
+                        </div>
+                        <span className="text-[10.5px] font-extrabold text-slate-800 uppercase tracking-wider">
+                          Lib. Faturamento:
                         </span>
-                      )}
-                    </div>
+                        {planFilterFllibfat.length > 0 && (
+                          <span className="text-[9.5px] text-indigo-700 bg-indigo-100 px-1.5 py-0.2 rounded font-extrabold">
+                            {planFilterFllibfat.length}
+                          </span>
+                        )}
+                      </div>
 
-                    <div className="flex items-center gap-1 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() => setPlanFilterFllibfat([])}
-                        className={`px-3 py-1 text-xs font-bold rounded-full transition-all cursor-pointer ${planFilterFllibfat.length === 0
-                          ? 'bg-[#0066ff] text-white shadow-md ring-2 ring-blue-300'
-                          : 'bg-slate-100/90 text-slate-700 hover:bg-slate-200'
-                          }`}
-                      >
-                        Todos
-                      </button>
+                      <div className="flex items-center gap-1 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => setPlanFilterFllibfat([])}
+                          className={`px-3 py-1 text-xs font-bold rounded-full transition-all cursor-pointer ${planFilterFllibfat.length === 0
+                            ? 'bg-[#0066ff] text-white shadow-md ring-2 ring-blue-300'
+                            : 'bg-slate-100/90 text-slate-700 hover:bg-slate-200'
+                            }`}
+                        >
+                          Todos
+                        </button>
 
-                      {[
-                        { id: 'S', label: 'S', desc: 'Liberado', activeColor: 'bg-[#0066ff] text-white shadow-md' },
-                        { id: 'N', label: 'N', desc: 'Bloqueado', activeColor: 'bg-amber-600 text-white shadow-md' }
-                      ].map(item => {
-                        const isSelected = planFilterFllibfat.includes(item.id)
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => {
-                              setPlanFilterFllibfat(prev =>
-                                prev.includes(item.id)
+                        {[
+                          { id: 'S', label: 'S', desc: 'Liberado', activeColor: 'bg-[#0066ff] text-white shadow-md' },
+                          { id: 'N', label: 'N', desc: 'Bloqueado', activeColor: 'bg-amber-600 text-white shadow-md' }
+                        ].map(item => {
+                          const isSelected = planFilterFllibfat.includes(item.id)
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                setPlanFilterFllibfat(prev =>
+                                  prev.includes(item.id)
                                   ? prev.filter(t => t !== item.id)
                                   : [...prev, item.id]
                               )
@@ -5904,8 +5906,11 @@ export const PcpJsMartinsPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Coluna Central: Os 5 Filtros Empilhados (Busca Rápida, Destino, Região, Modalidade, Linha) */}
-                <div className="flex flex-col gap-1.5 w-full xl:w-[280px] 2xl:w-[320px] shrink-0 bg-slate-50/70 p-2.5 rounded-2xl border border-slate-200/80 shadow-2xs relative z-30">
+                {/* Separador vertical elegante entre Slicers e Filtros */}
+                <div className="hidden md:block w-px h-28 bg-slate-200/90 shrink-0 self-center" />
+
+                {/* Filtros Empilhados (Próximos dos Slicers) */}
+                <div className="flex flex-col gap-1 w-full sm:w-[250px] md:w-[270px] shrink-0 bg-slate-50/80 p-2 rounded-xl border border-slate-200/80 shadow-2xs relative z-30">
                   {/* 1. Busca Destino / Rota / Pedido */}
                   <div className="space-y-0.5">
                     <div className="flex items-center justify-between">
@@ -5990,44 +5995,45 @@ export const PcpJsMartinsPage: React.FC = () => {
                     icon={<Link size={11} />}
                   />
                 </div>
+              </div>
 
-                {/* Lado Direito: Cards Rápidos de Visão Geral (Grid 2x2 Harmônico com a Altura) */}
-                <div className="w-full xl:w-[320px] 2xl:w-[360px] shrink-0 flex flex-col justify-center">
-                  <div className="grid grid-cols-2 gap-2 w-full h-full">
-                    {/* Card 1: Total Pedidos */}
-                    <div className="px-3.5 py-2.5 rounded-2xl bg-gradient-to-b from-white to-slate-50/90 border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-blue-200 transition-all flex flex-col justify-center">
-                      <span className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wider block">Total Pedidos</span>
-                      <span className="text-xl font-black text-slate-900 leading-tight block mt-0.5">
-                        {(planViewMode === 'comparativo' ? compTotals.totalPedidos : geralPedidos).toLocaleString('pt-BR')}
-                      </span>
-                    </div>
+              {/* Lado Direito: Cards Rápidos de Visão Geral (4 Colunas elegantes alinhadas à direita) */}
+              <div className="w-full xl:w-auto xl:min-w-[560px] xl:max-w-[760px] 2xl:min-w-[660px] 2xl:max-w-[840px] shrink-0 xl:ml-auto">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 w-full">
+                  {/* Card 1: Total Pedidos */}
+                  <div className="px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-gradient-to-b from-white to-slate-50/90 border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-blue-200 transition-all flex flex-col justify-center">
+                    <span className="text-[10.5px] sm:text-[11px] font-extrabold text-slate-500 uppercase tracking-wider block">Total Pedidos</span>
+                    <span className="text-xl sm:text-2xl font-black text-slate-900 leading-tight block mt-0.5">
+                      {(planViewMode === 'comparativo' ? compTotals.totalPedidos : geralPedidos).toLocaleString('pt-BR')}
+                    </span>
+                  </div>
 
-                    {/* Card 2: Volume Peças */}
-                    <div className="px-3.5 py-2.5 rounded-2xl bg-gradient-to-b from-white to-slate-50/90 border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-blue-300 transition-all flex flex-col justify-center">
-                      <span className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wider block">Volume Peças</span>
-                      <span className="text-xl font-black text-blue-600 leading-tight block mt-0.5">
-                        {Math.round(planViewMode === 'comparativo' ? compTotals.totalQtd : geralQtd).toLocaleString('pt-BR')}
-                      </span>
-                    </div>
+                  {/* Card 2: Volume Peças */}
+                  <div className="px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-gradient-to-b from-white to-slate-50/90 border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-blue-300 transition-all flex flex-col justify-center">
+                    <span className="text-[10.5px] sm:text-[11px] font-extrabold text-slate-500 uppercase tracking-wider block">Volume Peças</span>
+                    <span className="text-xl sm:text-2xl font-black text-blue-600 leading-tight block mt-0.5">
+                      {Math.round(planViewMode === 'comparativo' ? compTotals.totalQtd : geralQtd).toLocaleString('pt-BR')}
+                    </span>
+                  </div>
 
-                    {/* Card 3: Cubagem (m³) */}
-                    <div className="px-3.5 py-2.5 rounded-2xl bg-gradient-to-b from-white to-slate-50/90 border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-purple-300 transition-all flex flex-col justify-center">
-                      <span className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wider block">Cubagem (m³)</span>
-                      <span className="text-xl font-black text-purple-600 leading-tight block mt-0.5">
-                        {(planViewMode === 'comparativo' ? compTotals.totalCub : geralCub).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
-                      </span>
-                    </div>
+                  {/* Card 3: Cubagem (m³) */}
+                  <div className="px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-gradient-to-b from-white to-slate-50/90 border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-purple-300 transition-all flex flex-col justify-center">
+                    <span className="text-[10.5px] sm:text-[11px] font-extrabold text-slate-500 uppercase tracking-wider block">Cubagem (m³)</span>
+                    <span className="text-xl sm:text-2xl font-black text-purple-600 leading-tight block mt-0.5">
+                      {(planViewMode === 'comparativo' ? compTotals.totalCub : geralCub).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                    </span>
+                  </div>
 
-                    {/* Card 4: Faturamento */}
-                    <div className="px-3.5 py-2.5 rounded-2xl bg-gradient-to-b from-white to-slate-50/90 border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-emerald-300 transition-all flex flex-col justify-center">
-                      <span className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wider block">Faturamento</span>
-                      <span className="text-xl font-black text-emerald-600 leading-tight block mt-0.5">
-                        {(planViewMode === 'comparativo' ? compTotals.totalValor : geralValor).toLocaleString('pt-BR', { notation: 'compact', style: 'currency', currency: 'BRL' })}
-                      </span>
-                    </div>
+                  {/* Card 4: Faturamento */}
+                  <div className="px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-gradient-to-b from-white to-slate-50/90 border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-emerald-300 transition-all flex flex-col justify-center">
+                    <span className="text-[10.5px] sm:text-[11px] font-extrabold text-slate-500 uppercase tracking-wider block">Faturamento</span>
+                    <span className="text-xl sm:text-2xl font-black text-emerald-600 leading-tight block mt-0.5">
+                      {(planViewMode === 'comparativo' ? compTotals.totalValor : geralValor).toLocaleString('pt-BR', { notation: 'compact', style: 'currency', currency: 'BRL' })}
+                    </span>
                   </div>
                 </div>
               </div>
+            </div>
 
               {/* Linha 2: Segmentação por Prazos / SLA em formato de Cards Operacionais Ampliados e Destacados */}
               <div className="pt-3 border-t border-slate-100/90 flex items-stretch gap-2 overflow-x-auto pb-1.5 select-none scrollbar-thin w-fit max-w-full relative z-0">
