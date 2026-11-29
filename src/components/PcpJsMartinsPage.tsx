@@ -44,6 +44,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ArrowUpDown,
+  ArrowLeftRight,
   FileText,
   Tag,
   Zap,
@@ -1248,16 +1249,20 @@ export const PcpJsMartinsPage: React.FC = () => {
     })
   }
 
-  // Estado para recolher/expandir datas na Visão 2 do painel lateral (agrupado por DT. PEDIDO)
+  // Estado para recolher/expandir datas na Visão 2 do painel lateral (agrupado por DT. PEDIDO ou PREV. ENTREGA)
   const [collapsedDates, setCollapsedDates] = useState<Set<string>>(new Set())
-  const toggleCollapseDate = (dtPedido: string) => {
+  const toggleCollapseDate = (dateKey: string) => {
     setCollapsedDates(prev => {
       const next = new Set(prev)
-      if (next.has(dtPedido)) next.delete(dtPedido)
-      else next.add(dtPedido)
+      if (next.has(dateKey)) next.delete(dateKey)
+      else next.add(dateKey)
       return next
     })
   }
+
+  // Modo de agrupamento da Visão 2: 'dtPedido' (padrão) ou 'prevEntrega'
+  type DateGroupMode = 'dtPedido' | 'prevEntrega'
+  const [dateGroupMode, setDateGroupMode] = useState<DateGroupMode>('dtPedido')
 
   // Ordenação da Visão 2 (Cruzamento Dt. Pedido x Prev. Entrega)
   type DateSortKey = 'dtPedido' | 'prevEntrega' | 'carteiraPedidos' | 'carteiraQtd' | 'carteiraCub' | 'processoPedidos' | 'processoQtd' | 'processoCub' | 'totalPedidos' | 'totalQtd' | 'totalCub'
@@ -4679,12 +4684,14 @@ export const PcpJsMartinsPage: React.FC = () => {
           : linhaSummaries
 
         // --------------------------------------------------------------------------
-        // VISÃO 2 (PAINEL LATERAL): AGRUPAMENTO POR DATA DO PEDIDO x PREV. ENTREGA
+        // VISÃO 2 (PAINEL LATERAL): AGRUPAMENTO POR DATA DO PEDIDO OU PREV. ENTREGA
         // --------------------------------------------------------------------------
+        const isGroupByPrev = dateGroupMode === 'prevEntrega'
+
         interface DateItemDetail {
-          prevEntrega: string
-          prevEntregaRaw: any
-          prevEntregaTimestamp: number
+          dateStr: string
+          dateRaw: any
+          dateTimestamp: number
           prazo: string
           carteiraPedidosSet: Set<string>
           carteiraQtd: number
@@ -4697,10 +4704,11 @@ export const PcpJsMartinsPage: React.FC = () => {
           totalCub: number
         }
 
-        interface DatePedidoGroup {
-          dtPedido: string
-          dtPedidoRaw: any
-          dtPedidoTimestamp: number
+        interface DateGroupData {
+          dateStr: string
+          dateRaw: any
+          dateTimestamp: number
+          prazo: string
           itensMap: Map<string, DateItemDetail>
           carteiraPedidosSet: Set<string>
           carteiraQtd: number
@@ -4713,7 +4721,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           totalCub: number
         }
 
-        const datePedidoGroupsMap = new Map<string, DatePedidoGroup>()
+        const datePedidoGroupsMap = new Map<string, DateGroupData>()
 
         enrichedForComparative.forEach(r => {
           // Regra: Na visão Cruzamento Dt. Pedido x Previsão Entrega, não incluir os modais RET, LEN e RLE
@@ -4733,11 +4741,17 @@ export const PcpJsMartinsPage: React.FC = () => {
           const dtPedStr = rawDtPed ? formatDateBR(rawDtPed) : '-'
           const prevEntStr = rawPrevEnt ? formatDateBR(rawPrevEnt) : '-'
 
-          if (!datePedidoGroupsMap.has(dtPedStr)) {
-            datePedidoGroupsMap.set(dtPedStr, {
-              dtPedido: dtPedStr,
-              dtPedidoRaw: rawDtPed,
-              dtPedidoTimestamp: parseDateOrPrazoToTimestamp(rawDtPed),
+          const primaryStr = isGroupByPrev ? prevEntStr : dtPedStr
+          const primaryRaw = isGroupByPrev ? rawPrevEnt : rawDtPed
+          const secondaryStr = isGroupByPrev ? dtPedStr : prevEntStr
+          const secondaryRaw = isGroupByPrev ? rawDtPed : rawPrevEnt
+
+          if (!datePedidoGroupsMap.has(primaryStr)) {
+            datePedidoGroupsMap.set(primaryStr, {
+              dateStr: primaryStr,
+              dateRaw: primaryRaw,
+              dateTimestamp: parseDateOrPrazoToTimestamp(primaryRaw),
+              prazo: isGroupByPrev ? String(r.calc_prazo || '') : '',
               itensMap: new Map(),
               carteiraPedidosSet: new Set(),
               carteiraQtd: 0,
@@ -4751,14 +4765,17 @@ export const PcpJsMartinsPage: React.FC = () => {
             })
           }
 
-          const grp = datePedidoGroupsMap.get(dtPedStr)!
+          const grp = datePedidoGroupsMap.get(primaryStr)!
+          if (isGroupByPrev && !grp.prazo && r.calc_prazo) {
+            grp.prazo = String(r.calc_prazo)
+          }
 
-          if (!grp.itensMap.has(prevEntStr)) {
-            grp.itensMap.set(prevEntStr, {
-              prevEntrega: prevEntStr,
-              prevEntregaRaw: rawPrevEnt,
-              prevEntregaTimestamp: parseDateOrPrazoToTimestamp(rawPrevEnt),
-              prazo: String(r.calc_prazo || ''),
+          if (!grp.itensMap.has(secondaryStr)) {
+            grp.itensMap.set(secondaryStr, {
+              dateStr: secondaryStr,
+              dateRaw: secondaryRaw,
+              dateTimestamp: parseDateOrPrazoToTimestamp(secondaryRaw),
+              prazo: !isGroupByPrev ? String(r.calc_prazo || '') : '',
               carteiraPedidosSet: new Set(),
               carteiraQtd: 0,
               carteiraCub: 0,
@@ -4771,8 +4788,8 @@ export const PcpJsMartinsPage: React.FC = () => {
             })
           }
 
-          const itm = grp.itensMap.get(prevEntStr)!
-          if (!itm.prazo && r.calc_prazo) {
+          const itm = grp.itensMap.get(secondaryStr)!
+          if (!isGroupByPrev && !itm.prazo && r.calc_prazo) {
             itm.prazo = String(r.calc_prazo)
           }
           const rawSt = String(r.calc_status_op || '').toUpperCase()
@@ -4809,9 +4826,9 @@ export const PcpJsMartinsPage: React.FC = () => {
         })
 
         interface FormattedDateDetail {
-          prevEntrega: string
-          prevEntregaRaw: any
-          prevEntregaTimestamp: number
+          dateStr: string
+          dateRaw: any
+          dateTimestamp: number
           prazo: string
           carteiraPedidosCount: number
           carteiraQtd: number
@@ -4825,9 +4842,10 @@ export const PcpJsMartinsPage: React.FC = () => {
         }
 
         interface FormattedDateGroup {
-          dtPedido: string
-          dtPedidoRaw: any
-          dtPedidoTimestamp: number
+          dateStr: string
+          dateRaw: any
+          dateTimestamp: number
+          prazo: string
           carteiraPedidosCount: number
           carteiraQtd: number
           carteiraCub: number
@@ -4876,9 +4894,9 @@ export const PcpJsMartinsPage: React.FC = () => {
 
         const sortedDateGroups: FormattedDateGroup[] = Array.from(datePedidoGroupsMap.values()).map(grp => {
           const itens: FormattedDateDetail[] = Array.from(grp.itensMap.values()).map(it => ({
-            prevEntrega: it.prevEntrega,
-            prevEntregaRaw: it.prevEntregaRaw,
-            prevEntregaTimestamp: it.prevEntregaTimestamp,
+            dateStr: it.dateStr,
+            dateRaw: it.dateRaw,
+            dateTimestamp: it.dateTimestamp,
             prazo: it.prazo,
             carteiraPedidosCount: it.carteiraPedidosSet.size,
             carteiraQtd: it.carteiraQtd,
@@ -4894,8 +4912,9 @@ export const PcpJsMartinsPage: React.FC = () => {
           itens.sort((a, b) => {
             let diff = 0
             switch (effectiveDateSortKey) {
+              case 'dtPedido':
               case 'prevEntrega':
-                diff = a.prevEntregaTimestamp - b.prevEntregaTimestamp
+                diff = a.dateTimestamp - b.dateTimestamp
                 break
               case 'carteiraPedidos':
                 diff = a.carteiraPedidosCount - b.carteiraPedidosCount
@@ -4925,16 +4944,17 @@ export const PcpJsMartinsPage: React.FC = () => {
                 diff = a.totalCub - b.totalCub
                 break
               default:
-                diff = a.prevEntregaTimestamp - b.prevEntregaTimestamp
+                diff = a.dateTimestamp - b.dateTimestamp
                 break
             }
             return dateSortAsc ? diff : -diff
           })
 
           return {
-            dtPedido: grp.dtPedido,
-            dtPedidoRaw: grp.dtPedidoRaw,
-            dtPedidoTimestamp: grp.dtPedidoTimestamp,
+            dateStr: grp.dateStr,
+            dateRaw: grp.dateRaw,
+            dateTimestamp: grp.dateTimestamp,
+            prazo: grp.prazo,
             carteiraPedidosCount: grp.carteiraPedidosSet.size,
             carteiraQtd: grp.carteiraQtd,
             carteiraCub: grp.carteiraCub,
@@ -4952,12 +4972,22 @@ export const PcpJsMartinsPage: React.FC = () => {
           let diff = 0
           switch (effectiveDateSortKey) {
             case 'dtPedido':
-              diff = a.dtPedidoTimestamp - b.dtPedidoTimestamp
+              if (!isGroupByPrev) {
+                diff = a.dateTimestamp - b.dateTimestamp
+              } else {
+                const minA = a.itens.length > 0 ? a.itens[0].dateTimestamp : 0
+                const minB = b.itens.length > 0 ? b.itens[0].dateTimestamp : 0
+                diff = minA - minB
+              }
               break
             case 'prevEntrega':
-              const minA = a.itens.length > 0 ? a.itens[0].prevEntregaTimestamp : 0
-              const minB = b.itens.length > 0 ? b.itens[0].prevEntregaTimestamp : 0
-              diff = minA - minB
+              if (isGroupByPrev) {
+                diff = a.dateTimestamp - b.dateTimestamp
+              } else {
+                const minA = a.itens.length > 0 ? a.itens[0].dateTimestamp : 0
+                const minB = b.itens.length > 0 ? b.itens[0].dateTimestamp : 0
+                diff = minA - minB
+              }
               break
             case 'carteiraPedidos':
               diff = a.carteiraPedidosCount - b.carteiraPedidosCount
@@ -4994,9 +5024,9 @@ export const PcpJsMartinsPage: React.FC = () => {
         const filteredDateGroups = prSearch
           ? sortedDateGroups
               .map(group => {
-                const matchDtPed = group.dtPedido.toLowerCase().includes(prSearch)
-                const matchingItens = group.itens.filter(it => it.prevEntrega.toLowerCase().includes(prSearch))
-                if (matchDtPed) return group
+                const matchPrimary = group.dateStr.toLowerCase().includes(prSearch)
+                const matchingItens = group.itens.filter(it => it.dateStr.toLowerCase().includes(prSearch))
+                if (matchPrimary) return group
                 if (matchingItens.length > 0) {
                   return {
                     ...group,
@@ -7438,10 +7468,13 @@ export const PcpJsMartinsPage: React.FC = () => {
                       <div className="flex items-center gap-2">
                         <CalendarDays size={15} className="text-sky-300 shrink-0" />
                         <span className="text-[11px] font-black tracking-wide uppercase">
-                          {isAbaFiltered ? 'Cruzamento Dt. Pedido x DTPedido (Carteira vs Processo)' : 'Cruzamento Dt. Pedido x Previsão Entrega (Carteira vs Processo)'}
+                          {isGroupByPrev
+                            ? 'Cruzamento Previsão Entrega x Dt. Pedido (Carteira vs Processo)'
+                            : (isAbaFiltered ? 'Cruzamento Dt. Pedido x DTPedido (Carteira vs Processo)' : 'Cruzamento Dt. Pedido x Previsão Entrega (Carteira vs Processo)')
+                          }
                         </span>
                         <span className="text-[10px] px-2 py-0.5 rounded-md bg-[#164e85] text-sky-100 border border-sky-500/30 font-bold whitespace-nowrap">
-                          {sortedDateGroups.length} datas
+                          {sortedDateGroups.length} datas {isGroupByPrev ? '(Prev. Entrega)' : '(Dt. Pedido)'}
                         </span>
                       </div>
 
@@ -7468,6 +7501,42 @@ export const PcpJsMartinsPage: React.FC = () => {
                           )}
                         </div>
 
+                        {/* Botão Alternar Agrupamento (Dt. Pedido vs Prev. Entrega) */}
+                        <div className="flex items-center bg-[#072440] p-0.5 rounded-lg border border-sky-400/25">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDateGroupMode('dtPedido')
+                              setDateSortKey('dtPedido')
+                              setCollapsedDates(new Set())
+                            }}
+                            title="Agrupar por Data do Pedido"
+                            className={`px-2 py-0.5 text-[9.5px] font-bold rounded transition-all cursor-pointer ${
+                              dateGroupMode === 'dtPedido'
+                                ? 'bg-blue-600 text-white shadow-xs'
+                                : 'text-sky-200/80 hover:text-white hover:bg-white/10'
+                            }`}
+                          >
+                            Dt. Pedido
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDateGroupMode('prevEntrega')
+                              setDateSortKey('prevEntrega')
+                              setCollapsedDates(new Set())
+                            }}
+                            title="Agrupar por Previsão de Entrega"
+                            className={`px-2 py-0.5 text-[9.5px] font-bold rounded transition-all cursor-pointer ${
+                              dateGroupMode === 'prevEntrega'
+                                ? 'bg-blue-600 text-white shadow-xs'
+                                : 'text-sky-200/80 hover:text-white hover:bg-white/10'
+                            }`}
+                          >
+                            Prev. Entrega
+                          </button>
+                        </div>
+
                         {/* Botões Expandir / Recolher Tudo */}
                         <div className="flex items-center bg-[#072440] p-0.5 rounded-lg border border-sky-400/25">
                           <button
@@ -7480,7 +7549,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                           </button>
                           <button
                             type="button"
-                            onClick={() => setCollapsedDates(new Set(sortedDateGroups.map(d => d.dtPedido)))}
+                            onClick={() => setCollapsedDates(new Set(sortedDateGroups.map(d => d.dateStr)))}
                             title="Recolher todas as datas"
                             className="px-2 py-0.5 text-[9.5px] font-bold text-sky-200/90 hover:text-white hover:bg-white/10 rounded transition-all cursor-pointer"
                           >
@@ -7497,7 +7566,24 @@ export const PcpJsMartinsPage: React.FC = () => {
                           {/* Super-headers */}
                           <tr className="divide-x divide-white/10 text-center">
                             <th colSpan={2} className="py-1 px-2 bg-[#0e3b66] text-white tracking-widest font-extrabold">
-                              DATAS
+                              <div className="flex items-center justify-center gap-2">
+                                <span>DATAS</span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    const next = dateGroupMode === 'dtPedido' ? 'prevEntrega' : 'dtPedido'
+                                    setDateGroupMode(next)
+                                    setDateSortKey(next)
+                                    setCollapsedDates(new Set())
+                                  }}
+                                  title={`Clique para alternar agrupamento (atualmente: ${dateGroupMode === 'dtPedido' ? 'Dt. Pedido' : 'Prev. Entrega'})`}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500/35 text-sky-200 hover:text-white border border-sky-400/30 text-[8px] font-bold tracking-normal transition-all cursor-pointer normal-case shadow-2xs"
+                                >
+                                  <ArrowLeftRight size={10} className="text-sky-300" />
+                                  <span>Alternar ({dateGroupMode === 'dtPedido' ? 'Dt. Pedido' : 'Prev. Entrega'})</span>
+                                </button>
+                              </div>
                             </th>
                             {showCarteira && (
                               <th colSpan={3} className="py-1 px-2 bg-[#123e6b] text-sky-200 tracking-widest font-black">
@@ -7522,27 +7608,30 @@ export const PcpJsMartinsPage: React.FC = () => {
 
                           {/* Subcolunas com Classificação (Sort) */}
                           <tr className="divide-x divide-white/10 text-center text-[8px] select-none">
+                            {/* Coluna 1 (Agrupamento Principal) */}
                             <th
-                              onClick={() => handleDateSort('dtPedido')}
-                              title="Clique para classificar por Data do Pedido"
-                              className="py-1.5 px-2 font-bold w-[75px] min-w-[75px] bg-[#0c3359] cursor-pointer hover:bg-[#14487a] transition-colors"
+                              onClick={() => handleDateSort(isGroupByPrev ? 'prevEntrega' : 'dtPedido')}
+                              title={isGroupByPrev ? "Clique para classificar por Previsão de Entrega" : "Clique para classificar por Data do Pedido"}
+                              className={`py-1.5 px-2 font-bold ${isGroupByPrev ? 'w-[115px] min-w-[115px]' : 'w-[80px] min-w-[80px]'} bg-[#0c3359] cursor-pointer hover:bg-[#14487a] transition-colors`}
                             >
                               <div className="flex items-center justify-center gap-0.5">
-                                <span>DT. PEDIDO</span>
+                                <span>{isGroupByPrev ? (isAbaFiltered ? 'DTPEDIDO' : 'PREV. ENTREGA') : 'DT. PEDIDO'}</span>
                                 <span className="text-[7.5px] text-sky-300 font-mono">
-                                  {dateSortKey === 'dtPedido' ? (dateSortAsc ? '▲' : '▼') : '↕'}
+                                  {dateSortKey === (isGroupByPrev ? 'prevEntrega' : 'dtPedido') ? (dateSortAsc ? '▲' : '▼') : '↕'}
                                 </span>
                               </div>
                             </th>
+
+                            {/* Coluna 2 (Agrupamento Secundário) */}
                             <th
-                              onClick={() => handleDateSort('prevEntrega')}
-                              title={isAbaFiltered ? "Clique para classificar por Data do Pedido" : "Clique para classificar por Previsão de Entrega"}
-                              className="py-1.5 px-2 font-bold w-[110px] min-w-[110px] bg-[#0c3359] cursor-pointer hover:bg-[#14487a] transition-colors"
+                              onClick={() => handleDateSort(isGroupByPrev ? 'dtPedido' : 'prevEntrega')}
+                              title={isGroupByPrev ? "Clique para classificar por Data do Pedido" : (isAbaFiltered ? "Clique para classificar por Data do Pedido" : "Clique para classificar por Previsão de Entrega")}
+                              className={`py-1.5 px-2 font-bold ${isGroupByPrev ? 'w-[85px] min-w-[85px]' : 'w-[115px] min-w-[115px]'} bg-[#0c3359] cursor-pointer hover:bg-[#14487a] transition-colors`}
                             >
                               <div className="flex items-center justify-center gap-0.5">
-                                <span>{isAbaFiltered ? 'DTPedido' : 'PREV. ENTREGA'}</span>
+                                <span>{isGroupByPrev ? 'DT. PEDIDO' : (isAbaFiltered ? 'DTPedido' : 'PREV. ENTREGA')}</span>
                                 <span className="text-[7.5px] text-sky-300 font-mono">
-                                  {dateSortKey === 'prevEntrega' ? (dateSortAsc ? '▲' : '▼') : '↕'}
+                                  {dateSortKey === (isGroupByPrev ? 'dtPedido' : 'prevEntrega') ? (dateSortAsc ? '▲' : '▼') : '↕'}
                                 </span>
                               </div>
                             </th>
@@ -7676,44 +7765,58 @@ export const PcpJsMartinsPage: React.FC = () => {
                             </tr>
                           ) : (
                             filteredDateGroups.map(group => {
-                              const isCollapsed = collapsedDates.has(group.dtPedido)
+                              const isCollapsed = collapsedDates.has(group.dateStr)
                               return (
-                                <React.Fragment key={group.dtPedido}>
-                                  {/* Linha Grupo de Data do Pedido (Nível 1) */}
+                                <React.Fragment key={group.dateStr}>
+                                  {/* Linha Grupo Principal (Nível 1) */}
                                   <tr
                                     onClick={() => {
-                                      if (group.itens.length > 1) toggleCollapseDate(group.dtPedido)
+                                      if (group.itens.length > 1) toggleCollapseDate(group.dateStr)
                                     }}
                                     className={`bg-slate-100/90 hover:bg-slate-200/80 transition-colors font-bold border-y border-slate-200 divide-x divide-slate-200/80 select-none text-[10px] ${
                                       group.itens.length > 1 ? 'cursor-pointer' : ''
                                     }`}
                                   >
-                                    {/* DT. PEDIDO */}
-                                    <td className="py-1.5 px-2 text-slate-900 text-center font-mono font-bold bg-slate-50/40 w-[75px] min-w-[75px]">
+                                    {/* Coluna 1 Principal */}
+                                    <td className={`py-1.5 px-2 text-slate-900 text-center font-mono font-bold bg-slate-50/40 ${isGroupByPrev ? 'w-[115px] min-w-[115px]' : 'w-[80px] min-w-[80px]'}`}>
                                       <div className="flex items-center justify-center gap-1">
                                         {group.itens.length > 1 && (
                                           <span className="w-3.5 h-3.5 rounded flex items-center justify-center bg-white border border-slate-300 text-[9px] font-black text-slate-700 shadow-2xs shrink-0">
                                             {isCollapsed ? '+' : '−'}
                                           </span>
                                         )}
-                                        <span className="font-black text-[10.5px]">{group.dtPedido}</span>
+                                        <span className="font-black text-[10.5px]">{group.dateStr}</span>
+                                        {isGroupByPrev && group.prazo && (
+                                          <span className={`text-[8px] font-extrabold px-1 py-0.5 rounded ${
+                                            group.prazo === 'Vencido'
+                                              ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                                              : group.prazo === 'Erro'
+                                                ? 'bg-amber-100 text-amber-900 border border-amber-300 font-black'
+                                                : group.prazo === 'D0'
+                                                  ? 'bg-blue-100 text-blue-800 border border-blue-200'
+                                                  : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                          }`}>
+                                            {group.prazo}
+                                          </span>
+                                        )}
                                       </div>
                                     </td>
 
-                                    {/* PREV. ENTREGA */}
-                                    <td className="py-1.5 px-2 text-center font-mono font-bold text-blue-800 bg-blue-50/20 w-[110px] min-w-[110px]">
+                                    {/* Coluna 2 Secundária */}
+                                    <td className={`py-1.5 px-2 text-center font-mono font-bold text-blue-800 bg-blue-50/20 ${isGroupByPrev ? 'w-[85px] min-w-[85px]' : 'w-[115px] min-w-[115px]'}`}>
                                       {group.itens.length === 1 ? (
                                         <div className="flex items-center justify-center gap-1.5">
-                                          <span>{group.itens[0].prevEntrega}</span>
-                                          {group.itens[0].prazo && (
-                                            <span className={`text-[8px] font-extrabold px-1 py-0.5 rounded ${group.itens[0].prazo === 'Vencido'
-                                              ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                                              : group.itens[0].prazo === 'Erro'
-                                                ? 'bg-amber-100 text-amber-900 border border-amber-300 font-black'
-                                                : group.itens[0].prazo === 'D0'
-                                                  ? 'bg-blue-100 text-blue-800 border border-blue-200'
-                                                  : 'bg-slate-100 text-slate-700 border border-slate-200'
-                                              }`}>
+                                          <span>{group.itens[0].dateStr}</span>
+                                          {!isGroupByPrev && group.itens[0].prazo && (
+                                            <span className={`text-[8px] font-extrabold px-1 py-0.5 rounded ${
+                                              group.itens[0].prazo === 'Vencido'
+                                                ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                                                : group.itens[0].prazo === 'Erro'
+                                                  ? 'bg-amber-100 text-amber-900 border border-amber-300 font-black'
+                                                  : group.itens[0].prazo === 'D0'
+                                                    ? 'bg-blue-100 text-blue-800 border border-blue-200'
+                                                    : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                            }`}>
                                               {group.itens[0].prazo}
                                             </span>
                                           )}
@@ -7762,10 +7865,10 @@ export const PcpJsMartinsPage: React.FC = () => {
                                     </td>
                                   </tr>
 
-                                  {/* Detalhe das Previsões de Entrega desta Data do Pedido (Nível 2 - apenas quando houver mais de uma previsão) */}
+                                  {/* Detalhe das datas secundárias (Nível 2 - apenas quando houver mais de uma data secundária) */}
                                   {group.itens.length > 1 && !isCollapsed && group.itens.map(item => (
                                     <tr
-                                      key={item.prevEntrega}
+                                      key={item.dateStr}
                                       className="hover:bg-blue-50/30 transition-colors divide-x divide-slate-100 text-center font-mono text-[9.5px]"
                                     >
                                       <td className="py-1 px-2 text-slate-400 font-mono text-[9px] bg-slate-50/20 text-center">
@@ -7773,14 +7876,17 @@ export const PcpJsMartinsPage: React.FC = () => {
                                       </td>
                                       <td className="py-1 px-2 text-blue-800 font-bold bg-blue-50/20">
                                         <div className="flex items-center justify-center gap-1.5">
-                                          <span>{item.prevEntrega}</span>
-                                          {item.prazo && (
-                                            <span className={`text-[8px] font-extrabold px-1 py-0.5 rounded ${item.prazo === 'Vencido'
-                                              ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                                              : item.prazo === 'D0'
-                                                ? 'bg-blue-100 text-blue-800 border border-blue-200'
-                                                : 'bg-slate-100 text-slate-700 border border-slate-200'
-                                              }`}>
+                                          <span>{item.dateStr}</span>
+                                          {!isGroupByPrev && item.prazo && (
+                                            <span className={`text-[8px] font-extrabold px-1 py-0.5 rounded ${
+                                              item.prazo === 'Vencido'
+                                                ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                                                : item.prazo === 'Erro'
+                                                  ? 'bg-amber-100 text-amber-900 border border-amber-300 font-black'
+                                                  : item.prazo === 'D0'
+                                                    ? 'bg-blue-100 text-blue-800 border border-blue-200'
+                                                    : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                            }`}>
                                               {item.prazo}
                                             </span>
                                           )}
@@ -7836,7 +7942,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                         <tfoot className="sticky bottom-0 z-20 bg-[#0e3b66] text-white font-black text-[9px] uppercase border-t-2 border-[#0a2c4d]">
                           <tr className="divide-x divide-white/10 text-center font-mono">
                             <td colSpan={2} className="py-2 px-2 text-left font-sans tracking-wider text-white">
-                              TOTAL GERAL ({sortedDateGroups.length} DATAS DE PEDIDO)
+                              TOTAL GERAL ({sortedDateGroups.length} {isGroupByPrev ? 'DATAS DE PREVISÃO DE ENTREGA' : 'DATAS DE PEDIDO'})
                             </td>
                             {/* Carteira */}
                             {showCarteira && (
