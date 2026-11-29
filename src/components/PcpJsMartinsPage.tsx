@@ -5884,8 +5884,9 @@ export const PcpJsMartinsPage: React.FC = () => {
                     {/* Divisor Vertical */}
                     <div className="hidden sm:block w-[1.5px] self-stretch bg-slate-200/90 mx-0.5" />
 
-                    {/* Coluna 2: Segmentação de Região (convertida de dropdown para botões de segmentação) */}
+                    {/* Coluna 2: Segmentações de Região e Modalidade (Aux) */}
                     <div className="flex flex-col justify-center gap-1.5">
+                      {/* Linha 1: Região */}
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <button
                           type="button"
@@ -5942,13 +5943,71 @@ export const PcpJsMartinsPage: React.FC = () => {
                           </button>
                         )}
                       </div>
+
+                      {/* Linha 2: Modalidade (Aux) */}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => setPlanFilterModalidades([])}
+                          className={`px-3 py-1 text-xs font-bold rounded-full transition-all cursor-pointer ${planFilterModalidades.length === 0
+                            ? 'bg-[#0066ff] text-white shadow-md ring-2 ring-blue-300'
+                            : 'bg-slate-100/90 text-slate-700 hover:bg-slate-200'
+                            }`}
+                        >
+                          Todos
+                        </button>
+
+                        {uniqueModalidadesList.map(modalidade => {
+                          const isSelected = planFilterModalidades.includes(modalidade)
+                          const modUpper = modalidade.toUpperCase()
+                          const activeColor =
+                            modUpper.includes('ROD')
+                              ? 'bg-violet-600 text-white shadow-md'
+                              : modUpper.includes('COUR')
+                              ? 'bg-purple-600 text-white shadow-md'
+                              : modUpper.includes('ABA')
+                              ? 'bg-emerald-600 text-white shadow-md'
+                              : 'bg-indigo-600 text-white shadow-md'
+
+                          return (
+                            <button
+                              key={modalidade}
+                              type="button"
+                              onClick={() => {
+                                setPlanFilterModalidades(prev =>
+                                  prev.includes(modalidade)
+                                    ? prev.filter(m => m !== modalidade)
+                                    : [...prev, modalidade]
+                                )
+                              }}
+                              className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer select-none ${isSelected
+                                ? `${activeColor} border-transparent`
+                                : 'bg-white border-slate-200/90 text-slate-700 hover:bg-slate-50'
+                                }`}
+                            >
+                              <span>{modalidade}</span>
+                            </button>
+                          )
+                        })}
+
+                        {planFilterModalidades.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setPlanFilterModalidades([])}
+                            className="inline-flex items-center gap-1 text-[10px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer ml-1"
+                          >
+                            <Trash2 size={11} />
+                            <span>Limpar</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
 
                   {/* 2. Filtros em Linha (Horizontal, abaixo dos Slicers) */}
                   <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100/90 relative z-30">
                     {/* 1. Busca Destino / Rota / Pedido */}
-                    <div className="w-[190px] sm:w-[210px] space-y-0.5">
+                    <div className="w-[190px] sm:w-[220px] space-y-0.5">
                       <div className="flex items-center justify-between">
                         <label className="text-[9.5px] font-extrabold text-slate-500 uppercase tracking-wider flex items-center gap-1">
                           <Search size={10} className="text-blue-600" />
@@ -5983,7 +6042,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                     </div>
 
                     {/* 2. Filtro de Destino */}
-                    <div className="w-[180px] sm:w-[200px]">
+                    <div className="w-[200px] sm:w-[230px]">
                       <MultiSelectDropdown
                         label="Destino"
                         options={uniqueDestinosList}
@@ -5996,17 +6055,18 @@ export const PcpJsMartinsPage: React.FC = () => {
                       />
                     </div>
 
-                    {/* 3. Filtro de Modalidade */}
-                    <div className="w-[150px] sm:w-[165px]">
+                    {/* 3. Filtro de Linha */}
+                    <div className="w-[180px] sm:w-[200px]">
                       <MultiSelectDropdown
-                        label="Modalidade (Aux)"
-                        options={uniqueModalidadesList}
-                        selected={planFilterModalidades}
-                        onChange={setPlanFilterModalidades}
-                        placeholder="Todas as Modalidades"
-                        searchable={false}
+                        label="Linha"
+                        options={uniqueLinhasList}
+                        selected={planFilterLinhas}
+                        onChange={setPlanFilterLinhas}
+                        placeholder="Todas as Linhas"
+                        searchable={true}
                         compact={true}
-                        icon={<LayoutGrid size={11} />}
+                        icon={<Link size={11} />}
+                        align="left"
                       />
                     </div>
 
