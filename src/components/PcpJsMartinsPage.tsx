@@ -947,7 +947,7 @@ export const PcpJsMartinsPage: React.FC = () => {
   const [newCepRota, setNewCepRota] = useState('')
   const [newCepCidade, setNewCepCidade] = useState('')
   const [searchCepParam, setSearchCepParam] = useState('')
-  const [editingCepIndex, setEditingCepIndex] = useState<number | null>(null)
+  const [editingCepKey, setEditingCepKey] = useState<string | null>(null)
   const [editingCepRota, setEditingCepRota] = useState('')
   const [editingCepCidade, setEditingCepCidade] = useState('')
   const [cepPage, setCepPage] = useState(1)
@@ -1606,16 +1606,26 @@ export const PcpJsMartinsPage: React.FC = () => {
     saveCepRotaParams(updated)
   }
 
-  const handleSaveCepEdit = (idx: number) => {
+  const handleSaveCepEdit = (targetCepClean: string) => {
     if (!editingCepRota.trim()) return
-    const updated = [...cepRotaParams]
-    updated[idx] = {
-      ...updated[idx],
-      descricaorota: editingCepRota.trim(),
-      cidade: editingCepCidade.trim() || updated[idx].cidade
-    }
+    const target = cleanCep(targetCepClean)
+    const newRotaUpper = editingCepRota.trim().toUpperCase()
+    const targetInfo = findRotaInfo(newRotaUpper)
+
+    const updated = cepRotaParams.map(item => {
+      if (cleanCep(item.cep) === target) {
+        return {
+          ...item,
+          descricaorota: editingCepRota.trim(),
+          cidade: editingCepCidade.trim() || item.cidade,
+          destino: targetInfo?.destino || item.destino,
+          regiao: targetInfo?.regiao || item.regiao
+        }
+      }
+      return item
+    })
     saveCepRotaParams(updated)
-    setEditingCepIndex(null)
+    setEditingCepKey(null)
     setEditingCepRota('')
     setEditingCepCidade('')
   }
@@ -3283,8 +3293,8 @@ export const PcpJsMartinsPage: React.FC = () => {
                       ) : (
                         paginatedCepParams.map((param, idx) => {
                           const globalIdx = (cepPage - 1) * cepPageSize + idx
-                          const isEditing = editingCepIndex === globalIdx
                           const cleanC = cleanCep(param.cep)
+                          const isEditing = editingCepKey === cleanC
                           const formattedCep = cleanC.length === 8 ? `${cleanC.slice(0, 5)}-${cleanC.slice(5)}` : `${cleanC} (prefixo)`
                           const rotaUpper = (param.descricaorota || '').toUpperCase()
                           const targetInfo = findRotaInfo(rotaUpper) || { destino: '-', regiao: '-' }
@@ -3351,7 +3361,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                   <div className="flex items-center justify-center gap-1.5">
                                     <button
                                       type="button"
-                                      onClick={() => handleSaveCepEdit(globalIdx)}
+                                      onClick={() => handleSaveCepEdit(cleanC)}
                                       className="p-1 rounded text-emerald-600 hover:bg-emerald-50 cursor-pointer"
                                       title="Salvar alterações"
                                     >
@@ -3360,7 +3370,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        setEditingCepIndex(null)
+                                        setEditingCepKey(null)
                                         setEditingCepRota('')
                                         setEditingCepCidade('')
                                       }}
@@ -3375,7 +3385,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        setEditingCepIndex(globalIdx)
+                                        setEditingCepKey(cleanC)
                                         setEditingCepRota(param.descricaorota)
                                         setEditingCepCidade(param.cidade || '')
                                       }}
