@@ -73,7 +73,18 @@ select
  max(a.tecnico) tecnico,
  max(a.futuro) futuro,
  max(a.transito) transito,
- max(a.status) status,
+ max(case to_char(a.status)
+    when '1' then 'NAO LIBERADO'
+    when '2' then 'LIBERADO'
+    when '3' then 'LOTE MONTADO'
+    when '4' then 'LOTE EM SEPARACAO'
+    when '5' then 'LOTE EM CONFERENCIA'
+    when '6' then 'CONFERIDO AGUARDA FATURAMENTO'
+    when '7' then 'STATUS NÃO DEFINIDO'
+    when '8' then 'VENDA PENDETE SEFAZ'
+    when '9' then 'BLOQUEADO EXPEDICAO'
+    else to_char(a.status)
+ end) status,
  max(a.situacao) situacao,
  max(a.linha) linha,
  max(d.linha_ajustada) linha_ajustada,

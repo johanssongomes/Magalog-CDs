@@ -80,6 +80,34 @@ import {
   findCepInRange
 } from '../data/pcp_cep_ranges_params'
 
+// Mapeamento oficial da coluna STATUS para a descrição da Operação
+export const STATUS_PEDIDO_MAP: Record<string, string> = {
+  '1': 'NAO LIBERADO',
+  '2': 'LIBERADO',
+  '3': 'LOTE MONTADO',
+  '4': 'LOTE EM SEPARACAO',
+  '5': 'LOTE EM CONFERENCIA',
+  '6': 'CONFERIDO AGUARDA FATURAMENTO',
+  '7': 'STATUS NÃO DEFINIDO',
+  '8': 'VENDA PENDETE SEFAZ',
+  '9': 'BLOQUEADO EXPEDICAO'
+}
+
+export function getStatusPedidoDesc(rawStatus: any): string {
+  if (rawStatus === null || rawStatus === undefined) return 'STATUS NÃO DEFINIDO'
+  let key = String(rawStatus).trim()
+  if (!key) return 'STATUS NÃO DEFINIDO'
+  // Remove sufixo decimal se houver (ex: "4.0" -> "4")
+  if (/^\d+\.0+$/.test(key)) {
+    key = key.split('.')[0]
+  }
+  if (STATUS_PEDIDO_MAP[key]) return STATUS_PEDIDO_MAP[key]
+  const upper = key.toUpperCase()
+  const matchingValue = Object.values(STATUS_PEDIDO_MAP).find(v => v === upper)
+  if (matchingValue) return matchingValue
+  return key
+}
+
 // Definição das 53 Colunas Oficiais da Planilha PCP J'S MARTINS.xlsx + Coluna Auxiliar Dinâmica
 export const PCP_COLUMNS: Array<{ key: keyof PcpItem; label: string; width?: string; align?: 'left' | 'center' | 'right'; type?: 'num' | 'cur' | 'date' | 'str' }> = [
   { key: 'filorig', label: 'FILORIG', width: 'w-20', align: 'center' },
@@ -109,7 +137,7 @@ export const PCP_COLUMNS: Array<{ key: keyof PcpItem; label: string; width?: str
   { key: 'tecnico', label: 'TECNICO', width: 'w-20', align: 'right', type: 'num' },
   { key: 'futuro', label: 'FUTURO', width: 'w-20', align: 'right', type: 'num' },
   { key: 'transito', label: 'TRANSITO', width: 'w-20', align: 'right', type: 'num' },
-  { key: 'status', label: 'STATUS', width: 'w-24' },
+  { key: 'status', label: 'STATUS', width: 'w-44' },
   { key: 'situacao', label: 'SITUACAO', width: 'w-28' },
   { key: 'linha', label: 'LINHA', width: 'w-44' },
   { key: 'linha_ajustada', label: 'LINHA_AJUSTADA', width: 'w-44' },
@@ -1002,6 +1030,12 @@ export const PcpJsMartinsPage: React.FC = () => {
       return (old && old !== 'TODOS') ? [old] : []
     } catch { return [] }
   })
+  const [planFilterStatusPedido, setPlanFilterStatusPedido] = useState<string[]>(() => {
+    try {
+      const s = localStorage.getItem('magalog_pcp_plan_status_pedido')
+      return s ? JSON.parse(s) : []
+    } catch { return [] }
+  })
   const [planFilterPrazos, setPlanFilterPrazos] = useState<string[]>(() => {
     try {
       const s = localStorage.getItem('magalog_pcp_plan_prazos')
@@ -1028,11 +1062,12 @@ export const PcpJsMartinsPage: React.FC = () => {
       localStorage.setItem('magalog_pcp_plan_fllibfat', JSON.stringify(planFilterFllibfat))
       localStorage.setItem('magalog_pcp_plan_status_op', JSON.stringify(planFilterStatusOp))
       localStorage.setItem('magalog_pcp_plan_linhas', JSON.stringify(planFilterLinhas))
+      localStorage.setItem('magalog_pcp_plan_status_pedido', JSON.stringify(planFilterStatusPedido))
       localStorage.setItem('magalog_pcp_plan_prazos', JSON.stringify(planFilterPrazos))
       localStorage.setItem('magalog_pcp_plan_codmodais', JSON.stringify(planFilterCodModais))
       localStorage.setItem('magalog_pcp_plan_search', planSearchTerm)
     } catch { }
-  }, [planFilterRegioes, planFilterDestinos, planFilterModalidades, planFilterTipoModal, planFilterFllibfat, planFilterStatusOp, planFilterLinhas, planFilterPrazos, planFilterCodModais, planSearchTerm])
+  }, [planFilterRegioes, planFilterDestinos, planFilterModalidades, planFilterTipoModal, planFilterFllibfat, planFilterStatusOp, planFilterLinhas, planFilterStatusPedido, planFilterPrazos, planFilterCodModais, planSearchTerm])
 
   // Limpeza automática de modais selecionados se o Tipo Modal ativo mudar e excluí-los
   useEffect(() => {
@@ -1884,6 +1919,7 @@ export const PcpJsMartinsPage: React.FC = () => {
     setPlanFilterModalidades([])
     setPlanFilterCodModais([])
     setPlanFilterLinhas([])
+    setPlanFilterStatusPedido([])
     setPlanFilterTipoModal([])
     setPlanFilterFllibfat([])
     setPlanFilterStatusOp([])
@@ -1895,6 +1931,7 @@ export const PcpJsMartinsPage: React.FC = () => {
       localStorage.removeItem('magalog_pcp_plan_modalidades')
       localStorage.removeItem('magalog_pcp_plan_codmodais')
       localStorage.removeItem('magalog_pcp_plan_linhas')
+      localStorage.removeItem('magalog_pcp_plan_status_pedido')
       localStorage.removeItem('magalog_pcp_plan_tipo_modal')
       localStorage.removeItem('magalog_pcp_plan_fllibfat')
       localStorage.removeItem('magalog_pcp_plan_status_op')
@@ -2082,7 +2119,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             tecnico: Number(r.tecnico || r.TECNICO) || 0,
             futuro: Number(r.futuro || r.FUTURO) || 0,
             transito: Number(r.transito || r.TRANSITO) || 0,
-            status: String(r.status || r.STATUS || ''),
+            status: getStatusPedidoDesc(r.status || r.STATUS),
             situacao: String(r.situacao || r.SITUACAO || ''),
             linha: String(r.linha || r.LINHA || ''),
             linha_ajustada: String(r.linha_ajustada || r.LINHA_AJUSTADA || ''),
@@ -2211,7 +2248,7 @@ export const PcpJsMartinsPage: React.FC = () => {
         tecnico: Number(r.TECNICO) || 0,
         futuro: Number(r.FUTURO) || 0,
         transito: Number(r.TRANSITO) || 0,
-        status: r.STATUS !== undefined ? String(r.STATUS) : null,
+        status: r.STATUS !== undefined ? getStatusPedidoDesc(r.STATUS) : (r.status !== undefined ? getStatusPedidoDesc(r.status) : null),
         situacao: r.SITUACAO !== undefined ? String(r.SITUACAO) : null,
         linha: r.LINHA !== undefined ? String(r.LINHA) : null,
         linha_ajustada: r.LINHA_AJUSTADA !== undefined ? String(r.LINHA_AJUSTADA) : null,
@@ -2267,6 +2304,7 @@ export const PcpJsMartinsPage: React.FC = () => {
         descricaomodal: r.descricaomodal || '',
         descricaorota: r.descricaorota || '',
         status_operacao: r.status_operacao || 'EM PROCESSO',
+        status: r.status || '',
         linha: r.linha || '',
         numpedven: r.numpedven || '',
         numlote: r.numlote,
@@ -2414,6 +2452,15 @@ export const PcpJsMartinsPage: React.FC = () => {
           : 'bg-indigo-100 text-indigo-800 border border-indigo-200'
           }`}>
           {val}
+        </span>
+      )
+    }
+
+    if (col.key === 'status') {
+      const desc = getStatusPedidoDesc(val)
+      return (
+        <span className="font-semibold text-slate-800" title={val ? `Código / Valor: ${val}` : undefined}>
+          {desc}
         </span>
       )
     }
@@ -3744,6 +3791,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           const regiao = rotaInfo.regiao !== '-' ? rotaInfo.regiao : 'INTERIOR'
           const destino = rotaInfo.destino !== '-' ? rotaInfo.destino : (resolvedRota || (r.filentrega || r.FILENTREGA ? `Filial ${r.filentrega || r.FILENTREGA}` : 'OUTROS'))
           const statusOperacao = String(r.status_operacao || r.STATUS_OPERACAO || '')
+          const statusPedido = getStatusPedidoDesc(r.status !== undefined ? r.status : (r.STATUS !== undefined ? r.STATUS : ''))
           const linha = String(r.linha || r.LINHA || '')
           const fllibfat = String(r.fllibfat || r.FLLIBFAT || 'S').trim().toUpperCase()
           const tipoModal = getTipoModal(modalidade)
@@ -3759,6 +3807,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             calc_tipo_modal: tipoModal,
             calc_fllibfat: fllibfat,
             calc_status_op: statusOperacao,
+            calc_status_pedido: statusPedido,
             calc_linha: linha,
             calc_prazo: prazoFaixa,
             calc_ped: String(r.numpedven || r.NUMPEDVEN || ''),
@@ -3790,11 +3839,12 @@ export const PcpJsMartinsPage: React.FC = () => {
         const availableModalidades = Array.from(new Set(baseForModalidades.map(r => r.calc_modalidade))).filter(Boolean)
         const uniqueModalidadesList = Array.from(new Set([...availableModalidades, ...planFilterModalidades])).sort()
 
-        // 2. Destinos disponíveis (filtrados por Tipo Modal, Modalidades e Regiões ativas)
+        // 2. Destinos disponíveis (filtrados por Tipo Modal, Modalidades, Regiões e Status Pedido ativos)
         const baseForDestinos = enrichedBase.filter(r => {
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
           if (planFilterModalidades.length > 0 && !planFilterModalidades.includes(r.calc_modalidade)) return false
           if (planFilterRegioes.length > 0 && !planFilterRegioes.includes(r.calc_regiao)) return false
+          if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return false
           return true
         })
         const availableDestinos = Array.from(new Set(baseForDestinos.map(r => r.calc_destino))).filter(Boolean)
@@ -3812,16 +3862,29 @@ export const PcpJsMartinsPage: React.FC = () => {
         const extraRegioes = allActiveRegioes.filter(r => !canonicalRegioes.includes(r)).sort()
         const uniqueRegioesList = presentCanonical.length > 0 ? [...presentCanonical, ...extraRegioes] : [...canonicalRegioes, ...extraRegioes]
 
-        // 4. Linhas disponíveis (filtradas por Tipo Modal, Modalidades, Regiões e Destinos ativos)
+        // 4. Linhas disponíveis (filtradas por Tipo Modal, Modalidades, Regiões, Destinos e Status Pedido ativos)
         const baseForLinhas = enrichedBase.filter(r => {
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
           if (planFilterModalidades.length > 0 && !planFilterModalidades.includes(r.calc_modalidade)) return false
           if (planFilterRegioes.length > 0 && !planFilterRegioes.includes(r.calc_regiao)) return false
           if (planFilterDestinos.length > 0 && !planFilterDestinos.includes(r.calc_destino)) return false
+          if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return false
           return true
         })
         const availableLinhas = Array.from(new Set(baseForLinhas.map(r => r.calc_linha))).filter(Boolean)
         const uniqueLinhasList = Array.from(new Set([...availableLinhas, ...planFilterLinhas])).sort()
+
+        // 4.1 Status Pedido disponíveis (filtrados por Tipo Modal, Modalidades, Regiões, Destinos e Linhas ativos)
+        const baseForStatusPedido = enrichedBase.filter(r => {
+          if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
+          if (planFilterModalidades.length > 0 && !planFilterModalidades.includes(r.calc_modalidade)) return false
+          if (planFilterRegioes.length > 0 && !planFilterRegioes.includes(r.calc_regiao)) return false
+          if (planFilterDestinos.length > 0 && !planFilterDestinos.includes(r.calc_destino)) return false
+          if (planFilterLinhas.length > 0 && !planFilterLinhas.includes(r.calc_linha)) return false
+          return true
+        })
+        const availableStatusPedido = Array.from(new Set(baseForStatusPedido.map(r => r.calc_status_pedido))).filter(Boolean)
+        const uniqueStatusPedidoList = Array.from(new Set([...availableStatusPedido, ...planFilterStatusPedido])).sort()
 
         // 5. CodModais disponíveis para a segmentação (filtrados dinamicamente pelos filtros superiores ativos: Tipo Modal, Status Op, Lib Fat, Regiões, Destinos, Prazos & SLA)
         const baseForCodModais = enrichedBase.filter(r => {
@@ -3838,6 +3901,8 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (planFilterFllibfat.length > 0 && !planFilterFllibfat.includes(r.calc_fllibfat)) return false
           if (planFilterRegioes.length > 0 && !planFilterRegioes.includes(r.calc_regiao)) return false
           if (planFilterDestinos.length > 0 && !planFilterDestinos.includes(r.calc_destino)) return false
+          if (planFilterLinhas.length > 0 && !planFilterLinhas.includes(r.calc_linha)) return false
+          if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return false
           if (planFilterModalidades.length > 0 && !planFilterModalidades.includes(r.calc_modalidade)) return false
           if (planFilterPrazos.length > 0 && !planFilterPrazos.includes(r.calc_prazo)) return false
           return true
@@ -3920,7 +3985,8 @@ export const PcpJsMartinsPage: React.FC = () => {
             const matchItem = String(r.item || r.ITEM || '').toLowerCase().includes(term)
             const matchDesc = String(r.descricao || r.DESCRICAO || '').toLowerCase().includes(term)
             const matchCep = String(r.cep_entrega || r.CEP_ENTREGA || '').replace(/\.0+$/, '').includes(term)
-            return matchDest || matchReg || matchPed || matchRota || matchFil || matchItem || matchDesc || matchCep
+            const matchStatusPed = r.calc_status_pedido && r.calc_status_pedido.toLowerCase().includes(term)
+            return matchDest || matchReg || matchPed || matchRota || matchFil || matchItem || matchDesc || matchCep || matchStatusPed
           })
         }
 
@@ -3956,6 +4022,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             if (planFilterModalidades.length > 0 && !planFilterModalidades.includes(r.calc_modalidade)) return
             if (planFilterCodModais.length > 0 && !planFilterCodModais.includes(r.calc_codmodal)) return
             if (planFilterLinhas.length > 0 && !planFilterLinhas.includes(r.calc_linha)) return
+            if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return
             if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return
             if (planFilterFllibfat.length > 0 && !planFilterFllibfat.includes(r.calc_fllibfat)) return
             if (planFilterStatusOp.length > 0) {
@@ -3987,6 +4054,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (planFilterModalidades.length > 0 && !planFilterModalidades.includes(r.calc_modalidade)) return
           if (planFilterCodModais.length > 0 && !planFilterCodModais.includes(r.calc_codmodal)) return
           if (planFilterLinhas.length > 0 && !planFilterLinhas.includes(r.calc_linha)) return
+          if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return
           if (planFilterFllibfat.length > 0 && !planFilterFllibfat.includes(r.calc_fllibfat)) return
           if (planFilterStatusOp.length > 0) {
@@ -4021,6 +4089,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (planFilterModalidades.length > 0 && !planFilterModalidades.includes(r.calc_modalidade)) return false
           if (planFilterCodModais.length > 0 && !planFilterCodModais.includes(r.calc_codmodal)) return false
           if (planFilterLinhas.length > 0 && !planFilterLinhas.includes(r.calc_linha)) return false
+          if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return false
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
           if (planFilterFllibfat.length > 0 && !planFilterFllibfat.includes(r.calc_fllibfat)) return false
           if (planFilterPrazos.length > 0 && !planFilterPrazos.includes(r.calc_prazo)) return false
@@ -4048,6 +4117,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (planFilterModalidades.length > 0 && !planFilterModalidades.includes(r.calc_modalidade)) return false
           if (planFilterCodModais.length > 0 && !planFilterCodModais.includes(r.calc_codmodal)) return false
           if (planFilterLinhas.length > 0 && !planFilterLinhas.includes(r.calc_linha)) return false
+          if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return false
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
           if (planFilterFllibfat.length > 0 && !planFilterFllibfat.includes(r.calc_fllibfat)) return false
           if (planFilterPrazos.length > 0 && !planFilterPrazos.includes(r.calc_prazo)) return false
@@ -6076,6 +6146,21 @@ export const PcpJsMartinsPage: React.FC = () => {
                         searchable={true}
                         compact={true}
                         icon={<Link size={11} />}
+                        align="left"
+                      />
+                    </div>
+
+                    {/* 4. Filtro de Status Pedido */}
+                    <div className="w-[190px] sm:w-[220px]">
+                      <MultiSelectDropdown
+                        label="Status Pedido"
+                        options={uniqueStatusPedidoList}
+                        selected={planFilterStatusPedido}
+                        onChange={setPlanFilterStatusPedido}
+                        placeholder="Todos os Status"
+                        searchable={true}
+                        compact={true}
+                        icon={<Activity size={11} />}
                         align="left"
                       />
                     </div>
