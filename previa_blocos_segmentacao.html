@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>Prévia - Redesign Profissional dos Blocos de Segmentação</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    body {
+      background-color: #f1f5f9;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+  </style>
+</head>
+<body class="p-6">
+  <div class="max-w-7xl mx-auto space-y-8">
+    
+    <!-- Cabeçalho de Comparação -->
+    <div class="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 p-6 rounded-3xl text-white shadow-xl border border-slate-800">
+      <div class="flex items-center justify-between flex-wrap gap-4">
+        <div>
+          <span class="text-xs uppercase tracking-widest font-extrabold text-blue-400 bg-blue-900/40 px-3 py-1 rounded-full border border-blue-500/30">Proposta de Design</span>
+          <h1 class="text-2xl font-black mt-2">Redesign Profissional: 3 Blocos de Segmentação</h1>
+          <p class="text-sm text-slate-300 mt-1">Transformação dos botões soltos em cards modulares com hierarquia visual, ícones, micro-títulos e estados ativos refinados.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- CONTAINER DOS 3 BLOCOS REDESENHADOS -->
+    <div class="space-y-3">
+      <h2 class="text-xs font-black uppercase tracking-wider text-slate-500 flex items-center gap-2">
+        <i class="fa-solid fa-sparkles text-blue-600"></i>
+        Como ficará no topo do seu Planejamento:
+      </h2>
+
+      <div class="grid grid-cols-1 xl:grid-cols-12 gap-3.5">
+        
+        <!-- BLOCO 1: STATUS & OPERAÇÃO -->
+        <div class="xl:col-span-5 bg-white/90 backdrop-blur-md rounded-2xl p-3.5 border border-slate-200/90 shadow-sm hover:shadow-md transition-all flex flex-col justify-between gap-2.5">
+          <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+            <div class="flex items-center gap-2">
+              <div class="w-6 h-6 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center text-xs font-bold shadow-2xs">
+                <i class="fa-solid fa-layer-group"></i>
+              </div>
+              <span class="text-[11px] font-black uppercase tracking-wider text-slate-700">Status & Operação</span>
+            </div>
+            <span class="text-[10px] font-bold text-slate-400 bg-slate-50 px-2 py-0.5 rounded-full border border-slate-100">Controle</span>
+          </div>
+
+          <!-- Linha 1: Lib. Fat -->
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-[9.5px] font-bold text-slate-400 uppercase w-14 shrink-0">Fat:</span>
+            <button class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200 transition-all">Todos</button>
+            <button class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-[#0066ff] text-white shadow-xs flex items-center gap-1 ring-2 ring-blue-200">
+              <span class="w-3.5 h-3.5 rounded-full bg-white/20 text-[9px] flex items-center justify-center font-black">S</span>
+              <span>Liberado</span>
+            </button>
+            <button class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1">
+              <span class="w-3.5 h-3.5 rounded-full bg-slate-100 text-[9px] flex items-center justify-center font-black">N</span>
+              <span>Bloqueado</span>
+            </button>
+          </div>
+
+          <!-- Linha 2: Status Operacional -->
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-[9.5px] font-bold text-slate-400 uppercase w-14 shrink-0">Estágio:</span>
+            <button class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-[#0066ff] text-white shadow-xs ring-2 ring-blue-200">Todos</button>
+            <button class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1">
+              <span class="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
+              <span>Em Carteira</span>
+            </button>
+            <button class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1">
+              <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+              <span>Em Processo</span>
+            </button>
+          </div>
+
+          <!-- Linha 3: Tipo Pedido -->
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-[9.5px] font-bold text-slate-400 uppercase w-14 shrink-0">Tipo:</span>
+            <button class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200">Todos</button>
+            <button class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1">
+              <span>Venda</span>
+              <span class="text-[8.5px] px-1 py-0.2 bg-slate-100 rounded text-slate-500 font-mono">RO/COU</span>
+            </button>
+            <button class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-emerald-600 text-white shadow-xs ring-2 ring-emerald-200 flex items-center gap-1">
+              <span>Abastecimento</span>
+              <span class="text-[8.5px] px-1 py-0.2 bg-white/20 rounded font-mono">ABA</span>
+            </button>
+            <button class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1">
+              <span>Tranfs</span>
+              <span class="text-[8.5px] px-1 py-0.2 bg-slate-100 rounded text-slate-500 font-mono">TRF</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- BLOCO 2: TERRITÓRIO & MODALIDADE AUX -->
+        <div class="xl:col-span-4 bg-white/90 backdrop-blur-md rounded-2xl p-3.5 border border-slate-200/90 shadow-sm hover:shadow-md transition-all flex flex-col justify-between gap-2.5">
+          <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+            <div class="flex items-center gap-2">
+              <div class="w-6 h-6 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center text-xs font-bold shadow-2xs">
+                <i class="fa-solid fa-map-location-dot"></i>
+              </div>
+              <span class="text-[11px] font-black uppercase tracking-wider text-slate-700">Região & Modalidade</span>
+            </div>
+            <span class="text-[10px] font-bold text-slate-400 bg-slate-50 px-2 py-0.5 rounded-full border border-slate-100">Filtro Geográfico</span>
+          </div>
+
+          <!-- Linha 1: Região -->
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-[9.5px] font-bold text-slate-400 uppercase w-12 shrink-0">Região:</span>
+            <button class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-[#0066ff] text-white shadow-xs ring-2 ring-blue-200">Todos</button>
+            <button class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-50">CAPITAL</button>
+            <button class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-50">METROPOLITANA</button>
+            <button class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-50">INTERIOR</button>
+          </div>
+
+          <!-- Linha 2: Modalidade Aux -->
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-[9.5px] font-bold text-slate-400 uppercase w-12 shrink-0">Modal:</span>
+            <button class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-[#0066ff] text-white shadow-xs ring-2 ring-blue-200">Todos</button>
+            <button class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-50">ABA</button>
+            <button class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-50">RODOVIARIO</button>
+            <button class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-50">COURRIER</button>
+          </div>
+        </div>
+
+        <!-- BLOCO 3: FREQUÊNCIA OPERACIONAL (DIAS) -->
+        <div class="xl:col-span-3 bg-white/90 backdrop-blur-md rounded-2xl p-3.5 border border-slate-200/90 shadow-sm hover:shadow-md transition-all flex flex-col justify-between gap-2.5">
+          <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+            <div class="flex items-center gap-2">
+              <div class="w-6 h-6 rounded-lg bg-teal-50 text-teal-600 flex items-center justify-center text-xs font-bold shadow-2xs">
+                <i class="fa-solid fa-calendar-week"></i>
+              </div>
+              <span class="text-[11px] font-black uppercase tracking-wider text-slate-700">Frequência das Lojas</span>
+            </div>
+            <span class="text-[10px] font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-full border border-teal-200/50">Dias</span>
+          </div>
+
+          <!-- Botões dos Dias -->
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button class="px-2.5 py-1 text-[11px] font-bold rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200 transition-all">Todos</button>
+            <button class="px-2 py-1 text-[11px] font-black rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 font-mono">SEG</button>
+            <button class="px-2 py-1 text-[11px] font-black rounded-lg bg-[#0066ff] text-white shadow-xs ring-2 ring-blue-300 font-mono">TER</button>
+            <button class="px-2 py-1 text-[11px] font-black rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 font-mono">QUA</button>
+            <button class="px-2 py-1 text-[11px] font-black rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 font-mono">QUI</button>
+            <button class="px-2 py-1 text-[11px] font-black rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 font-mono">SEX</button>
+            <button class="px-2 py-1 text-[11px] font-black rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 font-mono">SAB</button>
+            <button class="px-2 py-1 text-[11px] font-black rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 font-mono">DOM</button>
+          </div>
+
+          <!-- Rodapé do Card com feedback do filtro -->
+          <div class="flex items-center justify-between pt-1 border-t border-slate-50 text-[10px] text-slate-400">
+            <span class="flex items-center gap-1">
+              <i class="fa-solid fa-circle-check text-emerald-500"></i>
+              Lojas com atendimento na Terça
+            </span>
+            <button class="text-rose-600 font-extrabold hover:text-rose-700 cursor-pointer flex items-center gap-0.5">
+              <i class="fa-solid fa-trash-can text-[9px]"></i> Limpar
+            </button>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Comparativo visual de melhorias -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+        <div class="text-blue-600 text-lg mb-2"><i class="fa-solid fa-cubes"></i></div>
+        <h3 class="font-black text-sm text-slate-800">Containers Modulares</h3>
+        <p class="text-xs text-slate-500 mt-1">Em vez de botões soltos na barra, cada grupo vira um card estruturado com cabeçalho, ícone de identificação e bordas suaves.</p>
+      </div>
+
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+        <div class="text-indigo-600 text-lg mb-2"><i class="fa-solid fa-tags"></i></div>
+        <h3 class="font-black text-sm text-slate-800">Rotulagem & Hierarquia</h3>
+        <p class="text-xs text-slate-500 mt-1">Adição de mini-legendas laterais (ex.: Fat, Estágio, Tipo, Região) para saber exatamente o que cada linha de botões controla.</p>
+      </div>
+
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+        <div class="text-teal-600 text-lg mb-2"><i class="fa-solid fa-sliders"></i></div>
+        <h3 class="font-black text-sm text-slate-800">Feedback Visual Refinado</h3>
+        <p class="text-xs text-slate-500 mt-1">Botões ativos ganham anéis de foco coloridos (ring), sombras sutis e tipografia monospace para os dias da semana (SEG-DOM).</p>
+      </div>
+    </div>
+
+  </div>
+</body>
+</html>
