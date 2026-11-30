@@ -891,7 +891,7 @@ export const PcpJsMartinsPage: React.FC = () => {
     INITIAL_CEP_ROTA_PARAMS.forEach(p => {
       const c = cleanCep(p.cep)
       const r = (p.descricaorota || '').trim()
-      if (!c || !r) return
+      if (!c || !r || isGenericRoute(r)) return
       if (c.length === 8) {
         exact[c] = r
       } else if (c.length === 5) {
@@ -901,7 +901,7 @@ export const PcpJsMartinsPage: React.FC = () => {
     cepRotaParams.forEach(p => {
       const c = cleanCep(p.cep)
       const r = (p.descricaorota || '').trim()
-      if (!c || !r) return
+      if (!c || !r || isGenericRoute(r)) return
       if (c.length === 8) {
         exact[c] = r
       } else if (c.length === 5) {
@@ -948,10 +948,10 @@ export const PcpJsMartinsPage: React.FC = () => {
     }
 
     // 2. De-Para exato de CEP (8 dígitos) manual/base - TEM PRIORIDADE MÁXIMA PARA SOBRESCREVER ROTA
-    if (c && cepRotaMap[c]) return cepRotaMap[c]
+    if (c && cepRotaMap[c] && !isGenericRoute(cepRotaMap[c])) return cepRotaMap[c]
 
     // 3. De-Para por prefixo (5 dígitos) - TEM PRIORIDADE MÁXIMA PARA SOBRESCREVER ROTA
-    if (p5 && prefix5RotaMap[p5]) return prefix5RotaMap[p5]
+    if (p5 && prefix5RotaMap[p5] && !isGenericRoute(prefix5RotaMap[p5])) return prefix5RotaMap[p5]
 
     // Se já é uma rota oficial conhecida e não genérica, mantém
     if (!isGenericRoute(originalRoute) && originalRoute !== '') {
@@ -2060,7 +2060,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             rotaInfo = findRotaInfo(filEntregaKey) || findRotaInfo(rotaKey) || { destino: '-', regiao: '-' }
           } else {
             // Se for VENDA (PRO, Rodoviário, Courier) ou outros, prioridade máxima para a ROTA cadastrada (ex: 994-EC1 CE LIMOEIRO DO NORTE -> LIMOEIRO DO NORTE)
-            rotaInfo = findRotaInfo(rotaKey) || findRotaInfo(filEntregaKey) || { destino: '-', regiao: '-' }
+            rotaInfo = findRotaInfo(rotaKey) || { destino: '-', regiao: '-' }
           }
 
           const tipoModalCalc = getTipoModal(modalidadeCalc)
@@ -2121,7 +2121,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           } else if (isAba) {
             rotaInfo = findRotaInfo(filEntregaKey) || findRotaInfo(rotaKey) || { destino: '-', regiao: '-' }
           } else {
-            rotaInfo = findRotaInfo(rotaKey) || findRotaInfo(filEntregaKey) || { destino: '-', regiao: '-' }
+            rotaInfo = findRotaInfo(rotaKey) || { destino: '-', regiao: '-' }
           }
 
           return {
@@ -3822,8 +3822,9 @@ export const PcpJsMartinsPage: React.FC = () => {
             // Se modalidade for ABA (Abastecimento) ou ABA Vendas (RET, LEN, RLE), prioridade máxima para FILENTREGA no cadastro (ex: 1349 -> 1349-Limoeiro QUI)
             rotaInfo = findRotaInfo(filEntregaKey) || findRotaInfo(rotaKey) || { destino: '-', regiao: '-' }
           } else {
-            // Se for VENDA (PRO, Rodoviário, Courier) ou outras, prioridade máxima para a ROTA cadastrada (ex: 994-EC1 CE LIMOEIRO DO NORTE -> LIMOEIRO DO NORTE)
-            rotaInfo = findRotaInfo(rotaKey) || findRotaInfo(filEntregaKey) || { destino: '-', regiao: '-' }
+            // Se for VENDA (PRO, Rodoviário, Courier) ou outras, prioridade para a ROTA cadastrada (ex: 994-EC1 CE LIMOEIRO DO NORTE -> LIMOEIRO DO NORTE)
+            // Pedidos de venda ao cliente NUNCA devem herdar rota de ABA de loja física através de filentrega.
+            rotaInfo = findRotaInfo(rotaKey) || { destino: '-', regiao: '-' }
           }
 
           const regiao = rotaInfo.regiao !== '-' ? rotaInfo.regiao : 'INTERIOR'

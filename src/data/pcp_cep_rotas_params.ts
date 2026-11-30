@@ -27,6 +27,7 @@ export function isGenericRoute(r: string | undefined | null): boolean {
   if (upper.includes('5XX-CE INT') && !upper.includes('994') && !upper.includes('991')) return true
   if (upper.includes('1SX 2SX') && !upper.includes('994') && !upper.includes('991')) return true
   if (upper.includes('1NW 2NW') && !upper.includes('994') && !upper.includes('991')) return true
+  if (upper.includes('PRAÇA') || upper.includes('PRACA')) return true
   return false
 }
 
@@ -833,7 +834,7 @@ export const INITIAL_CEP_ROTA_PARAMS: CepRotaParamItem[] = [
   },
   {
     "cep": "60336230",
-    "descricaorota": "PRAÇA 0"
+    "descricaorota": "994-EC2 CE FORTALEZA B"
   },
   {
     "cep": "60336295",
@@ -871,7 +872,7 @@ export const INITIAL_CEP_ROTA_PARAMS: CepRotaParamItem[] = [
   },
   {
     "cep": "60340605",
-    "descricaorota": "PRAÇA 0"
+    "descricaorota": "994-EC2 CE FORTALEZA B"
   },
   {
     "cep": "60341",
