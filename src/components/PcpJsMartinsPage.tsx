@@ -5962,15 +5962,12 @@ export const PcpJsMartinsPage: React.FC = () => {
               {/* Sincronizador de itens filtrados para o menu superior */}
               <PlanningCountSync count={enrichedFiltered.length} onSync={setActivePlanningCount} />
 
-              {/* Linha 1: Slicers (Topo-Esquerdo sem títulos), Filtros em Linha (Logo abaixo) e Cards Rápidos de Visão Geral (Direita) */}
-              <div className="flex flex-col xl:flex-row items-start justify-between gap-4 xl:gap-6 pt-1 pb-1 relative z-20">
-                {/* Bloco Esquerda: Slicers alinhados no canto superior esquerdo + Filtros em linha logo abaixo */}
-                <div className="flex flex-col gap-2 flex-1 min-w-0">
-                  {/* Slicers Rápidos (alinhados no topo-esquerdo) */}
-                  {/* Slicers Rápidos em Cards Executivos (Status da Venda, Categoria, Segmentação) */}
-                  <div className="flex items-stretch gap-3 flex-wrap xl:flex-nowrap w-full">
-                    {/* CARD 1: STATUS DA VENDA */}
-                    <div className="flex-1 min-w-[340px] bg-white rounded-2xl border border-slate-200/90 shadow-md overflow-hidden flex flex-col justify-between">
+              {/* Seção Superior: Cards Executivos de Slicers + Filtros de Busca + KPIs de Resumo */}
+              <div className="flex flex-col gap-3 pt-1 pb-1 relative z-20 w-full">
+                {/* 1. Slicers Rápidos em Cards Executivos (Status da Venda, Categoria, Segmentação) */}
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 w-full">
+                  {/* CARD 1: STATUS DA VENDA */}
+                  <div className="min-w-0 bg-white rounded-2xl border border-slate-200/90 shadow-md overflow-hidden flex flex-col justify-between">
                       {/* Header */}
                       <div className="bg-gradient-to-r from-[#081e4b] via-[#0d2763] to-[#143775] px-3.5 py-2 flex items-center justify-between text-white border-b border-blue-900/40">
                         <div className="flex items-center gap-2">
@@ -6154,7 +6151,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                     </div>
 
                     {/* CARD 2: CATEGORIA */}
-                    <div className="flex-1 min-w-[300px] bg-white rounded-2xl border border-slate-200/90 shadow-md overflow-hidden flex flex-col justify-between">
+                    <div className="min-w-0 bg-white rounded-2xl border border-slate-200/90 shadow-md overflow-hidden flex flex-col justify-between">
                       {/* Header */}
                       <div className="bg-gradient-to-r from-[#081e4b] via-[#0d2763] to-[#143775] px-3.5 py-2 flex items-center justify-between text-white border-b border-blue-900/40">
                         <div className="flex items-center gap-2">
@@ -6299,7 +6296,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                     </div>
 
                     {/* CARD 3: SEGMENTAÇÃO (FREQUÊNCIA) */}
-                    <div className="flex-1 min-w-[280px] bg-white rounded-2xl border border-slate-200/90 shadow-md overflow-hidden flex flex-col justify-between">
+                    <div className="min-w-0 bg-white rounded-2xl border border-slate-200/90 shadow-md overflow-hidden flex flex-col justify-between md:col-span-2 xl:col-span-1">
                       {/* Header */}
                       <div className="bg-gradient-to-r from-[#081e4b] via-[#0d2763] to-[#143775] px-3.5 py-2 flex items-center justify-between text-white border-b border-blue-900/40">
                         <div className="flex items-center gap-2">
@@ -6364,9 +6361,12 @@ export const PcpJsMartinsPage: React.FC = () => {
                       </div>
                     </div>
                   </div>
+                </div>
 
-                  {/* 2. Filtros em Linha (Horizontal, abaixo dos Slicers) */}
-                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100/90 relative z-30">
+                {/* 2. Filtros em Linha (Horizontal) e Cards Rápidos de Visão Geral (KPIs) */}
+                <div className="flex flex-col 2xl:flex-row items-stretch 2xl:items-center justify-between gap-3.5 pt-2 border-t border-slate-100/90 relative z-30 w-full">
+                  {/* Filtros em Linha */}
+                  <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
                     {/* 1. Busca Destino / Rota / Pedido */}
                     <div className="w-[190px] sm:w-[220px] space-y-0.5">
                       <div className="flex items-center justify-between">
@@ -6446,10 +6446,9 @@ export const PcpJsMartinsPage: React.FC = () => {
                       />
                     </div>
                   </div>
-                </div>
 
-              {/* Lado Direito: Cards Rápidos de Visão Geral (4 Colunas elegantes alinhadas à direita) */}
-              <div className="w-full xl:w-auto xl:min-w-[560px] xl:max-w-[760px] 2xl:min-w-[660px] 2xl:max-w-[840px] shrink-0 xl:ml-auto">
+                  {/* Lado Direito: Cards Rápidos de Visão Geral (4 Colunas elegantes alinhadas à direita) */}
+                  <div className="w-full 2xl:w-auto shrink-0">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 w-full">
                   {/* Card 1: Total Pedidos */}
                   <div className="px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-gradient-to-b from-white to-slate-50/90 border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-blue-200 transition-all flex flex-col justify-center">
