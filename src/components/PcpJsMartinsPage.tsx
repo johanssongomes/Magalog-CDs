@@ -71,7 +71,7 @@ import {
 import initialSampleRows from '../data/pcp_initial_sample.json'
 import initialPlanningSummary from '../data/pcp_planning_summary.json'
 import { INITIAL_MODAL_PARAMS, getTipoModal, type ModalParamItem } from '../data/pcp_modal_params'
-import { INITIAL_FILIAL_ROTA_PARAMS, type FilialRotaParamItem } from '../data/pcp_filial_rotas_params'
+import { INITIAL_FILIAL_ROTA_PARAMS, extractFrequenciaFromDestino, DIAS_SEMANA_SIGLAS, type FilialRotaParamItem } from '../data/pcp_filial_rotas_params'
 import { INITIAL_CEP_ROTA_PARAMS, cleanCep, isGenericRoute, type CepRotaParamItem } from '../data/pcp_cep_rotas_params'
 import {
   CEP_RANGES_LOGPLACE,
@@ -721,12 +721,20 @@ export const PcpJsMartinsPage: React.FC = () => {
       const saved = localStorage.getItem('magalog_pcp_filial_rotas_params')
       if (saved) {
         const parsed = JSON.parse(saved)
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map((p: any) => ({
+            ...p,
+            frequencia: Array.isArray(p.frequencia) && p.frequencia.length > 0 ? p.frequencia : extractFrequenciaFromDestino(p.destino)
+          }))
+        }
       }
     } catch (e) {
       console.warn('Erro ao carregar parâmetros locais de rotas:', e)
     }
-    return INITIAL_FILIAL_ROTA_PARAMS
+    return INITIAL_FILIAL_ROTA_PARAMS.map(p => ({
+      ...p,
+      frequencia: Array.isArray(p.frequencia) && p.frequencia.length > 0 ? p.frequencia : extractFrequenciaFromDestino(p.destino)
+    }))
   })
 
   const [cepRotaParams, setCepRotaParams] = useState<CepRotaParamItem[]>(() => {
@@ -768,20 +776,28 @@ export const PcpJsMartinsPage: React.FC = () => {
   }
 
   const rotaMap = useMemo(() => {
-    const map: Record<string, { destino: string; regiao: string }> = {}
+    const map: Record<string, { destino: string; regiao: string; frequencia: string[] }> = {}
     INITIAL_FILIAL_ROTA_PARAMS.forEach(p => {
       const k = (p.filialRota || '').trim().toUpperCase()
-      if (k) map[k] = { destino: p.destino, regiao: p.regiao.trim().toUpperCase() }
+      if (k) map[k] = {
+        destino: p.destino,
+        regiao: p.regiao.trim().toUpperCase(),
+        frequencia: (p.frequencia && p.frequencia.length > 0) ? p.frequencia : extractFrequenciaFromDestino(p.destino)
+      }
     })
     filialRotaParams.forEach(p => {
       const k = (p.filialRota || '').trim().toUpperCase()
-      if (k) map[k] = { destino: p.destino, regiao: p.regiao.trim().toUpperCase() }
+      if (k) map[k] = {
+        destino: p.destino,
+        regiao: p.regiao.trim().toUpperCase(),
+        frequencia: (p.frequencia && p.frequencia.length > 0) ? p.frequencia : extractFrequenciaFromDestino(p.destino)
+      }
     })
     return map
   }, [filialRotaParams])
 
   // Função inteligente para resolver Destino e Região de qualquer Rota ou Filial com suporte a variações de SAT e palavras-chave
-  const findRotaInfo = useCallback((key: string | undefined | null): { destino: string; regiao: string } | null => {
+  const findRotaInfo = useCallback((key: string | undefined | null): { destino: string; regiao: string; frequencia: string[] } | null => {
     if (!key) return null
     const cleanKey = String(key).trim().toUpperCase()
     if (!cleanKey || cleanKey === '-') return null
@@ -801,84 +817,86 @@ export const PcpJsMartinsPage: React.FC = () => {
       return rotaMap[withoutSat]
     }
 
+    const mkCity = (dest: string, reg: string) => ({ destino: dest, regiao: reg, frequencia: extractFrequenciaFromDestino(dest) })
+
     // 4. Reconhecimento inteligente por cidades e rotas conhecidas (Agrupamento junto ao destino principal)
     if (cleanKey.includes('MARACANAU') || cleanKey.includes('MARACANAÚ')) {
-      return { destino: 'MARACANAU', regiao: 'METROPOLITANA' }
+      return mkCity('MARACANAU', 'METROPOLITANA')
     }
     if (cleanKey.includes('MARANGUAPE')) {
-      return { destino: 'MARANGUAPE', regiao: 'METROPOLITANA' }
+      return mkCity('MARANGUAPE', 'METROPOLITANA')
     }
     if (cleanKey.includes('CAUCAIA')) {
-      return { destino: 'ROTA CAUCAIA A', regiao: 'METROPOLITANA' }
+      return mkCity('ROTA CAUCAIA A', 'METROPOLITANA')
     }
     if (cleanKey.includes('EUSEBIO') || cleanKey.includes('EUSÉBIO')) {
-      return { destino: 'EUSEBIO', regiao: 'METROPOLITANA' }
+      return mkCity('EUSEBIO', 'METROPOLITANA')
     }
     if (cleanKey.includes('CASCAVEL')) {
-      return { destino: 'CASCAVEL', regiao: 'METROPOLITANA' }
+      return mkCity('CASCAVEL', 'METROPOLITANA')
     }
     if (cleanKey.includes('PACAJUS')) {
-      return { destino: 'PACAJUS', regiao: 'METROPOLITANA' }
+      return mkCity('PACAJUS', 'METROPOLITANA')
     }
     if (cleanKey.includes('AQUIRAZ')) {
-      return { destino: 'AQUIRAZ', regiao: 'METROPOLITANA' }
+      return mkCity('AQUIRAZ', 'METROPOLITANA')
     }
     if (cleanKey.includes('HORIZONTE')) {
-      return { destino: 'HORIZONTE', regiao: 'METROPOLITANA' }
+      return mkCity('HORIZONTE', 'METROPOLITANA')
     }
     if (cleanKey.includes('ITAITINGA')) {
-      return { destino: 'ITAITINGA', regiao: 'METROPOLITANA' }
+      return mkCity('ITAITINGA', 'METROPOLITANA')
     }
     if (cleanKey.includes('SOBRAL')) {
-      return { destino: 'SOBRAL', regiao: 'INTERIOR' }
+      return mkCity('SOBRAL', 'INTERIOR')
     }
     if (cleanKey.includes('JUAZ DO NORTE') || cleanKey.includes('JUAZEIRO')) {
-      return { destino: 'JUAZEIRO DO NORTE', regiao: 'INTERIOR' }
+      return mkCity('JUAZEIRO DO NORTE', 'INTERIOR')
     }
     if (cleanKey.includes('CRATO')) {
-      return { destino: 'CRATO', regiao: 'INTERIOR' }
+      return mkCity('CRATO', 'INTERIOR')
     }
     if (cleanKey.includes('BARBALHA')) {
-      return { destino: 'BARBALHA', regiao: 'INTERIOR' }
+      return mkCity('BARBALHA', 'INTERIOR')
     }
     if (cleanKey.includes('IGUATU')) {
-      return { destino: 'IGUATU', regiao: 'INTERIOR' }
+      return mkCity('IGUATU', 'INTERIOR')
     }
     if (cleanKey.includes('QUIXADA') || cleanKey.includes('QUIXADÁ')) {
-      return { destino: 'QUIXADA', regiao: 'INTERIOR' }
+      return mkCity('QUIXADA', 'INTERIOR')
     }
     if (cleanKey.includes('QUIXERAMOBIM')) {
-      return { destino: 'QUIXERAMOBIM', regiao: 'INTERIOR' }
+      return mkCity('QUIXERAMOBIM', 'INTERIOR')
     }
     if (cleanKey.includes('LIMOEIRO')) {
-      return { destino: 'LIMOEIRO DO NORTE', regiao: 'INTERIOR' }
+      return mkCity('LIMOEIRO DO NORTE', 'INTERIOR')
     }
     if (cleanKey.includes('ITAPIPOCA')) {
-      return { destino: 'ITAPIPOCA', regiao: 'INTERIOR' }
+      return mkCity('ITAPIPOCA', 'INTERIOR')
     }
     if (cleanKey.includes('TIANGUA') || cleanKey.includes('TIANGUÁ')) {
-      return { destino: 'TIANGUA', regiao: 'INTERIOR' }
+      return mkCity('TIANGUA', 'INTERIOR')
     }
     if (cleanKey.includes('CAMOCIM')) {
-      return { destino: 'CAMOCIM', regiao: 'INTERIOR' }
+      return mkCity('CAMOCIM', 'INTERIOR')
     }
     if (cleanKey.includes('CANINDE') || cleanKey.includes('CANINDÉ')) {
-      return { destino: 'CANINDE', regiao: 'INTERIOR' }
+      return mkCity('CANINDE', 'INTERIOR')
     }
     if (cleanKey.includes('CRATEUS') || cleanKey.includes('CRATEÚS')) {
-      return { destino: 'CRATEUS', regiao: 'INTERIOR' }
+      return mkCity('CRATEUS', 'INTERIOR')
     }
     if (cleanKey.includes('ARACATI')) {
-      return { destino: 'ARACATI', regiao: 'INTERIOR' }
+      return mkCity('ARACATI', 'INTERIOR')
     }
     if (cleanKey.includes('ACARAU') || cleanKey.includes('ACARAÚ')) {
-      return { destino: 'ACARAU', regiao: 'INTERIOR' }
+      return mkCity('ACARAU', 'INTERIOR')
     }
     if (cleanKey.includes('BREJO SANTO')) {
-      return { destino: 'BREJO SANTO', regiao: 'INTERIOR' }
+      return mkCity('BREJO SANTO', 'INTERIOR')
     }
     if (cleanKey.includes('SANTA QUITERIA') || cleanKey.includes('SANTA QUITÉRIA')) {
-      return { destino: 'SANTA QUITERIA', regiao: 'INTERIOR' }
+      return mkCity('SANTA QUITERIA', 'INTERIOR')
     }
 
     return null
@@ -992,10 +1010,12 @@ export const PcpJsMartinsPage: React.FC = () => {
   const [newFilialRota, setNewFilialRota] = useState('')
   const [newDestino, setNewDestino] = useState('')
   const [newRegiao, setNewRegiao] = useState('INTERIOR')
+  const [newFrequencia, setNewFrequencia] = useState<string[]>([])
   const [searchRotaParam, setSearchRotaParam] = useState('')
   const [editingRotaIndex, setEditingRotaIndex] = useState<number | null>(null)
   const [editingRotaDestino, setEditingRotaDestino] = useState('')
   const [editingRotaRegiao, setEditingRotaRegiao] = useState('')
+  const [editingRotaFrequencia, setEditingRotaFrequencia] = useState<string[]>([])
 
   // Estados de formulário da aba Cadastros Auxiliares (CEPs & Rotas)
   const [newCep, setNewCep] = useState('')
@@ -1009,6 +1029,12 @@ export const PcpJsMartinsPage: React.FC = () => {
   const [cepPageSize] = useState(50)
 
   // Estados dos filtros da aba Planejamento (persistentes no navegador com suporte a multi-seleção)
+  const [planFilterFrequencias, setPlanFilterFrequencias] = useState<string[]>(() => {
+    try {
+      const s = localStorage.getItem('magalog_pcp_plan_frequencias')
+      return s ? JSON.parse(s) : []
+    } catch { return [] }
+  })
   const [planFilterRegioes, setPlanFilterRegioes] = useState<string[]>(() => {
     try {
       const s = localStorage.getItem('magalog_pcp_plan_regioes')
@@ -1082,6 +1108,7 @@ export const PcpJsMartinsPage: React.FC = () => {
   // Sincronizar filtros com localStorage
   useEffect(() => {
     try {
+      localStorage.setItem('magalog_pcp_plan_frequencias', JSON.stringify(planFilterFrequencias))
       localStorage.setItem('magalog_pcp_plan_regioes', JSON.stringify(planFilterRegioes))
       localStorage.setItem('magalog_pcp_plan_destinos', JSON.stringify(planFilterDestinos))
       localStorage.setItem('magalog_pcp_plan_modalidades', JSON.stringify(planFilterModalidades))
@@ -1094,7 +1121,7 @@ export const PcpJsMartinsPage: React.FC = () => {
       localStorage.setItem('magalog_pcp_plan_codmodais', JSON.stringify(planFilterCodModais))
       localStorage.setItem('magalog_pcp_plan_search', planSearchTerm)
     } catch { }
-  }, [planFilterRegioes, planFilterDestinos, planFilterModalidades, planFilterTipoModal, planFilterFllibfat, planFilterStatusOp, planFilterLinhas, planFilterStatusPedido, planFilterPrazos, planFilterCodModais, planSearchTerm])
+  }, [planFilterFrequencias, planFilterRegioes, planFilterDestinos, planFilterModalidades, planFilterTipoModal, planFilterFllibfat, planFilterStatusOp, planFilterLinhas, planFilterStatusPedido, planFilterPrazos, planFilterCodModais, planSearchTerm])
 
   // Limpeza automática de modais selecionados se o Tipo Modal ativo mudar e excluí-los
   useEffect(() => {
@@ -1603,18 +1630,20 @@ export const PcpJsMartinsPage: React.FC = () => {
     const reg = newRegiao.trim().toUpperCase()
     if (!rot || !des) return
 
+    const freq = newFrequencia.length > 0 ? newFrequencia : extractFrequenciaFromDestino(des)
     const existingIdx = filialRotaParams.findIndex(p => p.filialRota.toUpperCase() === rot.toUpperCase())
     let updated: FilialRotaParamItem[]
     if (existingIdx >= 0) {
       updated = [...filialRotaParams]
-      updated[existingIdx] = { filialRota: rot, destino: des, regiao: reg }
+      updated[existingIdx] = { filialRota: rot, destino: des, regiao: reg, frequencia: freq }
     } else {
-      updated = [{ filialRota: rot, destino: des, regiao: reg }, ...filialRotaParams]
+      updated = [{ filialRota: rot, destino: des, regiao: reg, frequencia: freq }, ...filialRotaParams]
     }
 
     saveFilialRotaParams(updated)
     setNewFilialRota('')
     setNewDestino('')
+    setNewFrequencia([])
   }
 
   const handleDeleteRotaParam = (rot: string) => {
@@ -1628,12 +1657,14 @@ export const PcpJsMartinsPage: React.FC = () => {
     updated[idx] = {
       ...updated[idx],
       destino: editingRotaDestino.trim(),
-      regiao: editingRotaRegiao.trim().toUpperCase()
+      regiao: editingRotaRegiao.trim().toUpperCase(),
+      frequencia: editingRotaFrequencia
     }
     saveFilialRotaParams(updated)
     setEditingRotaIndex(null)
     setEditingRotaDestino('')
     setEditingRotaRegiao('')
+    setEditingRotaFrequencia([])
   }
 
   // Handlers do De-Para de CEPs & Rotas
@@ -1944,6 +1975,7 @@ export const PcpJsMartinsPage: React.FC = () => {
 
   // Função central para redefinir todas as segmentações do planejamento
   const handleClearAllPlanningFilters = useCallback(() => {
+    setPlanFilterFrequencias([])
     setPlanFilterRegioes([])
     setPlanFilterDestinos([])
     setPlanFilterModalidades([])
@@ -1956,6 +1988,7 @@ export const PcpJsMartinsPage: React.FC = () => {
     setPlanFilterPrazos([])
     setPlanSearchTerm('')
     try {
+      localStorage.removeItem('magalog_pcp_plan_frequencias')
       localStorage.removeItem('magalog_pcp_plan_regioes')
       localStorage.removeItem('magalog_pcp_plan_destinos')
       localStorage.removeItem('magalog_pcp_plan_modalidades')
@@ -2842,6 +2875,33 @@ export const PcpJsMartinsPage: React.FC = () => {
 
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                      Frequência (Dias da Semana)
+                    </label>
+                    <div className="flex flex-wrap gap-1">
+                      {DIAS_SEMANA_SIGLAS.map(dia => {
+                        const isSel = newFrequencia.includes(dia)
+                        return (
+                          <button
+                            key={dia}
+                            type="button"
+                            onClick={() => {
+                              setNewFrequencia(prev =>
+                                prev.includes(dia) ? prev.filter(d => d !== dia) : [...prev, dia]
+                              )
+                            }}
+                            className={`px-2 py-1 text-[10px] font-extrabold rounded-lg border transition-all cursor-pointer ${
+                              isSel ? 'bg-blue-600 border-blue-600 text-white shadow-2xs' : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                            }`}
+                          >
+                            {dia}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
                       Região
                     </label>
                     <select
@@ -2895,6 +2955,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                         <th className="py-2.5 px-4 w-12 text-center">#</th>
                         <th className="py-2.5 px-4">Filial / Rota</th>
                         <th className="py-2.5 px-4">Destino</th>
+                        <th className="py-2.5 px-4 text-center">Frequência</th>
                         <th className="py-2.5 px-4 text-center">Região</th>
                         <th className="py-2.5 px-4 text-center w-24">Ações</th>
                       </tr>
@@ -2902,13 +2963,17 @@ export const PcpJsMartinsPage: React.FC = () => {
                     <tbody className="divide-y divide-slate-100">
                       {filteredRotaParams.length === 0 ? (
                         <tr>
-                          <td colSpan={5} className="py-8 text-center text-slate-400">
+                          <td colSpan={6} className="py-8 text-center text-slate-400">
                             Nenhum parâmetro de rota encontrado.
                           </td>
                         </tr>
                       ) : (
                         filteredRotaParams.map((param, idx) => {
                           const isEditing = editingRotaIndex === idx
+                          const paramFreq = (param.frequencia && param.frequencia.length > 0)
+                            ? param.frequencia
+                            : extractFrequenciaFromDestino(param.destino)
+
                           return (
                             <tr key={`${param.filialRota}-${idx}`} className="hover:bg-slate-50/60 transition-colors">
                               <td className="py-2.5 px-4 text-center text-slate-400 font-mono text-[10px]">
@@ -2928,6 +2993,46 @@ export const PcpJsMartinsPage: React.FC = () => {
                                   />
                                 ) : (
                                   param.destino
+                                )}
+                              </td>
+                              <td className="py-2.5 px-4 text-center">
+                                {isEditing ? (
+                                  <div className="flex flex-wrap items-center justify-center gap-1 max-w-[190px] mx-auto">
+                                    {DIAS_SEMANA_SIGLAS.map(dia => {
+                                      const isSel = editingRotaFrequencia.includes(dia)
+                                      return (
+                                        <button
+                                          key={dia}
+                                          type="button"
+                                          onClick={() => {
+                                            setEditingRotaFrequencia(prev =>
+                                              prev.includes(dia) ? prev.filter(d => d !== dia) : [...prev, dia]
+                                            )
+                                          }}
+                                          className={`px-1.5 py-0.5 text-[9px] font-extrabold rounded border cursor-pointer ${
+                                            isSel ? 'bg-blue-600 border-blue-600 text-white shadow-2xs' : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                                          }`}
+                                        >
+                                          {dia}
+                                        </button>
+                                      )
+                                    })}
+                                  </div>
+                                ) : (
+                                  <div className="flex flex-wrap items-center justify-center gap-1">
+                                    {paramFreq.length === 0 ? (
+                                      <span className="text-slate-300 text-[10px] font-mono">-</span>
+                                    ) : (
+                                      paramFreq.map(dia => (
+                                        <span
+                                          key={dia}
+                                          className="px-1.5 py-0.5 rounded text-[9.5px] font-extrabold bg-blue-50 text-blue-700 border border-blue-200/60 font-mono shadow-2xs"
+                                        >
+                                          {dia}
+                                        </span>
+                                      ))
+                                    )}
+                                  </div>
                                 )}
                               </td>
                               <td className="py-2.5 px-4 text-center">
@@ -2980,6 +3085,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                         setEditingRotaIndex(idx)
                                         setEditingRotaDestino(param.destino)
                                         setEditingRotaRegiao(param.regiao)
+                                        setEditingRotaFrequencia(paramFreq)
                                       }}
                                       className="p-1 rounded text-slate-500 hover:text-blue-600 hover:bg-blue-50 cursor-pointer"
                                       title="Editar parâmetro"
@@ -3829,6 +3935,9 @@ export const PcpJsMartinsPage: React.FC = () => {
 
           const regiao = rotaInfo.regiao !== '-' ? rotaInfo.regiao : 'INTERIOR'
           const destino = rotaInfo.destino !== '-' ? rotaInfo.destino : (resolvedRota || (r.filentrega || r.FILENTREGA ? `Filial ${r.filentrega || r.FILENTREGA}` : 'OUTROS'))
+          const frequencia = (rotaInfo as any).frequencia && (rotaInfo as any).frequencia.length > 0
+            ? (rotaInfo as any).frequencia
+            : extractFrequenciaFromDestino(destino)
           const statusOperacao = String(r.status_operacao || r.STATUS_OPERACAO || '')
           const statusPedido = getStatusPedidoDesc(r.status !== undefined ? r.status : (r.STATUS !== undefined ? r.STATUS : ''))
           const linha = String(r.linha || r.LINHA || '')
@@ -3842,6 +3951,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             descricaorota: resolvedRota,
             calc_regiao: regiao,
             calc_destino: destino,
+            calc_frequencia: frequencia,
             calc_modalidade: modalidade,
             calc_tipo_modal: tipoModal,
             calc_fllibfat: fllibfat,
@@ -3878,21 +3988,23 @@ export const PcpJsMartinsPage: React.FC = () => {
         const availableModalidades = Array.from(new Set(baseForModalidades.map(r => r.calc_modalidade))).filter(Boolean)
         const uniqueModalidadesList = Array.from(new Set([...availableModalidades, ...planFilterModalidades])).sort()
 
-        // 2. Destinos disponíveis (filtrados por Tipo Modal, Modalidades, Regiões e Status Pedido ativos)
+        // 2. Destinos disponíveis (filtrados por Tipo Modal, Modalidades, Regiões, Status Pedido e Frequência ativos)
         const baseForDestinos = enrichedBase.filter(r => {
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
           if (planFilterModalidades.length > 0 && !planFilterModalidades.includes(r.calc_modalidade)) return false
           if (planFilterRegioes.length > 0 && !planFilterRegioes.includes(r.calc_regiao)) return false
           if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return false
+          if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return false
           return true
         })
         const availableDestinos = Array.from(new Set(baseForDestinos.map(r => r.calc_destino))).filter(Boolean)
         const uniqueDestinosList = Array.from(new Set([...availableDestinos, ...planFilterDestinos])).sort()
 
-        // 3. Regiões disponíveis (filtradas por Tipo Modal e Modalidades ativas)
+        // 3. Regiões disponíveis (filtradas por Tipo Modal, Modalidades e Frequência ativas)
         const baseForRegioes = enrichedBase.filter(r => {
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
           if (planFilterModalidades.length > 0 && !planFilterModalidades.includes(r.calc_modalidade)) return false
+          if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return false
           return true
         })
         const availableRegioes = Array.from(new Set(baseForRegioes.map(r => r.calc_regiao))).filter(Boolean)
@@ -3901,25 +4013,27 @@ export const PcpJsMartinsPage: React.FC = () => {
         const extraRegioes = allActiveRegioes.filter(r => !canonicalRegioes.includes(r)).sort()
         const uniqueRegioesList = presentCanonical.length > 0 ? [...presentCanonical, ...extraRegioes] : [...canonicalRegioes, ...extraRegioes]
 
-        // 4. Linhas disponíveis (filtradas por Tipo Modal, Modalidades, Regiões, Destinos e Status Pedido ativos)
+        // 4. Linhas disponíveis (filtradas por Tipo Modal, Modalidades, Regiões, Destinos, Status Pedido e Frequência ativos)
         const baseForLinhas = enrichedBase.filter(r => {
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
           if (planFilterModalidades.length > 0 && !planFilterModalidades.includes(r.calc_modalidade)) return false
           if (planFilterRegioes.length > 0 && !planFilterRegioes.includes(r.calc_regiao)) return false
           if (planFilterDestinos.length > 0 && !planFilterDestinos.includes(r.calc_destino)) return false
           if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return false
+          if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return false
           return true
         })
         const availableLinhas = Array.from(new Set(baseForLinhas.map(r => r.calc_linha))).filter(Boolean)
         const uniqueLinhasList = Array.from(new Set([...availableLinhas, ...planFilterLinhas])).sort()
 
-        // 4.1 Status Pedido disponíveis (filtrados por Tipo Modal, Modalidades, Regiões, Destinos e Linhas ativos)
+        // 4.1 Status Pedido disponíveis (filtrados por Tipo Modal, Modalidades, Regiões, Destinos, Linhas e Frequência ativos)
         const baseForStatusPedido = enrichedBase.filter(r => {
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
           if (planFilterModalidades.length > 0 && !planFilterModalidades.includes(r.calc_modalidade)) return false
           if (planFilterRegioes.length > 0 && !planFilterRegioes.includes(r.calc_regiao)) return false
           if (planFilterDestinos.length > 0 && !planFilterDestinos.includes(r.calc_destino)) return false
           if (planFilterLinhas.length > 0 && !planFilterLinhas.includes(r.calc_linha)) return false
+          if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return false
           return true
         })
         const availableStatusPedido = Array.from(new Set(baseForStatusPedido.map(r => r.calc_status_pedido))).filter(Boolean)
@@ -3944,6 +4058,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return false
           if (planFilterModalidades.length > 0 && !planFilterModalidades.includes(r.calc_modalidade)) return false
           if (planFilterPrazos.length > 0 && !planFilterPrazos.includes(r.calc_prazo)) return false
+          if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return false
           return true
         })
 
@@ -4064,6 +4179,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return
             if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return
             if (planFilterFllibfat.length > 0 && !planFilterFllibfat.includes(r.calc_fllibfat)) return
+            if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return
             if (planFilterStatusOp.length > 0) {
               const raw = String(r.calc_status_op || '').toUpperCase()
               const matchStatus = planFilterStatusOp.some(st => {
@@ -4096,6 +4212,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return
           if (planFilterFllibfat.length > 0 && !planFilterFllibfat.includes(r.calc_fllibfat)) return
+          if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return
           if (planFilterStatusOp.length > 0) {
             const raw = String(r.calc_status_op || '').toUpperCase()
             const matchStatus = planFilterStatusOp.some(st => {
@@ -4132,6 +4249,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
           if (planFilterFllibfat.length > 0 && !planFilterFllibfat.includes(r.calc_fllibfat)) return false
           if (planFilterPrazos.length > 0 && !planFilterPrazos.includes(r.calc_prazo)) return false
+          if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return false
           if (planFilterStatusOp.length > 0) {
             const raw = String(r.calc_status_op || '').toUpperCase()
             const matchStatus = planFilterStatusOp.some(st => {
@@ -4160,6 +4278,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
           if (planFilterFllibfat.length > 0 && !planFilterFllibfat.includes(r.calc_fllibfat)) return false
           if (planFilterPrazos.length > 0 && !planFilterPrazos.includes(r.calc_prazo)) return false
+          if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return false
           if (planFilterStatusOp.length > 0) {
             const raw = String(r.calc_status_op || '').toUpperCase()
             const matchStatus = planFilterStatusOp.some(st => {
@@ -6113,6 +6232,59 @@ export const PcpJsMartinsPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setPlanFilterModalidades([])}
+                            className="inline-flex items-center gap-1 text-[10px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer ml-1"
+                          >
+                            <Trash2 size={11} />
+                            <span>Limpar</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Divisor Vertical */}
+                    <div className="hidden sm:block w-[1.5px] self-stretch bg-slate-200/90 mx-0.5" />
+
+                    {/* Coluna 3: Segmentação por Frequência das Lojas (Dias da Semana) */}
+                    <div className="flex flex-col justify-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => setPlanFilterFrequencias([])}
+                          className={`px-3 py-1 text-xs font-bold rounded-full transition-all cursor-pointer ${planFilterFrequencias.length === 0
+                            ? 'bg-[#0066ff] text-white shadow-md ring-2 ring-blue-300'
+                            : 'bg-slate-100/90 text-slate-700 hover:bg-slate-200'
+                            }`}
+                        >
+                          Todos
+                        </button>
+
+                        {DIAS_SEMANA_SIGLAS.map(dia => {
+                          const isSelected = planFilterFrequencias.includes(dia)
+                          return (
+                            <button
+                              key={dia}
+                              type="button"
+                              onClick={() => {
+                                setPlanFilterFrequencias(prev =>
+                                  prev.includes(dia)
+                                    ? prev.filter(d => d !== dia)
+                                    : [...prev, dia]
+                                )
+                              }}
+                              className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer select-none ${isSelected
+                                ? 'bg-[#0066ff] text-white shadow-md border-transparent ring-2 ring-blue-300'
+                                : 'bg-white border-slate-200/90 text-slate-700 hover:bg-slate-50'
+                                }`}
+                            >
+                              <span>{dia}</span>
+                            </button>
+                          )
+                        })}
+
+                        {planFilterFrequencias.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setPlanFilterFrequencias([])}
                             className="inline-flex items-center gap-1 text-[10px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer ml-1"
                           >
                             <Trash2 size={11} />

@@ -2,6 +2,19 @@ export interface FilialRotaParamItem {
   filialRota: string
   destino: string
   regiao: string
+  frequencia?: string[]
+}
+
+export const DIAS_SEMANA_SIGLAS = ['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB', 'DOM'] as const
+export type DiaSemanaSigla = typeof DIAS_SEMANA_SIGLAS[number]
+
+// Helper para extrair dias de atendimento a partir do nome do destino
+export function extractFrequenciaFromDestino(destino: string): string[] {
+  if (!destino) return []
+  const matches = destino.toUpperCase().match(/\b(SEG|TER|QUA|QUI|SEX|SAB|DOM)\b/g)
+  if (!matches) return []
+  const unique = new Set(matches)
+  return DIAS_SEMANA_SIGLAS.filter(d => unique.has(d))
 }
 
 export const INITIAL_FILIAL_ROTA_PARAMS: FilialRotaParamItem[] = [
