@@ -734,7 +734,11 @@ export const PcpJsMartinsPage: React.FC = () => {
       const saved = localStorage.getItem('magalog_pcp_cep_rotas_params')
       if (saved) {
         const parsed = JSON.parse(saved)
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const existingCeps = new Set(parsed.map((p: any) => cleanCep(p.cep)))
+          const missing = INITIAL_CEP_ROTA_PARAMS.filter(p => !existingCeps.has(cleanCep(p.cep)))
+          return missing.length > 0 ? [...missing, ...parsed] : parsed
+        }
       }
     } catch (e) {
       console.warn('Erro ao carregar parâmetros locais de CEPs:', e)
@@ -884,6 +888,16 @@ export const PcpJsMartinsPage: React.FC = () => {
   const { cepRotaMap, prefix5RotaMap } = useMemo(() => {
     const exact: Record<string, string> = {}
     const p5: Record<string, string> = {}
+    INITIAL_CEP_ROTA_PARAMS.forEach(p => {
+      const c = cleanCep(p.cep)
+      const r = (p.descricaorota || '').trim()
+      if (!c || !r) return
+      if (c.length === 8) {
+        exact[c] = r
+      } else if (c.length === 5) {
+        p5[c] = r
+      }
+    })
     cepRotaParams.forEach(p => {
       const c = cleanCep(p.cep)
       const r = (p.descricaorota || '').trim()
@@ -902,13 +916,27 @@ export const PcpJsMartinsPage: React.FC = () => {
     route: string | undefined | null,
     rawCep: any,
     codmodal?: string,
-    descricaomodal?: string
+    descricaomodal?: string,
+    numpedven?: string
   ): string => {
     const originalRoute = String(route || '').trim()
     const c = cleanCep(rawCep)
     const numCep = c ? Number(c) : 0
     const cod = String(codmodal || '').toUpperCase().trim()
     const descMod = String(descricaomodal || '').toUpperCase().trim()
+    const ped = String(numpedven || '').trim()
+    const p5 = c ? c.slice(0, 5) : ''
+
+    // 0. Pedidos explicitamente direcionados para LOGPLACE
+    const logplaceOrders = ['1197579516', '1197662609', '1197917226']
+    if (ped && logplaceOrders.includes(ped)) {
+      return 'LOGPLACE'
+    }
+
+    // 0.1 CEPs e prefixos explicitamente direcionados para LOGPLACE
+    if (c === '63780000' || c === '63750000' || p5 === '63780' || p5 === '63750') {
+      return 'LOGPLACE'
+    }
 
     // 1. Modal SEDEX prioritário (ex: CSE - CORP ESPEC SEDEX ou descrição contendo SEDEX)
     if (cod === 'CSE' || descMod.includes('SEDEX')) {
@@ -919,19 +947,18 @@ export const PcpJsMartinsPage: React.FC = () => {
       return 'SEDEX'
     }
 
+    // 2. De-Para exato de CEP (8 dígitos) manual/base - TEM PRIORIDADE MÁXIMA PARA SOBRESCREVER ROTA
+    if (c && cepRotaMap[c]) return cepRotaMap[c]
+
+    // 3. De-Para por prefixo (5 dígitos) - TEM PRIORIDADE MÁXIMA PARA SOBRESCREVER ROTA
+    if (p5 && prefix5RotaMap[p5]) return prefix5RotaMap[p5]
+
     // Se já é uma rota oficial conhecida e não genérica, mantém
     if (!isGenericRoute(originalRoute) && originalRoute !== '') {
       return originalRoute
     }
 
     if (!c || !numCep) return originalRoute
-
-    // 2. De-Para exato de CEP (8 dígitos) manual/base
-    if (cepRotaMap[c]) return cepRotaMap[c]
-
-    // 3. De-Para por prefixo (5 dígitos)
-    const p5 = c.slice(0, 5)
-    if (prefix5RotaMap[p5]) return prefix5RotaMap[p5]
 
     // 4. Faixas da LOGPLACE (Conta frete 1)
     const logplaceRule = findCepInRange(numCep, CEP_RANGES_LOGPLACE)
@@ -1503,8 +1530,11 @@ export const PcpJsMartinsPage: React.FC = () => {
         try { localStorage.setItem('magalog_pcp_modal_params', JSON.stringify(modais)) } catch { }
       }
       if (cepRotas && cepRotas.length > 0) {
-        setCepRotaParams(cepRotas)
-        try { localStorage.setItem('magalog_pcp_cep_rotas_params', JSON.stringify(cepRotas)) } catch { }
+        const existingCeps = new Set(cepRotas.map((p: any) => cleanCep(p.cep)))
+        const missing = INITIAL_CEP_ROTA_PARAMS.filter(p => !existingCeps.has(cleanCep(p.cep)))
+        const merged = missing.length > 0 ? [...missing, ...cepRotas] : cepRotas
+        setCepRotaParams(merged)
+        try { localStorage.setItem('magalog_pcp_cep_rotas_params', JSON.stringify(merged)) } catch { }
       }
     }).catch(() => { })
   }, [])
@@ -2017,13 +2047,15 @@ export const PcpJsMartinsPage: React.FC = () => {
           const isAba = modalidadeCalc.trim().toUpperCase() === 'ABA'
 
           // Resolve rota oficial pelo CEP caso a rota cadastrada seja genérica (Candeias, 1SX 2SX, etc.) ou modal SEDEX
-          const resolvedRota = resolveRouteByCep(item.descricaorota, item.cep_entrega, item.codmodal, item.descricaomodal)
+          const resolvedRota = resolveRouteByCep(item.descricaorota, item.cep_entrega, item.codmodal, item.descricaomodal, item.numpedven)
 
           let rotaInfo = { destino: '-', regiao: '-' }
           const filEntregaKey = String(item.filentrega || '').trim().toUpperCase()
           const rotaKey = resolvedRota.trim().toUpperCase()
 
-          if (isAba) {
+          if (rotaKey === 'LOGPLACE') {
+            rotaInfo = { destino: 'LOGPLACE', regiao: 'INTERIOR' }
+          } else if (isAba) {
             // Se for ABA (Abastecimento), prioridade máxima para a FILENTREGA da loja/filial (ex: 1349 -> 1349-Limoeiro QUI)
             rotaInfo = findRotaInfo(filEntregaKey) || findRotaInfo(rotaKey) || { destino: '-', regiao: '-' }
           } else {
@@ -2077,13 +2109,16 @@ export const PcpJsMartinsPage: React.FC = () => {
 
           const rawRota = String(r.descricaorota || r.DESCRICAOROTA || '').trim()
           const rawCep = r.cep_entrega || r.CEP_ENTREGA
-          const resolvedRota = resolveRouteByCep(rawRota, rawCep, r.codmodal || r.CODMODAL, r.descricaomodal || r.DESCRICAOMODAL)
+          const numPed = String(r.numpedven || r.NUMPEDVEN || '').trim()
+          const resolvedRota = resolveRouteByCep(rawRota, rawCep, r.codmodal || r.CODMODAL, r.descricaomodal || r.DESCRICAOMODAL, numPed)
 
           let rotaInfo = { destino: '-', regiao: '-' }
           const filEntregaKey = String(r.filentrega || r.FILENTREGA || '').trim().toUpperCase()
           const rotaKey = resolvedRota.trim().toUpperCase()
 
-          if (isAba) {
+          if (rotaKey === 'LOGPLACE') {
+            rotaInfo = { destino: 'LOGPLACE', regiao: 'INTERIOR' }
+          } else if (isAba) {
             rotaInfo = findRotaInfo(filEntregaKey) || findRotaInfo(rotaKey) || { destino: '-', regiao: '-' }
           } else {
             rotaInfo = findRotaInfo(rotaKey) || findRotaInfo(filEntregaKey) || { destino: '-', regiao: '-' }
@@ -3774,13 +3809,16 @@ export const PcpJsMartinsPage: React.FC = () => {
 
           const rawRota = String(r.descricaorota || r.DESCRICAOROTA || '').trim()
           const rawCep = r.cep_entrega || r.CEP_ENTREGA
-          const resolvedRota = resolveRouteByCep(rawRota, rawCep, r.codmodal || r.CODMODAL, r.descricaomodal || r.DESCRICAOMODAL)
+          const numPed = String(r.numpedven || r.NUMPEDVEN || '').trim()
+          const resolvedRota = resolveRouteByCep(rawRota, rawCep, r.codmodal || r.CODMODAL, r.descricaomodal || r.DESCRICAOMODAL, numPed)
 
           let rotaInfo = { destino: '-', regiao: '-' }
           const filEntregaKey = String(r.filentrega || r.FILENTREGA || '').trim().toUpperCase()
           const rotaKey = resolvedRota.trim().toUpperCase()
 
-          if (isAba || isAbaVendas) {
+          if (rotaKey === 'LOGPLACE') {
+            rotaInfo = { destino: 'LOGPLACE', regiao: 'INTERIOR' }
+          } else if (isAba || isAbaVendas) {
             // Se modalidade for ABA (Abastecimento) ou ABA Vendas (RET, LEN, RLE), prioridade máxima para FILENTREGA no cadastro (ex: 1349 -> 1349-Limoeiro QUI)
             rotaInfo = findRotaInfo(filEntregaKey) || findRotaInfo(rotaKey) || { destino: '-', regiao: '-' }
           } else {

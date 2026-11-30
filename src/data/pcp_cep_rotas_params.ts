@@ -32,6 +32,34 @@ export function isGenericRoute(r: string | undefined | null): boolean {
 
 export const INITIAL_CEP_ROTA_PARAMS: CepRotaParamItem[] = [
   {
+    "cep": "63750",
+    "descricaorota": "LOGPLACE",
+    "destino": "LOGPLACE",
+    "regiao": "INTERIOR",
+    "cidade": "TAMBORIL"
+  },
+  {
+    "cep": "63750000",
+    "descricaorota": "LOGPLACE",
+    "destino": "LOGPLACE",
+    "regiao": "INTERIOR",
+    "cidade": "TAMBORIL"
+  },
+  {
+    "cep": "63780",
+    "descricaorota": "LOGPLACE",
+    "destino": "LOGPLACE",
+    "regiao": "INTERIOR",
+    "cidade": "MONSENHOR TABOSA"
+  },
+  {
+    "cep": "63780000",
+    "descricaorota": "LOGPLACE",
+    "destino": "LOGPLACE",
+    "regiao": "INTERIOR",
+    "cidade": "MONSENHOR TABOSA"
+  },
+  {
     "cep": "56230",
     "descricaorota": "994-TR1 PE CRATO SAT 3",
     "cidade": "Região Prefix 56230"
