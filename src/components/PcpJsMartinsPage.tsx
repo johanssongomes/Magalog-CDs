@@ -1045,6 +1045,12 @@ export const PcpJsMartinsPage: React.FC = () => {
   const [cepPageSize] = useState(50)
 
   // Estados dos filtros da aba Planejamento (persistentes no navegador com suporte a multi-seleção)
+  const [planFilterCanal, setPlanFilterCanal] = useState<string[]>(() => {
+    try {
+      const s = localStorage.getItem('magalog_pcp_plan_canal')
+      return s ? JSON.parse(s) : []
+    } catch { return [] }
+  })
   const [planFilterFrequencias, setPlanFilterFrequencias] = useState<string[]>(() => {
     try {
       const s = localStorage.getItem('magalog_pcp_plan_frequencias')
@@ -1124,6 +1130,7 @@ export const PcpJsMartinsPage: React.FC = () => {
   // Sincronizar filtros com localStorage
   useEffect(() => {
     try {
+      localStorage.setItem('magalog_pcp_plan_canal', JSON.stringify(planFilterCanal))
       localStorage.setItem('magalog_pcp_plan_frequencias', JSON.stringify(planFilterFrequencias))
       localStorage.setItem('magalog_pcp_plan_regioes', JSON.stringify(planFilterRegioes))
       localStorage.setItem('magalog_pcp_plan_destinos', JSON.stringify(planFilterDestinos))
@@ -1137,7 +1144,7 @@ export const PcpJsMartinsPage: React.FC = () => {
       localStorage.setItem('magalog_pcp_plan_codmodais', JSON.stringify(planFilterCodModais))
       localStorage.setItem('magalog_pcp_plan_search', planSearchTerm)
     } catch { }
-  }, [planFilterFrequencias, planFilterRegioes, planFilterDestinos, planFilterModalidades, planFilterTipoModal, planFilterFllibfat, planFilterStatusOp, planFilterLinhas, planFilterStatusPedido, planFilterPrazos, planFilterCodModais, planSearchTerm])
+  }, [planFilterCanal, planFilterFrequencias, planFilterRegioes, planFilterDestinos, planFilterModalidades, planFilterTipoModal, planFilterFllibfat, planFilterStatusOp, planFilterLinhas, planFilterStatusPedido, planFilterPrazos, planFilterCodModais, planSearchTerm])
 
   // Limpeza automática de modais selecionados se o Tipo Modal ativo mudar e excluí-los
   useEffect(() => {
@@ -1991,6 +1998,7 @@ export const PcpJsMartinsPage: React.FC = () => {
 
   // Função central para redefinir todas as segmentações do planejamento
   const handleClearAllPlanningFilters = useCallback(() => {
+    setPlanFilterCanal([])
     setPlanFilterFrequencias([])
     setPlanFilterRegioes([])
     setPlanFilterDestinos([])
@@ -2004,6 +2012,7 @@ export const PcpJsMartinsPage: React.FC = () => {
     setPlanFilterPrazos([])
     setPlanSearchTerm('')
     try {
+      localStorage.removeItem('magalog_pcp_plan_canal')
       localStorage.removeItem('magalog_pcp_plan_frequencias')
       localStorage.removeItem('magalog_pcp_plan_regioes')
       localStorage.removeItem('magalog_pcp_plan_destinos')
@@ -3968,6 +3977,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             calc_regiao: regiao,
             calc_destino: destino,
             calc_frequencia: frequencia,
+            calc_canal: Number(r.codfil ?? r.CODFIL) === 200 ? 'SITE' : 'LOJA',
             calc_modalidade: modalidade,
             calc_tipo_modal: tipoModal,
             calc_fllibfat: fllibfat,
@@ -3997,18 +4007,21 @@ export const PcpJsMartinsPage: React.FC = () => {
         // Listas únicas de opções contextuais (cascading) para os filtros de multi-seleção
         const canonicalRegioes = ['CAPITAL', 'METROPOLITANA', 'INTERIOR', 'ABASTECIMENTO CDs']
 
-        // 1. Modalidades disponíveis (filtradas dinamicamente por Tipo Modal quando ativo)
-        const baseForModalidades = planFilterTipoModal.length > 0
-          ? enrichedBase.filter(r => planFilterTipoModal.includes(r.calc_tipo_modal))
-          : enrichedBase
+        // 1. Modalidades disponíveis (filtradas dinamicamente por Tipo Modal e Canal quando ativos)
+        const baseForModalidades = enrichedBase.filter(r => {
+          if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
+          if (planFilterCanal.length > 0 && !planFilterCanal.includes(r.calc_canal)) return false
+          return true
+        })
         const availableModalidades = Array.from(new Set(baseForModalidades.map(r => r.calc_modalidade))).filter(Boolean)
         const uniqueModalidadesList = Array.from(new Set([...availableModalidades, ...planFilterModalidades])).sort()
 
-        // 2. Destinos disponíveis (filtrados por Tipo Modal, Modalidades, Regiões, Status Pedido e Frequência ativos)
+        // 2. Destinos disponíveis (filtrados por Tipo Modal, Modalidades, Regiões, Canal, Status Pedido e Frequência ativos)
         const baseForDestinos = enrichedBase.filter(r => {
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
           if (planFilterModalidades.length > 0 && !planFilterModalidades.includes(r.calc_modalidade)) return false
           if (planFilterRegioes.length > 0 && !planFilterRegioes.includes(r.calc_regiao)) return false
+          if (planFilterCanal.length > 0 && !planFilterCanal.includes(r.calc_canal)) return false
           if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return false
           if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return false
           return true
@@ -4016,10 +4029,11 @@ export const PcpJsMartinsPage: React.FC = () => {
         const availableDestinos = Array.from(new Set(baseForDestinos.map(r => r.calc_destino))).filter(Boolean)
         const uniqueDestinosList = Array.from(new Set([...availableDestinos, ...planFilterDestinos])).sort()
 
-        // 3. Regiões disponíveis (filtradas por Tipo Modal, Modalidades e Frequência ativas)
+        // 3. Regiões disponíveis (filtradas por Tipo Modal, Modalidades, Canal e Frequência ativas)
         const baseForRegioes = enrichedBase.filter(r => {
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
           if (planFilterModalidades.length > 0 && !planFilterModalidades.includes(r.calc_modalidade)) return false
+          if (planFilterCanal.length > 0 && !planFilterCanal.includes(r.calc_canal)) return false
           if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return false
           return true
         })
@@ -4029,11 +4043,12 @@ export const PcpJsMartinsPage: React.FC = () => {
         const extraRegioes = allActiveRegioes.filter(r => !canonicalRegioes.includes(r)).sort()
         const uniqueRegioesList = presentCanonical.length > 0 ? [...presentCanonical, ...extraRegioes] : [...canonicalRegioes, ...extraRegioes]
 
-        // 4. Linhas disponíveis (filtradas por Tipo Modal, Modalidades, Regiões, Destinos, Status Pedido e Frequência ativos)
+        // 4. Linhas disponíveis (filtradas por Tipo Modal, Modalidades, Regiões, Canal, Destinos, Status Pedido e Frequência ativos)
         const baseForLinhas = enrichedBase.filter(r => {
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
           if (planFilterModalidades.length > 0 && !planFilterModalidades.includes(r.calc_modalidade)) return false
           if (planFilterRegioes.length > 0 && !planFilterRegioes.includes(r.calc_regiao)) return false
+          if (planFilterCanal.length > 0 && !planFilterCanal.includes(r.calc_canal)) return false
           if (planFilterDestinos.length > 0 && !planFilterDestinos.includes(r.calc_destino)) return false
           if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return false
           if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return false
@@ -4042,11 +4057,12 @@ export const PcpJsMartinsPage: React.FC = () => {
         const availableLinhas = Array.from(new Set(baseForLinhas.map(r => r.calc_linha))).filter(Boolean)
         const uniqueLinhasList = Array.from(new Set([...availableLinhas, ...planFilterLinhas])).sort()
 
-        // 4.1 Status Pedido disponíveis (filtrados por Tipo Modal, Modalidades, Regiões, Destinos, Linhas e Frequência ativos)
+        // 4.1 Status Pedido disponíveis (filtrados por Tipo Modal, Modalidades, Regiões, Canal, Destinos, Linhas e Frequência ativos)
         const baseForStatusPedido = enrichedBase.filter(r => {
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
           if (planFilterModalidades.length > 0 && !planFilterModalidades.includes(r.calc_modalidade)) return false
           if (planFilterRegioes.length > 0 && !planFilterRegioes.includes(r.calc_regiao)) return false
+          if (planFilterCanal.length > 0 && !planFilterCanal.includes(r.calc_canal)) return false
           if (planFilterDestinos.length > 0 && !planFilterDestinos.includes(r.calc_destino)) return false
           if (planFilterLinhas.length > 0 && !planFilterLinhas.includes(r.calc_linha)) return false
           if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return false
@@ -4055,7 +4071,7 @@ export const PcpJsMartinsPage: React.FC = () => {
         const availableStatusPedido = Array.from(new Set(baseForStatusPedido.map(r => r.calc_status_pedido))).filter(Boolean)
         const uniqueStatusPedidoList = Array.from(new Set([...availableStatusPedido, ...planFilterStatusPedido])).sort()
 
-        // 5. CodModais disponíveis para a segmentação (filtrados dinamicamente pelos filtros superiores ativos: Tipo Modal, Status Op, Lib Fat, Regiões, Destinos, Prazos & SLA)
+        // 5. CodModais disponíveis para a segmentação (filtrados dinamicamente pelos filtros superiores ativos: Tipo Modal, Status Op, Lib Fat, Regiões, Canal, Destinos, Prazos & SLA)
         const baseForCodModais = enrichedBase.filter(r => {
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
           if (planFilterStatusOp.length > 0) {
@@ -4069,6 +4085,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           }
           if (planFilterFllibfat.length > 0 && !planFilterFllibfat.includes(r.calc_fllibfat)) return false
           if (planFilterRegioes.length > 0 && !planFilterRegioes.includes(r.calc_regiao)) return false
+          if (planFilterCanal.length > 0 && !planFilterCanal.includes(r.calc_canal)) return false
           if (planFilterDestinos.length > 0 && !planFilterDestinos.includes(r.calc_destino)) return false
           if (planFilterLinhas.length > 0 && !planFilterLinhas.includes(r.calc_linha)) return false
           if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return false
@@ -4195,6 +4212,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return
             if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return
             if (planFilterFllibfat.length > 0 && !planFilterFllibfat.includes(r.calc_fllibfat)) return
+            if (planFilterCanal.length > 0 && !planFilterCanal.includes(r.calc_canal)) return
             if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return
             if (planFilterStatusOp.length > 0) {
               const raw = String(r.calc_status_op || '').toUpperCase()
@@ -4228,6 +4246,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return
           if (planFilterFllibfat.length > 0 && !planFilterFllibfat.includes(r.calc_fllibfat)) return
+          if (planFilterCanal.length > 0 && !planFilterCanal.includes(r.calc_canal)) return
           if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return
           if (planFilterStatusOp.length > 0) {
             const raw = String(r.calc_status_op || '').toUpperCase()
@@ -4265,6 +4284,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
           if (planFilterFllibfat.length > 0 && !planFilterFllibfat.includes(r.calc_fllibfat)) return false
           if (planFilterPrazos.length > 0 && !planFilterPrazos.includes(r.calc_prazo)) return false
+          if (planFilterCanal.length > 0 && !planFilterCanal.includes(r.calc_canal)) return false
           if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return false
           if (planFilterStatusOp.length > 0) {
             const raw = String(r.calc_status_op || '').toUpperCase()
@@ -4294,6 +4314,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
           if (planFilterFllibfat.length > 0 && !planFilterFllibfat.includes(r.calc_fllibfat)) return false
           if (planFilterPrazos.length > 0 && !planFilterPrazos.includes(r.calc_prazo)) return false
+          if (planFilterCanal.length > 0 && !planFilterCanal.includes(r.calc_canal)) return false
           if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return false
           if (planFilterStatusOp.length > 0) {
             const raw = String(r.calc_status_op || '').toUpperCase()
@@ -6288,6 +6309,59 @@ export const PcpJsMartinsPage: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => setPlanFilterModalidades([])}
+                              className="inline-flex items-center gap-1 text-[10.5px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer ml-1 select-none"
+                            >
+                              <Trash2 size={11} />
+                              <span>Limpar</span>
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Linha 3: Canal (CODFIL === 200 ? SITE : LOJA) */}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => setPlanFilterCanal([])}
+                            className={`px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer select-none ${planFilterCanal.length === 0
+                              ? 'bg-[#0066ff] text-white shadow-md shadow-blue-500/30 border-transparent ring-2 ring-blue-300'
+                              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                              }`}
+                          >
+                            Todos
+                          </button>
+
+                          {[
+                            { id: 'SITE', label: 'SITE', icon: Globe, activeColor: 'bg-cyan-600 text-white shadow-md shadow-cyan-500/30 ring-2 ring-cyan-300' },
+                            { id: 'LOJA', label: 'LOJA', icon: Store, activeColor: 'bg-blue-600 text-white shadow-md shadow-blue-500/30 ring-2 ring-blue-300' }
+                          ].map(item => {
+                            const isSelected = planFilterCanal.includes(item.id)
+                            const IconComponent = item.icon
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => {
+                                  setPlanFilterCanal(prev =>
+                                    prev.includes(item.id)
+                                      ? prev.filter(c => c !== item.id)
+                                      : [...prev, item.id]
+                                  )
+                                }}
+                                className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer select-none ${isSelected
+                                  ? `${item.activeColor} border-transparent`
+                                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                                  }`}
+                              >
+                                <IconComponent size={12} className={isSelected ? 'text-white' : 'text-slate-600'} />
+                                <span>{item.label}</span>
+                              </button>
+                            )
+                          })}
+
+                          {planFilterCanal.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setPlanFilterCanal([])}
                               className="inline-flex items-center gap-1 text-[10.5px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer ml-1 select-none"
                             >
                               <Trash2 size={11} />
