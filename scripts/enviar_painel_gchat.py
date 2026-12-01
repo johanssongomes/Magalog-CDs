@@ -257,9 +257,7 @@ def compute_operational_metrics(rows, modal_map, meta_fat, cap_aba, cap_venda, c
         if fllibfat != "S":
             continue
 
-        if is_ret_len_rle:
-            cat = "VENDAS"
-        elif "ABA" in raw:
+        if is_ret_len_rle or "ABA" in raw:
             cat = "ABA"
         elif any(k in raw for k in ("COUR", "SEDEX", "RDP", "ESE", "CD0", "CBK")):
             cat = "COURRIER"

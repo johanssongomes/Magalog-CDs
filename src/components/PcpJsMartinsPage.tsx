@@ -6168,9 +6168,7 @@ export const PcpJsMartinsPage: React.FC = () => {
               mod.includes('RET') || mod.includes('LEN') || mod.includes('RLE')
 
             let cat: OpModalKey = 'VENDAS'
-            if (isRetLenRle) {
-              cat = 'VENDAS'
-            } else if (raw.includes('ABA')) {
+            if (isRetLenRle || raw.includes('ABA')) {
               cat = 'ABA'
             } else if (raw.includes('COUR') || raw.includes('SEDEX') || raw.includes('RDP') || raw.includes('ESE') || raw.includes('CD0') || raw.includes('CBK')) {
               cat = 'COURRIER'
