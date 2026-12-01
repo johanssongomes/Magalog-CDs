@@ -1234,13 +1234,89 @@ def sync_estoque():
 active_syncs = {
     "pcp": False,
     "supply": False,
-    "estoque": False
+    "estoque": False,
+    "gchat": False
 }
+
+def _import_gchat_module():
+    scripts_dir = str(BASE_DIR / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import enviar_painel_gchat
+    return enviar_painel_gchat
+
+def get_supabase_gchat_command():
+    try:
+        url = f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.pcp_gchat_send_command&select=value"
+        res = requests.get(url, headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"}, verify=False, timeout=8)
+        if res.status_code == 200:
+            data = res.json()
+            if data and "value" in data[0]:
+                val = data[0]["value"]
+                return json.loads(val) if isinstance(val, str) else val
+    except Exception:
+        pass
+    return None
+
+def write_gchat_command_status(data):
+    try:
+        url = f"{SUPABASE_URL}/rest/v1/performance_metrics"
+        headers = {
+            "apikey": SUPABASE_KEY,
+            "Authorization": f"Bearer {SUPABASE_KEY}",
+            "Content-Type": "application/json",
+            "Prefer": "resolution=merge-duplicates"
+        }
+        payload = {
+            "cell_key": "pcp_gchat_send_command",
+            "value": json.dumps(data, ensure_ascii=False),
+            "updated_at": datetime.datetime.now().isoformat()
+        }
+        requests.post(url, headers=headers, json=payload, verify=False, timeout=10)
+    except Exception:
+        pass
+
+def _run_gchat_thread(origin="Agendado", cmd_payload=None):
+    active_syncs["gchat"] = True
+    try:
+        gchat = _import_gchat_module()
+        if cmd_payload and cmd_payload.get("imageBase64"):
+            write_gchat_command_status({"status": "running", "message": "Subindo print e enviando ao GChat..."})
+            img_url = gchat.send_base64_image_to_gchat(
+                image_base64=cmd_payload["imageBase64"],
+                webhook_url=cmd_payload.get("webhookUrl", ""),
+                title=cmd_payload.get("title", "Painel Operacional por Modalidade - CD 994"),
+                subtitle=cmd_payload.get("subtitle", ""),
+                summary_text=cmd_payload.get("summaryText", ""),
+                origin=origin
+            )
+            write_gchat_command_status({"status": "success", "imageUrl": img_url, "message": "Painel enviado ao GChat com sucesso!"})
+        else:
+            if cmd_payload:
+                write_gchat_command_status({"status": "running", "message": "Gerando print atualizado do painel..."})
+            img_url = gchat.send_operational_panel_to_gchat(origin=origin)
+            if cmd_payload:
+                write_gchat_command_status({"status": "success", "imageUrl": img_url, "message": "Painel enviado ao GChat com sucesso!"})
+    except Exception as e:
+        print(f"[GCHAT ERRO] {e}")
+        if cmd_payload:
+            write_gchat_command_status({"status": "error", "message": str(e)})
+    finally:
+        active_syncs["gchat"] = False
 
 def _run_pcp_thread():
     active_syncs["pcp"] = True
     try:
-        sync_carteira()
+        res = sync_carteira()
+        if res and res.get("success") and not active_syncs["gchat"]:
+            try:
+                gchat = _import_gchat_module()
+                cfg = gchat.fetch_gchat_config()
+                if cfg.get("sendAfterSync") and cfg.get("webhookUrl"):
+                    print("[GCHAT] Envio pós-sincronização ativo! Disparando painel para o GChat...")
+                    threading.Thread(target=_run_gchat_thread, args=("Pós-Sync Carteira", None), daemon=True).start()
+            except Exception as ge:
+                print(f"[GCHAT AVISO PÓS-SYNC] {ge}")
     finally:
         active_syncs["pcp"] = False
 
@@ -1261,10 +1337,11 @@ def _run_estoque_thread():
 def sentinel_loop():
     print("=" * 70)
     print("MODO SENTINELA UNIFICADO ATIVO (MULTITHREADING PARALELO)")
-    print("Ouvindo os três botões do site simultaneamente:")
+    print("Ouvindo os canais do site + Agendador GChat simultaneamente:")
     print("  [PCP]     'Atualizar Carteira' -> canal pcp_sync_command")
     print("  [SUPPLY]  'Atualizar Supply'   -> canal supply_sync_command")
     print("  [ESTOQUE] 'Atualizar Estoque'  -> canal estoque_sync_command")
+    print("  [GCHAT]   'Envio & Horários'   -> canal pcp_gchat_send_command + pcp_gchat_config")
     print("Consultas rodam em paralelo! Mantenha esta janela minimizada.")
     print("Pressione Ctrl+C para encerrar quando quiser.")
     print("=" * 70 + "\n")
@@ -1297,6 +1374,10 @@ def sentinel_loop():
     last_pcp_time = ""
     last_supply_time = ""
     last_estoque_time = ""
+    last_gchat_time = ""
+    last_gchat_schedule_check = 0.0
+    sent_schedule_slots = set()
+    weekday_map = ["SEG", "TER", "QUA", "QUI", "SEX", "SAB", "DOM"]
 
     while True:
         try:
@@ -1338,6 +1419,47 @@ def sentinel_loop():
                         threading.Thread(target=_run_estoque_thread, daemon=True).start()
                     else:
                         print(f"\n[ESTOQUE] Sincronização do Estoque WIS já em andamento. Aguardando...")
+
+            # --- Canal GChat (Envio Manual via Site) ---
+            gchat_cmd = get_supabase_gchat_command()
+            if gchat_cmd and isinstance(gchat_cmd, dict):
+                g_status = gchat_cmd.get("status")
+                g_req_time = gchat_cmd.get("requested_at", "")
+                if g_status == "requested" and g_req_time != last_gchat_time:
+                    last_gchat_time = g_req_time
+                    if not active_syncs["gchat"]:
+                        print(f"\n[GCHAT] Envio manual solicitado pelo site às {g_req_time}. Processando...")
+                        threading.Thread(
+                            target=_run_gchat_thread,
+                            args=(gchat_cmd.get("origin", "Manual"), gchat_cmd),
+                            daemon=True
+                        ).start()
+
+            # --- Agendador Automático de Horários GChat (checa a cada 20s) ---
+            now_ts = time.time()
+            if now_ts - last_gchat_schedule_check >= 20.0:
+                last_gchat_schedule_check = now_ts
+                try:
+                    gchat = _import_gchat_module()
+                    cfg = gchat.fetch_gchat_config()
+                    if cfg.get("enabled") and cfg.get("webhookUrl"):
+                        now_dt = datetime.datetime.now()
+                        today_day = weekday_map[now_dt.weekday()]
+                        hhmm = now_dt.strftime("%H:%M")
+                        slot_key = f"{now_dt.strftime('%Y-%m-%d')}_{hhmm}"
+                        allowed_days = [str(d).upper().replace("Á", "A") for d in (cfg.get("days") or [])]
+                        schedules = [str(s).strip() for s in (cfg.get("schedules") or [])]
+                        if (not allowed_days or today_day in allowed_days) and (hhmm in schedules):
+                            if slot_key not in sent_schedule_slots and not active_syncs["gchat"]:
+                                sent_schedule_slots.add(slot_key)
+                                print(f"\n[GCHAT AGENDADO] Horário {hhmm} ({today_day}) atingido! Enviando painel ao GChat...")
+                                threading.Thread(
+                                    target=_run_gchat_thread,
+                                    args=(f"Agendado ({hhmm})", None),
+                                    daemon=True
+                                ).start()
+                except Exception as ge:
+                    print(f"[GCHAT AGENDADOR AVISO] {ge}")
 
         except Exception as e:
             print(f"[SENTINELA AVISO] {e}")

@@ -993,6 +993,156 @@ app.post('/api/estoque/sync-wis', (req, res) => {
   })
 })
 
+// Enviar imagem do Painel Operacional PCP para o Google Chat via Webhook
+app.post('/api/gchat/send', async (req, res) => {
+  try {
+    const {
+      webhookUrl: reqWebhookUrl,
+      imageBase64,
+      imageUrl: reqImageUrl,
+      title = 'Painel Operacional por Modalidade - CD 994',
+      subtitle,
+      summaryText,
+      origin = 'Manual'
+    } = req.body || {}
+
+    let webhookUrl = String(reqWebhookUrl || '').trim()
+    if (!webhookUrl) {
+      const { data: cfgRow } = await supabase
+        .from('performance_metrics')
+        .select('value')
+        .eq('cell_key', 'pcp_gchat_config')
+        .maybeSingle()
+      if (cfgRow?.value) {
+        try {
+          const parsed = typeof cfgRow.value === 'string' ? JSON.parse(cfgRow.value) : cfgRow.value
+          webhookUrl = String(parsed.webhookUrl || '').trim()
+        } catch {}
+      }
+    }
+
+    if (!webhookUrl || !webhookUrl.startsWith('https://chat.googleapis.com/')) {
+      return res.status(400).json({ error: 'URL do Webhook do Google Chat inválida ou não configurada.' })
+    }
+
+    let publicImageUrl = String(reqImageUrl || '').trim()
+
+    if (!publicImageUrl && imageBase64) {
+      const cleaned = String(imageBase64).replace(/^data:image\/\w+;base64,/, '')
+      const buffer = Buffer.from(cleaned, 'base64')
+      const fileName = `painel_operacional_${Date.now()}.png`
+
+      const { error: uploadError } = await supabase.storage
+        .from('pcp-gchat-prints')
+        .upload(fileName, buffer, {
+          contentType: 'image/png',
+          upsert: true
+        })
+
+      if (uploadError) {
+        return res.status(500).json({
+          error: `Falha ao salvar imagem no Supabase Storage: ${uploadError.message}`,
+          fallbackToSentinel: true
+        })
+      }
+
+      publicImageUrl = `${supabaseUrl}/storage/v1/object/public/pcp-gchat-prints/${fileName}`
+    }
+
+    if (!publicImageUrl) {
+      return res.status(400).json({ error: 'Imagem do painel não fornecida.' })
+    }
+
+    const nowBR = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
+    const finalSubtitle = subtitle || `Atualizado em ${nowBR} • Envio ${origin}`
+
+    const widgets = [
+      {
+        image: {
+          imageUrl: publicImageUrl,
+          altText: title,
+          onClick: {
+            openLink: { url: publicImageUrl }
+          }
+        }
+      }
+    ]
+
+    if (summaryText) {
+      widgets.push({
+        decoratedText: {
+          topLabel: 'Resumo Consolidado',
+          text: summaryText,
+          wrapText: true
+        }
+      })
+    }
+
+    widgets.push({
+      buttonList: {
+        buttons: [
+          {
+            text: 'Ampliar Imagem (Alta Resolução)',
+            onClick: {
+              openLink: { url: publicImageUrl }
+            }
+          }
+        ]
+      }
+    })
+
+    const payload = {
+      cardsV2: [
+        {
+          cardId: `pcp-painel-${Date.now()}`,
+          card: {
+            header: {
+              title,
+              subtitle: finalSubtitle
+            },
+            sections: [{ widgets }]
+          }
+        }
+      ]
+    }
+
+    const gchatRes = await fetch(webhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+      body: JSON.stringify(payload)
+    })
+
+    if (!gchatRes.ok) {
+      const errTxt = await gchatRes.text()
+      return res.status(502).json({ error: `Google Chat retornou ${gchatRes.status}: ${errTxt}` })
+    }
+
+    const lastSendInfo = {
+      sent_at: nowBR,
+      sent_iso: new Date().toISOString(),
+      origin,
+      status: 'success',
+      image_url: publicImageUrl,
+      message: `Enviado com sucesso (${origin}) em ${nowBR}`
+    }
+
+    try {
+      await supabase
+        .from('performance_metrics')
+        .upsert({ cell_key: 'pcp_gchat_last_send', value: JSON.stringify(lastSendInfo) }, { onConflict: 'cell_key' })
+    } catch {}
+
+    return res.json({
+      success: true,
+      imageUrl: publicImageUrl,
+      lastSend: lastSendInfo
+    })
+  } catch (err) {
+    console.error('Erro /api/gchat/send:', err)
+    return res.status(500).json({ error: err?.message || 'Erro interno ao enviar para o GChat.' })
+  }
+})
+
 app.listen(PORT, () => {
   console.log(`Backend API rodando com Supabase em http://localhost:${PORT}`)
 })

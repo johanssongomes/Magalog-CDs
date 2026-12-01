@@ -64,8 +64,10 @@ import {
   Store,
   Users,
   Box,
-  Copy
+  Copy,
+  Send
 } from 'lucide-react'
+import html2canvas from 'html2canvas'
 import * as XLSX from 'xlsx'
 import { supabase } from '../lib/supabase'
 import {
@@ -1428,6 +1430,40 @@ export const PcpJsMartinsPage: React.FC = () => {
   })
   const [showConfigOperacional, setShowConfigOperacional] = useState<boolean>(false)
   const [isSavingConfigOp, setIsSavingConfigOp] = useState<boolean>(false)
+
+  // Integração Google Chat (Envio Manual de Print + Agendamento de Horários)
+  const painelOperacionalRef = useRef<HTMLDivElement>(null)
+  interface GchatConfigState {
+    webhookUrl: string
+    enabled: boolean
+    schedules: string[]
+    days: string[]
+    sendAfterSync: boolean
+    title: string
+  }
+  interface GchatLastSendState {
+    sent_at?: string
+    sent_iso?: string
+    origin?: string
+    status?: string
+    image_url?: string
+    message?: string
+  }
+  const [gchatConfig, setGchatConfig] = useState<GchatConfigState>({
+    webhookUrl: '',
+    enabled: true,
+    schedules: ['08:00', '10:00', '12:00', '14:00', '16:00', '18:00'],
+    days: ['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB'],
+    sendAfterSync: false,
+    title: 'Painel Operacional por Modalidade - CD 994'
+  })
+  const [tempGchatConfig, setTempGchatConfig] = useState<GchatConfigState>(gchatConfig)
+  const [gchatLastSend, setGchatLastSend] = useState<GchatLastSendState | null>(null)
+  const [showGchatModal, setShowGchatModal] = useState<boolean>(false)
+  const [isSendingGchat, setIsSendingGchat] = useState<boolean>(false)
+  const [isSavingGchatConfig, setIsSavingGchatConfig] = useState<boolean>(false)
+  const [gchatFeedback, setGchatFeedback] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null)
+  const [newScheduleTime, setNewScheduleTime] = useState<string>('09:00')
   const [opFullWidth, setOpFullWidth] = useState<boolean>(true)
   const [tempMetaFaturamento, setTempMetaFaturamento] = useState<number>(metaFaturamento)
   const [tempCapAba, setTempCapAba] = useState<number>(capacidadeAbaM3)
@@ -1454,11 +1490,27 @@ export const PcpJsMartinsPage: React.FC = () => {
             'pcp_op_meta_faturamento',
             'pcp_op_cap_aba_m3',
             'pcp_op_cap_venda_m3',
-            'pcp_op_cap_courrier_ped'
+            'pcp_op_cap_courrier_ped',
+            'pcp_gchat_config',
+            'pcp_gchat_last_send'
           ])
 
         if (!error && data && data.length > 0 && isMounted) {
           data.forEach(item => {
+            if (item.cell_key === 'pcp_gchat_config' && item.value) {
+              try {
+                const parsed = typeof item.value === 'string' ? JSON.parse(item.value) : item.value
+                setGchatConfig(prev => ({ ...prev, ...parsed }))
+              } catch { }
+              return
+            }
+            if (item.cell_key === 'pcp_gchat_last_send' && item.value) {
+              try {
+                const parsed = typeof item.value === 'string' ? JSON.parse(item.value) : item.value
+                setGchatLastSend(parsed)
+              } catch { }
+              return
+            }
             const num = Number(item.value)
             if (!isNaN(num) && num > 0) {
               if (item.cell_key === 'pcp_op_meta_faturamento') {
@@ -1498,6 +1550,170 @@ export const PcpJsMartinsPage: React.FC = () => {
     setTempCapVenda(capacidadeVendaM3)
     setTempCapCourrier(capacidadeCourrierPed)
     setShowConfigOperacional(true)
+  }
+
+  const handleOpenGchatModal = () => {
+    setTempGchatConfig({
+      ...gchatConfig,
+      schedules: [...(gchatConfig.schedules || [])],
+      days: [...(gchatConfig.days || [])]
+    })
+    setGchatFeedback(null)
+    setShowGchatModal(true)
+  }
+
+  const handleSaveGchatConfig = async () => {
+    setIsSavingGchatConfig(true)
+    setGchatFeedback(null)
+    const normalized: GchatConfigState = {
+      ...tempGchatConfig,
+      webhookUrl: (tempGchatConfig.webhookUrl || '').trim(),
+      title: (tempGchatConfig.title || 'Painel Operacional por Modalidade - CD 994').trim(),
+      schedules: Array.from(new Set((tempGchatConfig.schedules || []).map(s => s.trim()).filter(Boolean))).sort(),
+      days: Array.from(new Set(tempGchatConfig.days || []))
+    }
+    try {
+      const { error } = await supabase
+        .from('performance_metrics')
+        .upsert(
+          { cell_key: 'pcp_gchat_config', value: JSON.stringify(normalized), updated_at: new Date().toISOString() },
+          { onConflict: 'cell_key' }
+        )
+      if (error) throw error
+      setGchatConfig(normalized)
+      setGchatFeedback({ type: 'success', text: 'Configurações e horários salvos com sucesso!' })
+      setCopyToast('Configurações de GChat e agendamentos salvas!')
+      setTimeout(() => setCopyToast(null), 3000)
+    } catch (err: any) {
+      setGchatFeedback({ type: 'error', text: `Erro ao salvar: ${err?.message || 'falha no Supabase'}` })
+    } finally {
+      setIsSavingGchatConfig(false)
+    }
+  }
+
+  const handleSendPainelToGchat = async (summaryText = '', customCfg?: GchatConfigState) => {
+    const activeCfg = customCfg || gchatConfig
+    if (!activeCfg.webhookUrl || !activeCfg.webhookUrl.startsWith('https://chat.googleapis.com/')) {
+      setShowGchatModal(true)
+      setGchatFeedback({ type: 'error', text: 'Configure uma URL de Webhook válida do Google Chat antes de enviar.' })
+      return
+    }
+    if (!painelOperacionalRef.current) {
+      setGchatFeedback({ type: 'error', text: 'Abra a aba "Painel Operacional" para capturar e enviar a imagem.' })
+      return
+    }
+
+    setIsSendingGchat(true)
+    setGchatFeedback({ type: 'info', text: 'Capturando imagem do painel em alta resolução...' })
+
+    try {
+      const canvas = await html2canvas(painelOperacionalRef.current, {
+        backgroundColor: '#0a192f',
+        scale: 2,
+        useCORS: true,
+        logging: false
+      })
+      const imageBase64 = canvas.toDataURL('image/png')
+      const nowBR = new Date().toLocaleString('pt-BR')
+      const payload = {
+        webhookUrl: activeCfg.webhookUrl,
+        imageBase64,
+        title: activeCfg.title || 'Painel Operacional por Modalidade - CD 994',
+        subtitle: `Atualizado em ${nowBR} • Envio Manual`,
+        summaryText,
+        origin: 'Manual'
+      }
+
+      // 1. Tenta envio imediato via endpoint backend (/api/gchat/send - Vercel ou Node local)
+      let sentViaApi = false
+      try {
+        setGchatFeedback({ type: 'info', text: 'Enviando imagem para o grupo no Google Chat...' })
+        const res = await fetch('/api/gchat/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        })
+        if (res.ok) {
+          const data = await res.json()
+          if (data?.success) {
+            sentViaApi = true
+            if (data.lastSend) setGchatLastSend(data.lastSend)
+            setGchatFeedback({ type: 'success', text: `Painel enviado para o GChat com sucesso às ${nowBR}!` })
+            setCopyToast('Painel enviado para o grupo no GChat!')
+            setTimeout(() => setCopyToast(null), 3500)
+          }
+        }
+      } catch {
+        // Fallback automático para Sentinela via Supabase
+      }
+
+      // 2. Fallback automático: dispara via canal Supabase para o Sentinela (sincronizador_servidor.py)
+      if (!sentViaApi) {
+        setGchatFeedback({ type: 'info', text: 'Acionando Sentinela do servidor para enviar ao GChat...' })
+        const reqAt = new Date().toISOString()
+        const { error: cmdErr } = await supabase
+          .from('performance_metrics')
+          .upsert(
+            {
+              cell_key: 'pcp_gchat_send_command',
+              value: JSON.stringify({
+                status: 'requested',
+                requested_at: reqAt,
+                ...payload
+              }),
+              updated_at: reqAt
+            },
+            { onConflict: 'cell_key' }
+          )
+        if (cmdErr) throw cmdErr
+
+        // Aguarda confirmação do Sentinela por até 20s
+        let confirmed = false
+        for (let i = 0; i < 10; i++) {
+          await new Promise(r => setTimeout(r, 2000))
+          const { data: stRow } = await supabase
+            .from('performance_metrics')
+            .select('value')
+            .eq('cell_key', 'pcp_gchat_send_command')
+            .maybeSingle()
+          if (stRow?.value) {
+            try {
+              const st = typeof stRow.value === 'string' ? JSON.parse(stRow.value) : stRow.value
+              if (st.status === 'success') {
+                confirmed = true
+                setGchatLastSend({
+                  sent_at: nowBR,
+                  origin: 'Manual',
+                  status: 'success',
+                  image_url: st.imageUrl || '',
+                  message: st.message || 'Painel enviado ao GChat!'
+                })
+                setGchatFeedback({ type: 'success', text: `Painel enviado para o GChat com sucesso!` })
+                setCopyToast('Painel enviado para o grupo no GChat!')
+                setTimeout(() => setCopyToast(null), 3500)
+                break
+              } else if (st.status === 'error') {
+                throw new Error(st.message || 'Falha no Sentinela ao enviar ao GChat.')
+              }
+            } catch (parseErr: any) {
+              if (parseErr?.message && !parseErr.message.includes('JSON')) throw parseErr
+            }
+          }
+        }
+        if (!confirmed) {
+          setGchatFeedback({
+            type: 'info',
+            text: 'Solicitação enviada para a fila do Sentinela! Verifique se o sincronizador_servidor.py está rodando.'
+          })
+          setCopyToast('Envio GChat enfileirado no Sentinela!')
+          setTimeout(() => setCopyToast(null), 4000)
+        }
+      }
+    } catch (err: any) {
+      setGchatFeedback({ type: 'error', text: err?.message || 'Erro ao enviar painel para o GChat.' })
+    } finally {
+      setIsSendingGchat(false)
+    }
   }
 
   const handleSaveConfigOperacional = async () => {
@@ -8670,7 +8886,10 @@ export const PcpJsMartinsPage: React.FC = () => {
                 {/* VISÃO 3: PAINEL OPERACIONAL POR MODALIDADE (MAGALU)          */}
                 {/* ------------------------------------------------------------ */}
                 {planRightTab === 'visao3' && (
-                  <div className="bg-[#0a192f] rounded-2xl border border-sky-500/25 p-4 text-white shadow-2xl flex flex-col space-y-4 w-full select-text overflow-hidden">
+                  <div
+                    ref={painelOperacionalRef}
+                    className="bg-[#0a192f] rounded-2xl border border-sky-500/25 p-4 text-white shadow-2xl flex flex-col space-y-4 w-full select-text overflow-hidden"
+                  >
                     {/* Barra Superior de Controles e Configuração da Visão 3 */}
                     <div className="flex items-center justify-between gap-2 flex-wrap border-b border-sky-500/20 pb-2.5">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -8733,15 +8952,48 @@ export const PcpJsMartinsPage: React.FC = () => {
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={handleOpenConfigOperacional}
-                        className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-950/70 hover:bg-sky-900 text-sky-200 hover:text-white text-[10.5px] font-bold border border-sky-400/30 transition-all cursor-pointer shadow-xs"
-                        title="Configurar Metas e Capacidades"
-                      >
-                        <Settings2 size={12} className="text-sky-300" />
-                        <span>Metas & Capacidades</span>
-                      </button>
+                      <div className="flex items-center gap-1.5 flex-wrap" data-html2canvas-ignore="true">
+                        {/* Envio Manual Imediato p/ GChat */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const summary = `Pedidos: ${opConsPedsTotal.size.toLocaleString('pt-BR')}  |  Peças: ${Math.round(opTotalConsPecas).toLocaleString('pt-BR')}  |  Cubagem: ${Math.round(opTotalConsVol).toLocaleString('pt-BR')} m³  |  Faturamento: R$ ${opValoresCons.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${Math.round(opValoresPctMeta)}% da meta)`
+                            handleSendPainelToGchat(summary)
+                          }}
+                          disabled={isSendingGchat}
+                          className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 disabled:opacity-50 text-white text-[10.5px] font-bold border border-emerald-400/40 transition-all cursor-pointer shadow-xs"
+                          title="Capturar imagem deste painel e enviar agora para o grupo no Google Chat"
+                        >
+                          {isSendingGchat ? (
+                            <RefreshCw size={12} className="animate-spin text-white" />
+                          ) : (
+                            <Send size={12} className="text-emerald-100" />
+                          )}
+                          <span>{isSendingGchat ? 'Enviando...' : 'Enviar GChat'}</span>
+                        </button>
+
+                        {/* Configurar Agendamentos & Webhook GChat */}
+                        <button
+                          type="button"
+                          onClick={handleOpenGchatModal}
+                          className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0d2747] hover:bg-sky-900 text-sky-100 hover:text-white text-[10.5px] font-bold border border-sky-400/35 transition-all cursor-pointer shadow-xs"
+                          title="Configurar Webhook do Google Chat e horários de envio automático"
+                        >
+                          <span className={`w-2 h-2 rounded-full ${gchatConfig.enabled && gchatConfig.schedules.length > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
+                          <Clock size={12} className="text-sky-300" />
+                          <span>Agendamentos{gchatConfig.enabled && gchatConfig.schedules.length > 0 ? ` (${gchatConfig.schedules.length})` : ''}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleOpenConfigOperacional}
+                          className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-950/70 hover:bg-sky-900 text-sky-200 hover:text-white text-[10.5px] font-bold border border-sky-400/30 transition-all cursor-pointer shadow-xs"
+                          title="Configurar Metas e Capacidades"
+                        >
+                          <Settings2 size={12} className="text-sky-300" />
+                          <span>Metas & Capacidades</span>
+                        </button>
+                      </div>
                     </div>
 
                     {/* Linha Superior: 3 Termômetros de Capacidade + 2 Velocímetros de Atraso */}
@@ -9395,6 +9647,276 @@ export const PcpJsMartinsPage: React.FC = () => {
                                 <span>Salvar Parâmetros</span>
                               )}
                             </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Modal de Configuração GChat: Envio Manual + Agendamento de Horários */}
+                    {showGchatModal && (
+                      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-4" data-html2canvas-ignore="true">
+                        <div className="bg-[#0a192f] border border-sky-500/40 rounded-2xl p-5 shadow-2xl max-w-lg w-full space-y-4 text-white max-h-[90vh] overflow-y-auto">
+                          {/* Cabeçalho */}
+                          <div className="flex items-center justify-between border-b border-sky-500/30 pb-2.5">
+                            <div className="flex items-center gap-2">
+                              <div className="p-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/30">
+                                <Send size={15} className="text-emerald-400" />
+                              </div>
+                              <div>
+                                <h3 className="text-sm font-black uppercase text-sky-100 leading-tight">
+                                  Google Chat • Envio &amp; Agendamentos
+                                </h3>
+                                <p className="text-[10px] text-sky-300/75">
+                                  Envie a imagem do Painel Operacional manualmente ou em horários programados
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setShowGchatModal(false)}
+                              className="text-slate-400 hover:text-white cursor-pointer p-1"
+                            >
+                              <X size={16} />
+                            </button>
+                          </div>
+
+                          {/* Feedback */}
+                          {gchatFeedback && (
+                            <div className={`px-3 py-2 rounded-xl text-xs font-semibold border flex items-center gap-2 ${
+                              gchatFeedback.type === 'success'
+                                ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-200'
+                                : gchatFeedback.type === 'error'
+                                ? 'bg-rose-950/70 border-rose-500/40 text-rose-200'
+                                : 'bg-sky-950/70 border-sky-500/40 text-sky-200'
+                            }`}>
+                              {gchatFeedback.type === 'info' && <RefreshCw size={13} className="animate-spin shrink-0" />}
+                              {gchatFeedback.type === 'success' && <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />}
+                              {gchatFeedback.type === 'error' && <AlertCircle size={14} className="text-rose-400 shrink-0" />}
+                              <span>{gchatFeedback.text}</span>
+                            </div>
+                          )}
+
+                          <div className="space-y-3.5 text-xs">
+                            {/* URL do Webhook */}
+                            <div>
+                              <label className="block text-[11px] font-bold text-sky-200 mb-1">
+                                URL do Webhook do Grupo (Google Chat)
+                              </label>
+                              <input
+                                type="url"
+                                value={tempGchatConfig.webhookUrl}
+                                onChange={e => setTempGchatConfig(prev => ({ ...prev, webhookUrl: e.target.value }))}
+                                placeholder="https://chat.googleapis.com/v1/spaces/..."
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-[#0c213a] border border-sky-500/40 text-white font-mono text-[11px] focus:outline-none focus:ring-1 focus:ring-sky-400"
+                              />
+                            </div>
+
+                            {/* Título do Card */}
+                            <div>
+                              <label className="block text-[11px] font-bold text-sky-200 mb-1">
+                                Título da Mensagem no GChat
+                              </label>
+                              <input
+                                type="text"
+                                value={tempGchatConfig.title}
+                                onChange={e => setTempGchatConfig(prev => ({ ...prev, title: e.target.value }))}
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-[#0c213a] border border-sky-500/40 text-white text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-sky-400"
+                              />
+                            </div>
+
+                            {/* Bloco de Agendamentos */}
+                            <div className="p-3.5 rounded-xl bg-[#0c213a] border border-sky-500/25 space-y-3">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                  <Clock size={14} className="text-sky-400" />
+                                  <span className="text-xs font-black uppercase tracking-wide text-sky-100">
+                                    Envio Automático por Horário
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setTempGchatConfig(prev => ({ ...prev, enabled: !prev.enabled }))}
+                                  className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase border transition-all cursor-pointer ${
+                                    tempGchatConfig.enabled
+                                      ? 'bg-emerald-600 text-white border-emerald-400/50'
+                                      : 'bg-slate-800 text-slate-400 border-slate-600'
+                                  }`}
+                                >
+                                  {tempGchatConfig.enabled ? 'Ativado' : 'Desativado'}
+                                </button>
+                              </div>
+
+                              {/* Adicionar Horário */}
+                              <div className="space-y-1.5">
+                                <label className="block text-[10.5px] font-bold text-sky-300/90 uppercase">
+                                  Horários Programados (HH:MM)
+                                </label>
+                                <div className="flex items-center gap-2">
+                                  <input
+                                    type="time"
+                                    value={newScheduleTime}
+                                    onChange={e => setNewScheduleTime(e.target.value)}
+                                    className="px-2.5 py-1 rounded-lg bg-[#071526] border border-sky-500/40 text-white font-mono text-xs font-bold focus:outline-none focus:ring-1 focus:ring-sky-400"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const val = (newScheduleTime || '').trim()
+                                      if (!val) return
+                                      setTempGchatConfig(prev => ({
+                                        ...prev,
+                                        schedules: Array.from(new Set([...prev.schedules, val])).sort()
+                                      }))
+                                    }}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold cursor-pointer transition-colors"
+                                  >
+                                    <Plus size={12} />
+                                    <span>Adicionar</span>
+                                  </button>
+                                </div>
+
+                                <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                                  {tempGchatConfig.schedules.length === 0 ? (
+                                    <span className="text-[11px] text-slate-400 italic">Nenhum horário configurado.</span>
+                                  ) : (
+                                    tempGchatConfig.schedules.map(hhmm => (
+                                      <span
+                                        key={hhmm}
+                                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sky-900/70 border border-sky-400/40 text-sky-100 font-mono text-[11px] font-black"
+                                      >
+                                        <Clock size={10} className="text-sky-300" />
+                                        <span>{hhmm}</span>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setTempGchatConfig(prev => ({
+                                              ...prev,
+                                              schedules: prev.schedules.filter(s => s !== hhmm)
+                                            }))
+                                          }
+                                          className="text-rose-300 hover:text-rose-100 cursor-pointer ml-0.5"
+                                          title="Remover horário"
+                                        >
+                                          <X size={11} />
+                                        </button>
+                                      </span>
+                                    ))
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Dias da Semana */}
+                              <div className="space-y-1.5 pt-1 border-t border-sky-500/20">
+                                <label className="block text-[10.5px] font-bold text-sky-300/90 uppercase">
+                                  Dias da Semana
+                                </label>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  {DIAS_SEMANA_SIGLAS.map(dia => {
+                                    const active = tempGchatConfig.days.includes(dia)
+                                    return (
+                                      <button
+                                        key={dia}
+                                        type="button"
+                                        onClick={() => {
+                                          setTempGchatConfig(prev => ({
+                                            ...prev,
+                                            days: prev.days.includes(dia)
+                                              ? prev.days.filter(d => d !== dia)
+                                              : [...prev.days, dia]
+                                          }))
+                                        }}
+                                        className={`px-2.5 py-1 rounded-full text-[10.5px] font-mono font-black border transition-all cursor-pointer ${
+                                          active
+                                            ? 'bg-blue-600 text-white border-blue-400 shadow-xs'
+                                            : 'bg-[#071526] text-slate-400 border-slate-700 hover:text-white'
+                                        }`}
+                                      >
+                                        {dia === 'SAB' ? 'SÁB' : dia}
+                                      </button>
+                                    )
+                                  })}
+                                </div>
+                              </div>
+
+                              {/* Envio automático após Atualizar Carteira */}
+                              <label className="flex items-center gap-2 pt-2 border-t border-sky-500/20 cursor-pointer select-none">
+                                <input
+                                  type="checkbox"
+                                  checked={!!tempGchatConfig.sendAfterSync}
+                                  onChange={e => setTempGchatConfig(prev => ({ ...prev, sendAfterSync: e.target.checked }))}
+                                  className="rounded border-sky-400 bg-[#071526] text-emerald-500 focus:ring-0"
+                                />
+                                <span className="text-[11px] font-semibold text-sky-100">
+                                  Também enviar automaticamente sempre que concluir &quot;Atualizar Carteira&quot;
+                                </span>
+                              </label>
+                            </div>
+
+                            {/* Último Envio */}
+                            {gchatLastSend && (
+                              <div className="p-2.5 rounded-xl bg-[#071526] border border-sky-500/20 flex items-center justify-between gap-2 text-[11px]">
+                                <div className="min-w-0">
+                                  <span className="text-[10px] font-bold uppercase text-sky-400 block">Último Envio Registrado</span>
+                                  <span className="text-slate-200 font-semibold truncate block">
+                                    {gchatLastSend.message || `${gchatLastSend.sent_at} (${gchatLastSend.origin})`}
+                                  </span>
+                                </div>
+                                {gchatLastSend.image_url && (
+                                  <a
+                                    href={gchatLastSend.image_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-2 py-1 rounded-lg bg-sky-900/70 hover:bg-sky-800 text-sky-200 text-[10px] font-bold shrink-0 border border-sky-500/30"
+                                  >
+                                    Ver Print
+                                  </a>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Rodapé de Ações */}
+                          <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-sky-500/30 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const summary = `Pedidos: ${opConsPedsTotal.size.toLocaleString('pt-BR')}  |  Peças: ${Math.round(opTotalConsPecas).toLocaleString('pt-BR')}  |  Cubagem: ${Math.round(opTotalConsVol).toLocaleString('pt-BR')} m³  |  Faturamento: R$ ${opValoresCons.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${Math.round(opValoresPctMeta)}% da meta)`
+                                handleSendPainelToGchat(summary, tempGchatConfig)
+                              }}
+                              disabled={isSendingGchat}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-bold text-white transition-colors cursor-pointer shadow-xs"
+                            >
+                              {isSendingGchat ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />}
+                              <span>{isSendingGchat ? 'Enviando...' : 'Enviar Agora (Manual)'}</span>
+                            </button>
+
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setShowGchatModal(false)}
+                                className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs font-bold text-slate-200 transition-colors cursor-pointer"
+                              >
+                                Fechar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleSaveGchatConfig}
+                                disabled={isSavingGchatConfig}
+                                className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-xs font-bold text-white transition-colors cursor-pointer shadow-xs flex items-center gap-1.5"
+                              >
+                                {isSavingGchatConfig ? (
+                                  <>
+                                    <RefreshCw size={13} className="animate-spin" />
+                                    <span>Salvando...</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Save size={13} />
+                                    <span>Salvar Agendamentos</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
                           </div>
                         </div>
                       </div>
