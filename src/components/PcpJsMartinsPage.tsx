@@ -1631,8 +1631,9 @@ export const PcpJsMartinsPage: React.FC = () => {
       try {
         imageBase64 = await toPng(targetEl, {
           backgroundColor: '#0a192f',
-          pixelRatio: 3,
-          cacheBust: true,
+          pixelRatio: 2,
+          skipFonts: true,
+          cacheBust: false,
           filter: (node) => {
             if (node instanceof HTMLElement && node.dataset?.html2canvasIgnore === 'true') {
               return false
@@ -1745,13 +1746,16 @@ export const PcpJsMartinsPage: React.FC = () => {
         }
       }
     } catch (err: any) {
-      setGchatFeedback({ type: 'error', text: err?.message || 'Erro ao enviar painel para o GChat.' })
+      const msg = err?.message || 'Erro ao enviar painel para o GChat.'
+      setGchatFeedback({ type: 'error', text: msg })
+      setCopyToast(`Erro GChat: ${msg}`)
+      setTimeout(() => setCopyToast(null), 5000)
     } finally {
       setIsSendingGchat(false)
     }
   }
 
-  // Agendador automático embutido no navegador (complementa o GitHub Actions na nuvem e o Sentinela)
+  // Agendador automático embutido no navegador (janela de 5 min + trava anti-duplicidade via Supabase)
   useEffect(() => {
     if (!gchatConfig.enabled || !gchatConfig.webhookUrl || !gchatConfig.schedules?.length) return
 
@@ -1764,19 +1768,27 @@ export const PcpJsMartinsPage: React.FC = () => {
       const allowedDays = (gchatConfig.days || []).map(d => d.toUpperCase().replace('Á', 'A'))
       if (allowedDays.length > 0 && !allowedDays.includes(todaySigla)) return
 
-      const hh = String(brDate.getHours()).padStart(2, '0')
-      const mm = String(brDate.getMinutes()).padStart(2, '0')
-      const hhmm = `${hh}:${mm}`
-      if (!gchatConfig.schedules.includes(hhmm)) return
-
+      const nowMinutes = brDate.getHours() * 60 + brDate.getMinutes()
       const yyyy = brDate.getFullYear()
       const mo = String(brDate.getMonth() + 1).padStart(2, '0')
       const dd = String(brDate.getDate()).padStart(2, '0')
-      const slotKey = `${yyyy}-${mo}-${dd}_${hhmm}`
 
+      // Procura horário agendado dentro da janela de 0 a 5 minutos (evita falhas se a aba ficar em 2º plano)
+      const matchedTime = [...gchatConfig.schedules].sort().find(hhmm => {
+        const parts = String(hhmm).trim().split(':')
+        if (parts.length !== 2) return false
+        const schedMin = Number(parts[0]) * 60 + Number(parts[1])
+        if (isNaN(schedMin)) return false
+        const diff = nowMinutes - schedMin
+        return diff >= 0 && diff <= 5
+      })
+
+      if (!matchedTime) return
+
+      const slotKey = `${yyyy}-${mo}-${dd}_${matchedTime}`
       if (gchatSentSlotsRef.current.has(slotKey)) return
 
-      // Verifica trava anti-duplicidade no Supabase (evita envio duplo se nuvem/outra aba já enviou)
+      // Verifica trava anti-duplicidade no Supabase (evita envio duplo se nuvem/Windows/outra aba já enviou)
       try {
         const { data: lastRow } = await supabase
           .from('performance_metrics')
@@ -1794,12 +1806,22 @@ export const PcpJsMartinsPage: React.FC = () => {
       } catch { }
 
       gchatSentSlotsRef.current.add(slotKey)
-      await handleSendPainelToGchat(gchatSummaryRef.current, gchatConfig, `Agendado (${hhmm})`, slotKey)
+      await handleSendPainelToGchat(gchatSummaryRef.current, gchatConfig, `Agendado (${matchedTime})`, slotKey)
     }
 
-    const timer = setInterval(checkSchedule, 15000)
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        checkSchedule()
+      }
+    }
+
+    const timer = setInterval(checkSchedule, 10000)
+    document.addEventListener('visibilitychange', handleVisibility)
     checkSchedule()
-    return () => clearInterval(timer)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', handleVisibility)
+    }
   }, [gchatConfig, isSendingGchat])
 
   const handleSaveConfigOperacional = async () => {
