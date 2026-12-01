@@ -9426,6 +9426,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                               EM CARTEIRA
                             </div>
                             <div className="py-1 rounded bg-[#132c4a] text-sky-100 flex items-center justify-center truncate px-0.5">
+                              PEDIDO
                             </div>
                             <div className="py-1 rounded bg-[#132c4a] text-sky-100 flex items-center justify-center truncate px-0.5">
                               PEÇAS
