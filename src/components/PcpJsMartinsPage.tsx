@@ -5965,9 +5965,9 @@ export const PcpJsMartinsPage: React.FC = () => {
               {/* Seção Superior: Cards Executivos de Slicers + Filtros de Busca + KPIs de Resumo */}
               <div className="flex flex-col gap-3 pt-1 pb-1 relative z-20 w-full">
                 {/* 1. Slicers Rápidos em Cards Executivos (Status da Venda, Categoria, Segmentação) */}
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 w-full">
+                <div className="flex flex-wrap items-stretch gap-3 w-fit max-w-full">
                   {/* CARD 1: STATUS DA VENDA */}
-                  <div className="min-w-0 bg-white rounded-2xl border border-slate-200/90 shadow-md overflow-hidden flex flex-col justify-between">
+                  <div className="w-full sm:w-auto flex-initial bg-white rounded-2xl border border-slate-200/90 shadow-md overflow-hidden flex flex-col justify-between">
                       {/* Header */}
                       <div className="bg-gradient-to-r from-[#081e4b] via-[#0d2763] to-[#143775] px-3.5 py-2 flex items-center justify-between text-white border-b border-blue-900/40">
                         <div className="flex items-center gap-2">
@@ -6151,7 +6151,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                     </div>
 
                     {/* CARD 2: CATEGORIA */}
-                    <div className="min-w-0 bg-white rounded-2xl border border-slate-200/90 shadow-md overflow-hidden flex flex-col justify-between">
+                    <div className="w-full sm:w-auto flex-initial bg-white rounded-2xl border border-slate-200/90 shadow-md overflow-hidden flex flex-col justify-between">
                       {/* Header */}
                       <div className="bg-gradient-to-r from-[#081e4b] via-[#0d2763] to-[#143775] px-3.5 py-2 flex items-center justify-between text-white border-b border-blue-900/40">
                         <div className="flex items-center gap-2">
@@ -6296,7 +6296,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                     </div>
 
                     {/* CARD 3: SEGMENTAÇÃO (FREQUÊNCIA) */}
-                    <div className="min-w-0 bg-white rounded-2xl border border-slate-200/90 shadow-md overflow-hidden flex flex-col justify-between md:col-span-2 xl:col-span-1">
+                    <div className="w-full sm:w-auto flex-initial bg-white rounded-2xl border border-slate-200/90 shadow-md overflow-hidden flex flex-col justify-between">
                       {/* Header */}
                       <div className="bg-gradient-to-r from-[#081e4b] via-[#0d2763] to-[#143775] px-3.5 py-2 flex items-center justify-between text-white border-b border-blue-900/40">
                         <div className="flex items-center gap-2">
