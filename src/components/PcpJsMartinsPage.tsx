@@ -6889,8 +6889,47 @@ export const PcpJsMartinsPage: React.FC = () => {
                             </div>
                           </th>
                           <th className="py-2 px-2.5 text-left font-bold min-w-[260px]">
-                            <div className="flex items-center justify-between gap-1">
-                              <span>DESTINO</span>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <span>DESTINO</span>
+                                <div className="inline-flex items-center gap-1 normal-case tracking-normal">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const nextDestinos: Record<string, boolean> = {}
+                                      const nextStatusLotes: Record<string, boolean> = {}
+                                      regiaoGroups.forEach(g => {
+                                        g.destinos.forEach(d => {
+                                          nextDestinos[d.destino] = true
+                                          d.statusGroups.forEach(st => {
+                                            nextStatusLotes[`${d.destino}__${st.status}`] = true
+                                          })
+                                        })
+                                      })
+                                      setCollapsedRegioes({})
+                                      setExpandedDestinos(nextDestinos)
+                                      setExpandedStatusLotes(nextStatusLotes)
+                                    }}
+                                    title="Expandir todas as regiões, destinos e itens"
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500/35 border border-sky-300/30 text-[9.5px] font-bold text-sky-100 hover:text-white transition-all cursor-pointer whitespace-nowrap select-none"
+                                  >
+                                    <span className="font-mono font-black text-[10px] leading-none">+</span>
+                                    <span>Expandir tudo</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setExpandedDestinos({})
+                                      setExpandedStatusLotes({})
+                                    }}
+                                    title="Recolher todos os destinos e itens"
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 border border-white/20 text-[9.5px] font-bold text-slate-200 hover:text-white transition-all cursor-pointer whitespace-nowrap select-none"
+                                  >
+                                    <span className="font-mono font-black text-[10px] leading-none">−</span>
+                                    <span>Recolher tudo</span>
+                                  </button>
+                                </div>
+                              </div>
                               <span className="text-[8px] opacity-70">▾</span>
                             </div>
                           </th>
