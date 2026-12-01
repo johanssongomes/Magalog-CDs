@@ -1435,29 +1435,17 @@ def sentinel_loop():
                             daemon=True
                         ).start()
 
-            # --- Agendador Automático de Horários GChat (checa a cada 20s) ---
+            # --- Agendador Automático de Horários GChat (checa a cada 20s com trava anti-duplicidade) ---
             now_ts = time.time()
             if now_ts - last_gchat_schedule_check >= 20.0:
                 last_gchat_schedule_check = now_ts
                 try:
-                    gchat = _import_gchat_module()
-                    cfg = gchat.fetch_gchat_config()
-                    if cfg.get("enabled") and cfg.get("webhookUrl"):
-                        now_dt = datetime.datetime.now()
-                        today_day = weekday_map[now_dt.weekday()]
-                        hhmm = now_dt.strftime("%H:%M")
-                        slot_key = f"{now_dt.strftime('%Y-%m-%d')}_{hhmm}"
-                        allowed_days = [str(d).upper().replace("Á", "A") for d in (cfg.get("days") or [])]
-                        schedules = [str(s).strip() for s in (cfg.get("schedules") or [])]
-                        if (not allowed_days or today_day in allowed_days) and (hhmm in schedules):
-                            if slot_key not in sent_schedule_slots and not active_syncs["gchat"]:
-                                sent_schedule_slots.add(slot_key)
-                                print(f"\n[GCHAT AGENDADO] Horário {hhmm} ({today_day}) atingido! Enviando painel ao GChat...")
-                                threading.Thread(
-                                    target=_run_gchat_thread,
-                                    args=(f"Agendado ({hhmm})", None),
-                                    daemon=True
-                                ).start()
+                    if not active_syncs["gchat"]:
+                        gchat = _import_gchat_module()
+                        threading.Thread(
+                            target=lambda: gchat.check_and_run_schedule(tolerance_minutes=2),
+                            daemon=True
+                        ).start()
                 except Exception as ge:
                     print(f"[GCHAT AGENDADOR AVISO] {ge}")
 

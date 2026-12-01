@@ -39,7 +39,8 @@ export default async function handler(req, res) {
       title = 'Painel Operacional por Modalidade - CD 994',
       subtitle,
       summaryText,
-      origin = 'Manual'
+      origin = 'Manual',
+      slotKey = ''
     } = req.body || {}
 
     let webhookUrl = String(reqWebhookUrl || '').trim()
@@ -159,6 +160,7 @@ export default async function handler(req, res) {
       origin,
       status: 'success',
       image_url: publicImageUrl,
+      slot_key: slotKey || '',
       message: `Enviado com sucesso (${origin}) em ${nowBR}`
     }
 

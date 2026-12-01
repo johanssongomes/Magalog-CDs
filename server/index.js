@@ -1003,7 +1003,8 @@ app.post('/api/gchat/send', async (req, res) => {
       title = 'Painel Operacional por Modalidade - CD 994',
       subtitle,
       summaryText,
-      origin = 'Manual'
+      origin = 'Manual',
+      slotKey = ''
     } = req.body || {}
 
     let webhookUrl = String(reqWebhookUrl || '').trim()
@@ -1123,6 +1124,7 @@ app.post('/api/gchat/send', async (req, res) => {
       origin,
       status: 'success',
       image_url: publicImageUrl,
+      slot_key: slotKey || '',
       message: `Enviado com sucesso (${origin}) em ${nowBR}`
     }
 

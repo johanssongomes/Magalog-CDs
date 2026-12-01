@@ -1,0 +1,25 @@
+name: Envio Agendado Painel PCP para GChat
+
+on:
+  schedule:
+    # Executa automaticamente a cada 5 minutos na nuvem (24/7, sem precisar de PC ligado)
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  check-and-send-gchat:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Instalar dependência requests
+        run: pip install --quiet requests urllib3
+
+      - name: Verificar horários configurados no Supabase e enviar print HD ao GChat
+        run: python scripts/enviar_painel_gchat.py --check-schedule

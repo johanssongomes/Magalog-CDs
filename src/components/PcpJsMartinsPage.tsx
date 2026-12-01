@@ -68,7 +68,7 @@ import {
   Copy,
   Send
 } from 'lucide-react'
-import html2canvas from 'html2canvas'
+import { toPng } from 'html-to-image'
 import * as XLSX from 'xlsx'
 import { supabase } from '../lib/supabase'
 import {
@@ -1449,6 +1449,7 @@ export const PcpJsMartinsPage: React.FC = () => {
     status?: string
     image_url?: string
     message?: string
+    slot_key?: string
   }
   const [gchatConfig, setGchatConfig] = useState<GchatConfigState>({
     webhookUrl: '',
@@ -1465,6 +1466,8 @@ export const PcpJsMartinsPage: React.FC = () => {
   const [isSavingGchatConfig, setIsSavingGchatConfig] = useState<boolean>(false)
   const [gchatFeedback, setGchatFeedback] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null)
   const [newScheduleTime, setNewScheduleTime] = useState<string>('09:00')
+  const gchatSentSlotsRef = useRef<Set<string>>(new Set())
+  const gchatSummaryRef = useRef<string>('')
   const [opFullWidth, setOpFullWidth] = useState<boolean>(true)
   const [tempMetaFaturamento, setTempMetaFaturamento] = useState<number>(metaFaturamento)
   const [tempCapAba, setTempCapAba] = useState<number>(capacidadeAbaM3)
@@ -1592,7 +1595,12 @@ export const PcpJsMartinsPage: React.FC = () => {
     }
   }
 
-  const handleSendPainelToGchat = async (summaryText = '', customCfg?: GchatConfigState) => {
+  const handleSendPainelToGchat = async (
+    summaryText = '',
+    customCfg?: GchatConfigState,
+    originLabel = 'Manual',
+    slotKey?: string
+  ) => {
     const activeCfg = customCfg || gchatConfig
     if (!activeCfg.webhookUrl || !activeCfg.webhookUrl.startsWith('https://chat.googleapis.com/')) {
       setShowGchatModal(true)
@@ -1605,30 +1613,55 @@ export const PcpJsMartinsPage: React.FC = () => {
     }
 
     setIsSendingGchat(true)
-    setGchatFeedback({ type: 'info', text: 'Capturando imagem do painel em alta resolução...' })
+    setGchatFeedback({ type: 'info', text: 'Capturando imagem em Alta Definição (3x Retina)...' })
 
     try {
-      const canvas = await html2canvas(painelOperacionalRef.current, {
-        backgroundColor: '#0a192f',
-        scale: 2,
-        useCORS: true,
-        logging: false
-      })
-      const imageBase64 = canvas.toDataURL('image/png')
+      const targetEl = painelOperacionalRef.current
+      // Garante largura mínima panorâmica (1560px) durante a captura para nenhum número/R$ quebrar ou cortar
+      const prevMinWidth = targetEl.style.minWidth
+      const prevWidth = targetEl.style.width
+      const needsTempWidth = targetEl.offsetWidth < 1520
+      if (needsTempWidth) {
+        targetEl.style.minWidth = '1560px'
+        targetEl.style.width = '1560px'
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+      }
+
+      let imageBase64 = ''
+      try {
+        imageBase64 = await toPng(targetEl, {
+          backgroundColor: '#0a192f',
+          pixelRatio: 3,
+          cacheBust: true,
+          filter: (node) => {
+            if (node instanceof HTMLElement && node.dataset?.html2canvasIgnore === 'true') {
+              return false
+            }
+            return true
+          }
+        })
+      } finally {
+        if (needsTempWidth) {
+          targetEl.style.minWidth = prevMinWidth
+          targetEl.style.width = prevWidth
+        }
+      }
+
       const nowBR = new Date().toLocaleString('pt-BR')
       const payload = {
         webhookUrl: activeCfg.webhookUrl,
         imageBase64,
         title: activeCfg.title || 'Painel Operacional por Modalidade - CD 994',
-        subtitle: `Atualizado em ${nowBR} • Envio Manual`,
-        summaryText,
-        origin: 'Manual'
+        subtitle: `Atualizado em ${nowBR} • Envio ${originLabel}`,
+        summaryText: summaryText || gchatSummaryRef.current,
+        origin: originLabel,
+        slotKey: slotKey || ''
       }
 
       // 1. Tenta envio imediato via endpoint backend (/api/gchat/send - Vercel ou Node local)
       let sentViaApi = false
       try {
-        setGchatFeedback({ type: 'info', text: 'Enviando imagem para o grupo no Google Chat...' })
+        setGchatFeedback({ type: 'info', text: 'Enviando imagem HD para o grupo no Google Chat...' })
         const res = await fetch('/api/gchat/send', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1640,7 +1673,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             sentViaApi = true
             if (data.lastSend) setGchatLastSend(data.lastSend)
             setGchatFeedback({ type: 'success', text: `Painel enviado para o GChat com sucesso às ${nowBR}!` })
-            setCopyToast('Painel enviado para o grupo no GChat!')
+            setCopyToast(`Painel enviado para o GChat (${originLabel})!`)
             setTimeout(() => setCopyToast(null), 3500)
           }
         }
@@ -1684,13 +1717,14 @@ export const PcpJsMartinsPage: React.FC = () => {
                 confirmed = true
                 setGchatLastSend({
                   sent_at: nowBR,
-                  origin: 'Manual',
+                  origin: originLabel,
                   status: 'success',
                   image_url: st.imageUrl || '',
+                  slot_key: slotKey || '',
                   message: st.message || 'Painel enviado ao GChat!'
                 })
                 setGchatFeedback({ type: 'success', text: `Painel enviado para o GChat com sucesso!` })
-                setCopyToast('Painel enviado para o grupo no GChat!')
+                setCopyToast(`Painel enviado para o GChat (${originLabel})!`)
                 setTimeout(() => setCopyToast(null), 3500)
                 break
               } else if (st.status === 'error') {
@@ -1716,6 +1750,57 @@ export const PcpJsMartinsPage: React.FC = () => {
       setIsSendingGchat(false)
     }
   }
+
+  // Agendador automático embutido no navegador (complementa o GitHub Actions na nuvem e o Sentinela)
+  useEffect(() => {
+    if (!gchatConfig.enabled || !gchatConfig.webhookUrl || !gchatConfig.schedules?.length) return
+
+    const checkSchedule = async () => {
+      if (isSendingGchat || !painelOperacionalRef.current) return
+      const now = new Date()
+      const brDate = new Date(now.toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }))
+      const dayMap = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB']
+      const todaySigla = dayMap[brDate.getDay()]
+      const allowedDays = (gchatConfig.days || []).map(d => d.toUpperCase().replace('Á', 'A'))
+      if (allowedDays.length > 0 && !allowedDays.includes(todaySigla)) return
+
+      const hh = String(brDate.getHours()).padStart(2, '0')
+      const mm = String(brDate.getMinutes()).padStart(2, '0')
+      const hhmm = `${hh}:${mm}`
+      if (!gchatConfig.schedules.includes(hhmm)) return
+
+      const yyyy = brDate.getFullYear()
+      const mo = String(brDate.getMonth() + 1).padStart(2, '0')
+      const dd = String(brDate.getDate()).padStart(2, '0')
+      const slotKey = `${yyyy}-${mo}-${dd}_${hhmm}`
+
+      if (gchatSentSlotsRef.current.has(slotKey)) return
+
+      // Verifica trava anti-duplicidade no Supabase (evita envio duplo se nuvem/outra aba já enviou)
+      try {
+        const { data: lastRow } = await supabase
+          .from('performance_metrics')
+          .select('value')
+          .eq('cell_key', 'pcp_gchat_last_send')
+          .maybeSingle()
+        if (lastRow?.value) {
+          const parsed = typeof lastRow.value === 'string' ? JSON.parse(lastRow.value) : lastRow.value
+          if (parsed?.slot_key === slotKey) {
+            gchatSentSlotsRef.current.add(slotKey)
+            setGchatLastSend(parsed)
+            return
+          }
+        }
+      } catch { }
+
+      gchatSentSlotsRef.current.add(slotKey)
+      await handleSendPainelToGchat(gchatSummaryRef.current, gchatConfig, `Agendado (${hhmm})`, slotKey)
+    }
+
+    const timer = setInterval(checkSchedule, 15000)
+    checkSchedule()
+    return () => clearInterval(timer)
+  }, [gchatConfig, isSendingGchat])
 
   const handleSaveConfigOperacional = async () => {
     setIsSavingConfigOp(true)
@@ -8886,7 +8971,9 @@ export const PcpJsMartinsPage: React.FC = () => {
                 {/* ------------------------------------------------------------ */}
                 {/* VISÃO 3: PAINEL OPERACIONAL POR MODALIDADE (MAGALU)          */}
                 {/* ------------------------------------------------------------ */}
-                {planRightTab === 'visao3' && (
+                {planRightTab === 'visao3' && (() => {
+                  gchatSummaryRef.current = `Pedidos: ${opConsPedsTotal.size.toLocaleString('pt-BR')}  |  Peças: ${Math.round(opTotalConsPecas).toLocaleString('pt-BR')}  |  Cubagem: ${Math.round(opTotalConsVol).toLocaleString('pt-BR')} m³  |  Faturamento: R$ ${opValoresCons.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${Math.round(opValoresPctMeta)}% da meta)`
+                  return (
                   <div
                     ref={painelOperacionalRef}
                     className="bg-[#0a192f] rounded-2xl border border-sky-500/25 p-4 text-white shadow-2xl flex flex-col space-y-4 w-full select-text overflow-hidden"
@@ -9304,7 +9391,6 @@ export const PcpJsMartinsPage: React.FC = () => {
                               EM CARTEIRA
                             </div>
                             <div className="py-1 rounded bg-[#132c4a] text-sky-100 flex items-center justify-center truncate px-0.5">
-                              PEDIDO
                             </div>
                             <div className="py-1 rounded bg-[#132c4a] text-sky-100 flex items-center justify-center truncate px-0.5">
                               PEÇAS
@@ -9462,17 +9548,17 @@ export const PcpJsMartinsPage: React.FC = () => {
                               {Math.round(opTotalConsVol)} m³
                             </div>
                           </div>
-                          {/* Rodapé Faturamento Geral, Meta & Atingimento */}
+                          {/* Rodapé Faturamento Geral, Meta & Atingimento (sem cortes/truncamento) */}
                           <div className="flex items-center gap-1 pt-1 flex-wrap w-full">
-                            <div className="flex-1 py-1 px-1 rounded-lg bg-[#0e2a47] text-white text-[10px] sm:text-[11px] font-mono font-black shadow-xs whitespace-nowrap text-center truncate border border-sky-500/30">
+                            <div className="flex-1 min-w-fit py-1 px-1.5 rounded-lg bg-[#0e2a47] text-white text-[10px] sm:text-[10.5px] font-mono font-black shadow-xs whitespace-nowrap text-center border border-sky-500/30">
                               R$ {opValoresCons.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </div>
-                            <div className="py-1 px-1 rounded-lg bg-[#b45309] text-amber-100 text-[9.5px] sm:text-[10px] font-mono font-black shadow-xs whitespace-nowrap">
+                            <div className="flex-1 min-w-fit py-1 px-1.5 rounded-lg bg-[#b45309] text-amber-100 text-[9.5px] sm:text-[10px] font-mono font-black shadow-xs whitespace-nowrap text-center">
                               R$ {opValoresSaldoMeta.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ({Math.round(opValoresPctMeta)}%)
                             </div>
                             <div
                               onClick={handleOpenConfigOperacional}
-                              className="py-1 px-1 rounded-lg bg-[#831843] hover:bg-[#9d174d] text-rose-100 text-[9.5px] sm:text-[10px] font-mono font-black cursor-pointer shadow-xs transition-colors whitespace-nowrap"
+                              className="flex-1 min-w-fit py-1 px-1.5 rounded-lg bg-[#831843] hover:bg-[#9d174d] text-rose-100 text-[9.5px] sm:text-[10px] font-mono font-black cursor-pointer shadow-xs transition-colors whitespace-nowrap text-center"
                               title="Clique para editar a Meta"
                             >
                               META R$ {metaFaturamento.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -9767,6 +9853,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                       if (!val) return
                                       setTempGchatConfig(prev => ({
                                         ...prev,
+                                        enabled: true,
                                         schedules: Array.from(new Set([...prev.schedules, val])).sort()
                                       }))
                                     }}
@@ -9925,7 +10012,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                       document.body
                     )}
                   </div>
-                )}
+                )})()}
 
                 {/* ------------------------------------------------------------ */}
                 {/* VISÃO 4: AGING X MODALIDADE / DESTINO (CARTEIRA X PROCESSO) */}

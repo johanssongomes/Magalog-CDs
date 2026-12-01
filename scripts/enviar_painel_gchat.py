@@ -58,6 +58,11 @@ DEFAULT_MODAL_MAP = {
 }
 
 WEEKDAY_PT = ["SEG", "TER", "QUA", "QUI", "SEX", "SAB", "DOM"]
+BRT_TZ = datetime.timezone(datetime.timedelta(hours=-3))
+
+
+def now_brt():
+    return datetime.datetime.now(BRT_TZ)
 
 
 def _sb_headers(extra=None):
@@ -223,7 +228,7 @@ def compute_operational_metrics(rows, modal_map, meta_fat, cap_aba, cap_venda, c
         for cat in op_order
     }
 
-    ref_date = datetime.date.today()
+    ref_date = now_brt().date()
     atraso_venda_peds = set()
     atraso_aba_pecas = 0.0
 
@@ -493,7 +498,7 @@ def build_panel_html(m, timestamp_str):
     background: #0a192f;
     font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
     color: #fff;
-    width: 1480px;
+    width: 1580px;
     overflow: hidden;
   }}
   .panel {{
@@ -504,7 +509,7 @@ def build_panel_html(m, timestamp_str):
     display: flex;
     flex-direction: column;
     gap: 14px;
-    width: 1480px;
+    width: 1580px;
   }}
   .topbar {{
     display: flex;
@@ -752,10 +757,10 @@ def build_panel_html(m, timestamp_str):
           <div class="cell tot-cons">{int(round(m['tot_cons_pecas']))}</div>
           <div class="cell tot-cons" style="color:#fff;">{int(round(m['tot_cons_vol']))} m³</div>
         </div>
-        <div class="footer-bar">
-          <div class="ft-pill" style="flex:1;background:#0e2a47;color:#fff;border:1px solid rgba(56,189,248,0.3);font-size:10px;">R$ {fmt_br_dec(m['vlr_cons'], 2)}</div>
-          <div class="ft-pill" style="background:#b45309;color:#fef3c7;font-size:9.5px;">R$ {fmt_br_dec(m['saldo_meta'], 2)} ({int(round(m['pct_meta']))}%)</div>
-          <div class="ft-pill" style="background:#831843;color:#ffe4e6;font-size:9.5px;">META R$ {fmt_br_dec(m['meta_fat'], 2)}</div>
+        <div class="footer-bar" style="flex-wrap:wrap;">
+          <div class="ft-pill" style="flex:1;min-width:fit-content;background:#0e2a47;color:#fff;border:1px solid rgba(56,189,248,0.3);font-size:10px;">R$ {fmt_br_dec(m['vlr_cons'], 2)}</div>
+          <div class="ft-pill" style="flex:1;min-width:fit-content;background:#b45309;color:#fef3c7;font-size:9.5px;">R$ {fmt_br_dec(m['saldo_meta'], 2)} ({int(round(m['pct_meta']))}%)</div>
+          <div class="ft-pill" style="flex:1;min-width:fit-content;background:#831843;color:#ffe4e6;font-size:9.5px;">META R$ {fmt_br_dec(m['meta_fat'], 2)}</div>
         </div>
       </div>
 
@@ -801,6 +806,9 @@ def build_panel_html(m, timestamp_str):
 
 def find_browser_exe():
     candidates = [
+        shutil.which("google-chrome"),
+        shutil.which("chromium"),
+        shutil.which("chromium-browser"),
         shutil.which("msedge"),
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
@@ -811,7 +819,7 @@ def find_browser_exe():
     for c in candidates:
         if c and os.path.exists(c):
             return c
-    raise RuntimeError("Microsoft Edge ou Google Chrome não encontrado para gerar a imagem.")
+    raise RuntimeError("Microsoft Edge, Google Chrome ou Chromium não encontrado para gerar a imagem.")
 
 
 def render_html_to_png(html_content, out_png_path):
@@ -822,10 +830,12 @@ def render_html_to_png(html_content, out_png_path):
         cmd = [
             browser,
             "--headless=new",
+            "--no-sandbox",
             "--disable-gpu",
+            "--disable-dev-shm-usage",
             "--hide-scrollbars",
-            "--force-device-scale-factor=2",
-            "--window-size=1480,535",
+            "--force-device-scale-factor=3",
+            "--window-size=1580,555",
             f"--screenshot={str(out_png_path)}",
             tmp_html.as_uri(),
         ]
@@ -900,19 +910,21 @@ def post_image_card_to_gchat(webhook_url, image_url, title, subtitle, summary_te
     return True
 
 
-def save_last_send_status(status, message, origin, image_url=""):
-    now_str = datetime.datetime.now().strftime("%d/%m/%Y às %H:%M")
+def save_last_send_status(status, message, origin, image_url="", slot_key=""):
+    now_dt = now_brt()
+    now_str = now_dt.strftime("%d/%m/%Y às %H:%M")
     payload = {
         "cell_key": "pcp_gchat_last_send",
         "value": json.dumps({
             "sent_at": now_str,
-            "sent_iso": datetime.datetime.now().isoformat(),
+            "sent_iso": now_dt.isoformat(),
             "origin": origin,
             "status": status,
             "image_url": image_url,
+            "slot_key": slot_key,
             "message": message,
         }, ensure_ascii=False),
-        "updated_at": datetime.datetime.now().isoformat(),
+        "updated_at": now_dt.isoformat(),
     }
     try:
         requests.post(
@@ -926,7 +938,20 @@ def save_last_send_status(status, message, origin, image_url=""):
         pass
 
 
-def send_base64_image_to_gchat(image_base64, webhook_url="", title="Painel Operacional por Modalidade - CD 994", subtitle="", summary_text="", origin="Manual"):
+def fetch_last_send_status():
+    metrics = fetch_performance_metrics(["pcp_gchat_last_send"])
+    raw = metrics.get("pcp_gchat_last_send")
+    if not raw:
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    try:
+        return json.loads(raw)
+    except Exception:
+        return {}
+
+
+def send_base64_image_to_gchat(image_base64, webhook_url="", title="Painel Operacional por Modalidade - CD 994", subtitle="", summary_text="", origin="Manual", slot_key=""):
     cfg = fetch_gchat_config()
     wh = (webhook_url or cfg.get("webhookUrl") or "").strip()
     if not wh:
@@ -934,14 +959,14 @@ def send_base64_image_to_gchat(image_base64, webhook_url="", title="Painel Opera
     raw_b64 = image_base64.split(",", 1)[-1]
     png_bytes = base64.b64decode(raw_b64)
     img_url = upload_png_to_supabase(png_bytes)
-    now_str = datetime.datetime.now().strftime("%d/%m/%Y às %H:%M")
+    now_str = now_brt().strftime("%d/%m/%Y às %H:%M")
     sub = subtitle or f"Atualizado em {now_str} • Envio {origin}"
     post_image_card_to_gchat(wh, img_url, title, sub, summary_text)
-    save_last_send_status("success", f"Enviado com sucesso ({origin}) em {now_str}", origin, img_url)
+    save_last_send_status("success", f"Enviado com sucesso ({origin}) em {now_str}", origin, img_url, slot_key)
     return img_url
 
 
-def send_operational_panel_to_gchat(origin="Manual", preview_only=False):
+def send_operational_panel_to_gchat(origin="Manual", preview_only=False, slot_key=""):
     cfg = fetch_gchat_config()
     webhook_url = (cfg.get("webhookUrl") or "").strip()
     title = cfg.get("title") or "Painel Operacional por Modalidade - CD 994"
@@ -965,10 +990,10 @@ def send_operational_panel_to_gchat(origin="Manual", preview_only=False):
     modal_map = fetch_modal_map()
     m = compute_operational_metrics(rows, modal_map, meta_fat, cap_aba, cap_venda, cap_courrier)
 
-    now_str = datetime.datetime.now().strftime("%d/%m/%Y às %H:%M")
+    now_str = now_brt().strftime("%d/%m/%Y às %H:%M")
     html = build_panel_html(m, now_str)
     out_png = Path(tempfile.gettempdir()) / "pcp_painel_operacional_latest.png"
-    print(f"[GCHAT] Renderizando imagem PNG do painel ({len(rows)} registros)...")
+    print(f"[GCHAT] Renderizando imagem PNG HD 3x do painel ({len(rows)} registros)...")
     render_html_to_png(html, out_png)
 
     if preview_only:
@@ -988,9 +1013,55 @@ def send_operational_panel_to_gchat(origin="Manual", preview_only=False):
     subtitle = f"Atualizado em {now_str} • Envio {origin}"
     print("[GCHAT] Enviando card com imagem para o grupo no Google Chat...")
     post_image_card_to_gchat(webhook_url, img_url, title, subtitle, summary_text)
-    save_last_send_status("success", f"Enviado com sucesso ({origin}) em {now_str}", origin, img_url)
+    save_last_send_status("success", f"Enviado com sucesso ({origin}) em {now_str}", origin, img_url, slot_key)
     print(f"[GCHAT SUCESSO] Painel enviado ({origin})! Imagem: {img_url}")
     return img_url
+
+
+def check_and_run_schedule(tolerance_minutes=14):
+    cfg = fetch_gchat_config()
+    if not cfg.get("enabled"):
+        print("[GCHAT SCHEDULE] Agendamento desativado em pcp_gchat_config. Nada a fazer.")
+        return False
+    if not (cfg.get("webhookUrl") or "").strip():
+        print("[GCHAT SCHEDULE] Webhook não configurado. Nada a fazer.")
+        return False
+
+    schedules = [str(s).strip() for s in (cfg.get("schedules") or []) if str(s).strip()]
+    if not schedules:
+        print("[GCHAT SCHEDULE] Nenhum horário cadastrado em pcp_gchat_config.")
+        return False
+
+    now_dt = now_brt()
+    today_sigla = WEEKDAY_PT[now_dt.weekday()]
+    allowed_days = [str(d).upper().replace("Á", "A") for d in (cfg.get("days") or [])]
+    if allowed_days and today_sigla not in allowed_days:
+        print(f"[GCHAT SCHEDULE] Hoje ({today_sigla}) não está nos dias ativos {allowed_days}.")
+        return False
+
+    now_minutes = now_dt.hour * 60 + now_dt.minute
+    last_send = fetch_last_send_status()
+    last_slot = str(last_send.get("slot_key") or "")
+
+    for hhmm in sorted(schedules):
+        try:
+            parts = hhmm.split(":")
+            sched_min = int(parts[0]) * 60 + int(parts[1])
+        except Exception:
+            continue
+        diff = now_minutes - sched_min
+        # Janela 0..tolerance_minutes garante que mesmo com atraso do cron na nuvem, o horário é entregue sem falhar
+        if 0 <= diff <= tolerance_minutes:
+            slot_key = f"{now_dt.strftime('%Y-%m-%d')}_{hhmm}"
+            if last_slot == slot_key:
+                print(f"[GCHAT SCHEDULE] Horário {hhmm} (slot {slot_key}) já foi enviado anteriormente. Pulando duplicata.")
+                return False
+            print(f"[GCHAT SCHEDULE] Horário {hhmm} ({today_sigla}, BRT {now_dt.strftime('%H:%M')}) correspondido! Disparando...")
+            send_operational_panel_to_gchat(origin=f"Agendado ({hhmm})", slot_key=slot_key)
+            return True
+
+    print(f"[GCHAT SCHEDULE] Sem horário correspondente agora ({today_sigla} {now_dt.strftime('%H:%M')} BRT). Agendados: {schedules}")
+    return False
 
 
 if __name__ == "__main__":
@@ -998,11 +1069,13 @@ if __name__ == "__main__":
     try:
         if arg == "--preview":
             send_operational_panel_to_gchat(origin="Preview", preview_only=True)
+        elif arg == "--check-schedule":
+            check_and_run_schedule(tolerance_minutes=14)
         elif arg == "--scheduled":
             send_operational_panel_to_gchat(origin="Agendado")
         else:
             send_operational_panel_to_gchat(origin="Manual")
     except Exception as e:
         print(f"[GCHAT ERRO] {e}", file=sys.stderr)
-        save_last_send_status("error", str(e), "Agendado" if arg == "--scheduled" else "Manual")
+        save_last_send_status("error", str(e), "Agendado" if arg in ("--scheduled", "--check-schedule") else "Manual")
         sys.exit(1)
