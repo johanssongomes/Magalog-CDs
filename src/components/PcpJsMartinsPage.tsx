@@ -6932,14 +6932,14 @@ export const PcpJsMartinsPage: React.FC = () => {
               <div className="pt-3 border-t border-slate-100/90 flex items-end gap-2 overflow-x-auto pb-1.5 select-none scrollbar-thin w-fit max-w-full relative z-0">
                 {/* Card "Todos" */}
                 <div className="flex flex-col items-center gap-1 shrink-0">
-                  <span className="text-[10.5px] font-extrabold text-slate-600 tracking-tight whitespace-nowrap leading-none">
+                  <span className="text-[11px] font-black text-slate-600 tracking-tight whitespace-nowrap leading-none">
                     Geral
                   </span>
                   <button
                     type="button"
                     onClick={() => setPlanFilterPrazos([])}
                     title="Exibir todos os prazos"
-                    className={`flex flex-col rounded-xl border transition-all cursor-pointer text-left overflow-hidden w-[96px] sm:w-[104px] shrink-0 shadow-2xs hover:shadow-xs ${
+                    className={`flex flex-col rounded-xl border transition-all cursor-pointer text-left overflow-hidden w-[104px] sm:w-[112px] shrink-0 shadow-2xs hover:shadow-xs ${
                       planFilterPrazos.length === 0
                         ? 'ring-2 ring-slate-800 border-slate-800 shadow-sm'
                         : 'border-slate-200/90 hover:border-slate-300 bg-white'
@@ -6952,25 +6952,27 @@ export const PcpJsMartinsPage: React.FC = () => {
                           : 'bg-slate-100 text-slate-700 border-b border-slate-200'
                       }`}
                     >
-                      <span className="text-[12.5px] font-black uppercase tracking-wider">Todos</span>
+                      <span className="text-[13px] font-black uppercase tracking-wider">Todos</span>
                     </div>
-                    <div className="px-2 py-1.5 flex flex-col gap-1 bg-white text-[10px] leading-tight">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-slate-400 font-bold text-[9px] uppercase">Ped</span>
-                        <span className="font-mono font-black text-slate-900 text-[12px]">
-                          {totalPrazosMetrics.pedidos.toLocaleString('pt-BR')}
+                    <div className="px-2.5 py-2 flex flex-col gap-1.5 bg-white leading-none">
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span className="text-slate-500 font-extrabold text-[10px] uppercase tracking-wide">Ped</span>
+                        <span className={`font-sans tabular-nums text-[14px] ${totalPrazosMetrics.pedidos > 0 ? 'font-black text-slate-900' : 'font-bold text-slate-300'}`}>
+                          {totalPrazosMetrics.pedidos > 0 ? totalPrazosMetrics.pedidos.toLocaleString('pt-BR') : '-'}
                         </span>
                       </div>
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-slate-400 font-bold text-[9px] uppercase">Pçs</span>
-                        <span className="font-mono font-bold text-slate-700 text-[11px]">
-                          {totalPrazosMetrics.pecas.toLocaleString('pt-BR')}
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span className="text-slate-500 font-extrabold text-[10px] uppercase tracking-wide">Pçs</span>
+                        <span className={`font-sans tabular-nums text-[12.5px] ${totalPrazosMetrics.pecas > 0 ? 'font-extrabold text-slate-800' : 'font-bold text-slate-300'}`}>
+                          {totalPrazosMetrics.pecas > 0 ? Math.round(totalPrazosMetrics.pecas).toLocaleString('pt-BR') : '-'}
                         </span>
                       </div>
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-slate-400 font-bold text-[9px] uppercase">m³</span>
-                        <span className="font-mono font-bold text-slate-700 text-[11px]">
-                          {totalPrazosMetrics.cubagem.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span className="text-slate-500 font-extrabold text-[10px] uppercase tracking-wide">m³</span>
+                        <span className={`font-sans tabular-nums text-[12.5px] ${Number(totalPrazosMetrics.cubagem.toFixed(1)) > 0 ? 'font-extrabold text-slate-800' : 'font-bold text-slate-300'}`}>
+                          {Number(totalPrazosMetrics.cubagem.toFixed(1)) > 0
+                            ? totalPrazosMetrics.cubagem.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+                            : '-'}
                         </span>
                       </div>
                     </div>
@@ -6985,6 +6987,9 @@ export const PcpJsMartinsPage: React.FC = () => {
                   const isErro = faixa === 'Erro'
                   const isDPlus = faixa === 'D+'
                   const dateInfo = getFaixaCalendarDate(faixa, opRefDate)
+                  const hasPed = metrics.pedidos > 0
+                  const hasPcs = metrics.pecas > 0
+                  const hasCub = Number((metrics.cubagem || 0).toFixed(1)) > 0
 
                   // Cores temáticas para o cabeçalho e rótulo superior de data
                   let headerStyle = 'bg-[#dbeafe] text-[#0369a1] border-b border-sky-200'
@@ -7016,7 +7021,7 @@ export const PcpJsMartinsPage: React.FC = () => {
 
                   return (
                     <div key={faixa} className="flex flex-col items-center gap-1 shrink-0">
-                      <span className={`text-[10.5px] font-extrabold tracking-tight whitespace-nowrap leading-none ${topLabelStyle}`}>
+                      <span className={`text-[11px] font-black tracking-tight whitespace-nowrap leading-none ${topLabelStyle}`}>
                         {dateInfo.dateLabel}
                       </span>
                       <button
@@ -7029,34 +7034,42 @@ export const PcpJsMartinsPage: React.FC = () => {
                           )
                         }}
                         title={`Filtrar por prazo ${faixa} (${dateInfo.dateLabel})`}
-                        className={`flex flex-col rounded-xl border transition-all cursor-pointer text-left overflow-hidden w-[96px] sm:w-[104px] shrink-0 shadow-2xs hover:shadow-xs ${
+                        className={`flex flex-col rounded-xl border transition-all cursor-pointer text-left overflow-hidden w-[104px] sm:w-[112px] shrink-0 shadow-2xs hover:shadow-xs ${
                           isSelected
                             ? `${ringStyle} shadow-sm`
                             : 'border-slate-200/90 hover:border-slate-300 bg-white'
                         }`}
                       >
                         <div className={`px-2 py-1.5 text-center flex items-center justify-center leading-tight ${headerStyle}`}>
-                          <span className="text-[12.5px] font-black italic tracking-wide">{faixa}</span>
+                          <span className="text-[13px] font-black italic tracking-wide">{faixa}</span>
                         </div>
-                        <div className="px-2 py-1.5 flex flex-col gap-1 bg-white text-[10px] leading-tight">
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-slate-400 font-bold text-[9px] uppercase">Ped</span>
-                            <span className={`font-mono font-black text-[12px] ${
-                              isVencido && metrics.pedidos > 0 ? 'text-rose-700' : (isErro && metrics.pedidos > 0 ? 'text-amber-800' : 'text-slate-900')
+                        <div className="px-2.5 py-2 flex flex-col gap-1.5 bg-white leading-none">
+                          <div className="flex items-baseline justify-between gap-1">
+                            <span className="text-slate-500 font-extrabold text-[10px] uppercase tracking-wide">Ped</span>
+                            <span className={`font-sans tabular-nums text-[14px] ${
+                              !hasPed
+                                ? 'font-bold text-slate-300'
+                                : isVencido
+                                  ? 'font-black text-rose-700'
+                                  : isErro
+                                    ? 'font-black text-amber-800'
+                                    : 'font-black text-slate-900'
                             }`}>
-                              {metrics.pedidos.toLocaleString('pt-BR')}
+                              {hasPed ? metrics.pedidos.toLocaleString('pt-BR') : '-'}
                             </span>
                           </div>
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-slate-400 font-bold text-[9px] uppercase">Pçs</span>
-                            <span className="font-mono font-bold text-slate-700 text-[11px]">
-                              {metrics.pecas.toLocaleString('pt-BR')}
+                          <div className="flex items-baseline justify-between gap-1">
+                            <span className="text-slate-500 font-extrabold text-[10px] uppercase tracking-wide">Pçs</span>
+                            <span className={`font-sans tabular-nums text-[12.5px] ${hasPcs ? 'font-extrabold text-slate-800' : 'font-bold text-slate-300'}`}>
+                              {hasPcs ? Math.round(metrics.pecas).toLocaleString('pt-BR') : '-'}
                             </span>
                           </div>
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-slate-400 font-bold text-[9px] uppercase">m³</span>
-                            <span className="font-mono font-bold text-slate-700 text-[11px]">
-                              {metrics.cubagem.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                          <div className="flex items-baseline justify-between gap-1">
+                            <span className="text-slate-500 font-extrabold text-[10px] uppercase tracking-wide">m³</span>
+                            <span className={`font-sans tabular-nums text-[12.5px] ${hasCub ? 'font-extrabold text-slate-800' : 'font-bold text-slate-300'}`}>
+                              {hasCub
+                                ? metrics.cubagem.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+                                : '-'}
                             </span>
                           </div>
                         </div>
