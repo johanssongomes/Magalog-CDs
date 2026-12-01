@@ -63,7 +63,8 @@ import {
   Landmark,
   Store,
   Users,
-  Box
+  Box,
+  Copy
 } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { supabase } from '../lib/supabase'
@@ -1551,6 +1552,47 @@ export const PcpJsMartinsPage: React.FC = () => {
   const [expandedModalidades, setExpandedModalidades] = useState<Record<string, boolean>>({})
   // Controle de status de lote expandidos dentro de modalidades
   const [expandedStatusLotes, setExpandedStatusLotes] = useState<Record<string, boolean>>({})
+  // Feedback visual ao copiar lista de pedidos separados por vírgula
+  const [copiedPedidosKey, setCopiedPedidosKey] = useState<string | null>(null)
+  const [copyToast, setCopyToast] = useState<string | null>(null)
+
+  const handleCopyPedidosList = useCallback((pedidosRaw: string[], key: string) => {
+    const unique = Array.from(
+      new Set(
+        pedidosRaw
+          .map(p => String(p || '').trim())
+          .filter(p => p && p !== '-' && p !== '0')
+      )
+    )
+    if (unique.length === 0) return
+    const text = unique.join(',')
+    const onSuccess = () => {
+      setCopiedPedidosKey(key)
+      setCopyToast(`${unique.length} ${unique.length === 1 ? 'pedido copiado' : 'pedidos copiados'} separados por vírgula`)
+      setTimeout(() => {
+        setCopiedPedidosKey(prev => (prev === key ? null : prev))
+      }, 2200)
+      setTimeout(() => {
+        setCopyToast(null)
+      }, 2800)
+    }
+    const fallbackCopy = () => {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      try { document.execCommand('copy') } catch { }
+      document.body.removeChild(ta)
+      onSuccess()
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(onSuccess).catch(fallbackCopy)
+    } else {
+      fallbackCopy()
+    }
+  }, [])
 
   const toggleDestino = (destino: string) => {
     setExpandedDestinos(prev => ({ ...prev, [destino]: !prev[destino] }))
@@ -6934,9 +6976,26 @@ export const PcpJsMartinsPage: React.FC = () => {
                             </div>
                           </th>
                           <th className="py-2 px-2 text-center font-bold w-14">
-                            <div className="flex items-center justify-center gap-0.5">
+                            <div className="flex items-center justify-center gap-1">
                               <span>PEDIDO</span>
-                              <span className="text-[8px] opacity-70">▾</span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  handleCopyPedidosList(
+                                    enrichedFiltered.map((r: any) => String(r.calc_ped || r.numpedven || '')),
+                                    'ALL_REGIAO'
+                                  )
+                                }}
+                                title="Copiar todos os pedidos filtrados separados por vírgula"
+                                className={`inline-flex items-center justify-center p-0.5 rounded transition-all cursor-pointer ${
+                                  copiedPedidosKey === 'ALL_REGIAO'
+                                    ? 'bg-emerald-500 text-white'
+                                    : 'bg-white/15 hover:bg-sky-400/40 text-sky-200 hover:text-white'
+                                }`}
+                              >
+                                {copiedPedidosKey === 'ALL_REGIAO' ? <Check size={10} /> : <Copy size={10} />}
+                              </button>
                             </div>
                           </th>
                           <th className="py-2 px-2 text-center font-bold w-[80px] min-w-[80px] max-w-[80px]">
@@ -7158,7 +7217,26 @@ export const PcpJsMartinsPage: React.FC = () => {
                                                             <th className="py-1.5 px-1 text-center w-[44px] min-w-[44px]">COD</th>
                                                             <th className="py-1.5 px-1.5 text-center w-[110px] min-w-[110px]">{isAbaFiltered ? 'DTPedido' : 'PREV. ENT.'}</th>
                                                             <th className="py-1.5 px-0.5 text-center w-[46px] min-w-[46px]">LOTE</th>
-                                                            <th className="py-1.5 px-1 text-center w-[66px] min-w-[66px]">PEDIDO</th>
+                                                            <th className="py-1.5 px-1 text-center w-[76px] min-w-[76px]">
+                                                              <div className="inline-flex items-center justify-center gap-1">
+                                                                <span>PEDIDO</span>
+                                                                <button
+                                                                  type="button"
+                                                                  onClick={(e) => {
+                                                                    e.stopPropagation()
+                                                                    handleCopyPedidosList(stGroup.itens.map(det => det.numpedven), stKey)
+                                                                  }}
+                                                                  title={`Copiar ${stGroup.pedidosCount} pedido(s) separados por vírgula`}
+                                                                  className={`inline-flex items-center justify-center p-0.5 rounded transition-all cursor-pointer ${
+                                                                    copiedPedidosKey === stKey
+                                                                      ? 'bg-emerald-500 text-white'
+                                                                      : 'bg-white/15 hover:bg-sky-400/40 text-sky-200 hover:text-white'
+                                                                  }`}
+                                                                >
+                                                                  {copiedPedidosKey === stKey ? <Check size={9} /> : <Copy size={9} />}
+                                                                </button>
+                                                              </div>
+                                                            </th>
                                                             <th className="py-1.5 px-1 text-center w-[48px] min-w-[48px]">ITEM</th>
                                                             <th className="py-1.5 px-2 text-left min-w-[120px]">DESCRIÇÃO</th>
                                                             <th className="py-1.5 px-1 text-center w-[80px] min-w-[80px] max-w-[80px]">QTD</th>
@@ -7207,7 +7285,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                                               <td className="py-1 px-0.5 text-center font-mono font-bold text-slate-800 w-[46px] min-w-[46px]">
                                                                 {det.numlote && det.numlote !== '-' ? det.numlote : '-'}
                                                               </td>
-                                                              <td className="py-1 px-1 text-center font-mono font-bold text-slate-800 w-[66px] min-w-[66px]">
+                                                              <td className="py-1 px-1 text-center font-mono font-bold text-slate-800 w-[76px] min-w-[76px]">
                                                                 {det.numpedven || '-'}
                                                               </td>
                                                               <td className="py-1 px-1 text-center font-mono font-bold text-blue-700 w-[48px] min-w-[48px]">
@@ -10698,6 +10776,23 @@ export const PcpJsMartinsPage: React.FC = () => {
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Toast Flutuante de Confirmação de Cópia de Pedidos */}
+      {copyToast && (
+        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-emerald-950/95 text-white text-xs font-semibold shadow-2xl border border-emerald-400/50 backdrop-blur-md animate-in slide-in-from-bottom-4 duration-200">
+          <div className="p-1.5 rounded-xl bg-emerald-500/20 text-emerald-400 shrink-0">
+            <Check size={14} className="text-emerald-400" />
+          </div>
+          <span className="font-bold text-emerald-100">{copyToast}</span>
+          <button
+            type="button"
+            onClick={() => setCopyToast(null)}
+            className="ml-1 p-1 rounded-lg hover:bg-white/10 text-emerald-300 hover:text-white cursor-pointer transition-colors"
+          >
+            ✕
+          </button>
         </div>
       )}
 
