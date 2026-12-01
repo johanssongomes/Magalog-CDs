@@ -307,6 +307,7 @@ export function addBusinessDays(baseDate: Date, businessDaysToAdd: number): Date
 }
 
 const SHORT_MONTHS_BR = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
+const SHORT_WEEKDAYS_BR = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB']
 
 // Helper para obter o rótulo de data de calendário e faixa para os cards operacionais de Prazo
 export function getFaixaCalendarDate(faixa: string, refDate: Date): { dateLabel: string, isCalendarDate: boolean } {
@@ -318,9 +319,10 @@ export function getFaixaCalendarDate(faixa: string, refDate: Date): { dateLabel:
   }
   if (faixa === 'D+') {
     const d8 = addBusinessDays(refDate, 8)
+    const sem = SHORT_WEEKDAYS_BR[d8.getDay()]
     const dia = String(d8.getDate()).padStart(2, '0')
     const mes = SHORT_MONTHS_BR[d8.getMonth()]
-    return { dateLabel: `≥ ${dia}/${mes}`, isCalendarDate: false }
+    return { dateLabel: `≥ ${sem} ${dia}/${mes}`, isCalendarDate: false }
   }
 
   // Faixas D0 até D7
@@ -328,9 +330,10 @@ export function getFaixaCalendarDate(faixa: string, refDate: Date): { dateLabel:
   if (match) {
     const dNum = parseInt(match[1], 10)
     const targetDate = addBusinessDays(refDate, dNum)
+    const sem = SHORT_WEEKDAYS_BR[targetDate.getDay()]
     const dia = String(targetDate.getDate()).padStart(2, '0')
     const mes = SHORT_MONTHS_BR[targetDate.getMonth()]
-    return { dateLabel: `${dia}/${mes}`, isCalendarDate: true }
+    return { dateLabel: `${sem} ${dia}/${mes}`, isCalendarDate: true }
   }
 
   return { dateLabel: faixa, isCalendarDate: false }
@@ -6486,49 +6489,53 @@ export const PcpJsMartinsPage: React.FC = () => {
             </div>
 
               {/* Linha 2: Segmentação por Prazos / SLA em formato de Cards Operacionais Ampliados e Destacados */}
-              <div className="pt-3 border-t border-slate-100/90 flex items-stretch gap-2 overflow-x-auto pb-1.5 select-none scrollbar-thin w-fit max-w-full relative z-0">
+              <div className="pt-3 border-t border-slate-100/90 flex items-end gap-2 overflow-x-auto pb-1.5 select-none scrollbar-thin w-fit max-w-full relative z-0">
                 {/* Card "Todos" */}
-                <button
-                  type="button"
-                  onClick={() => setPlanFilterPrazos([])}
-                  title="Exibir todos os prazos"
-                  className={`flex flex-col rounded-xl border transition-all cursor-pointer text-left overflow-hidden w-[96px] sm:w-[104px] shrink-0 shadow-2xs hover:shadow-xs ${
-                    planFilterPrazos.length === 0
-                      ? 'ring-2 ring-slate-800 border-slate-800 shadow-sm'
-                      : 'border-slate-200/90 hover:border-slate-300 bg-white'
-                  }`}
-                >
-                  <div
-                    className={`px-2 py-1.5 text-center flex flex-col items-center justify-center leading-tight ${
+                <div className="flex flex-col items-center gap-1 shrink-0">
+                  <span className="text-[10.5px] font-extrabold text-slate-600 tracking-tight whitespace-nowrap leading-none">
+                    Geral
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPlanFilterPrazos([])}
+                    title="Exibir todos os prazos"
+                    className={`flex flex-col rounded-xl border transition-all cursor-pointer text-left overflow-hidden w-[96px] sm:w-[104px] shrink-0 shadow-2xs hover:shadow-xs ${
                       planFilterPrazos.length === 0
-                        ? 'bg-[#071739] text-white border-b border-[#071739]'
-                        : 'bg-slate-100 text-slate-700 border-b border-slate-200'
+                        ? 'ring-2 ring-slate-800 border-slate-800 shadow-sm'
+                        : 'border-slate-200/90 hover:border-slate-300 bg-white'
                     }`}
                   >
-                    <span className="text-[9.5px] font-semibold tracking-tight opacity-80">Geral</span>
-                    <span className="text-[12.5px] font-black uppercase tracking-wider">Todos</span>
-                  </div>
-                  <div className="px-2 py-1.5 flex flex-col gap-1 bg-white text-[10px] leading-tight">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-slate-400 font-bold text-[9px] uppercase">Ped</span>
-                      <span className="font-mono font-black text-slate-900 text-[12px]">
-                        {totalPrazosMetrics.pedidos.toLocaleString('pt-BR')}
-                      </span>
+                    <div
+                      className={`px-2 py-1.5 text-center flex items-center justify-center leading-tight ${
+                        planFilterPrazos.length === 0
+                          ? 'bg-[#071739] text-white border-b border-[#071739]'
+                          : 'bg-slate-100 text-slate-700 border-b border-slate-200'
+                      }`}
+                    >
+                      <span className="text-[12.5px] font-black uppercase tracking-wider">Todos</span>
                     </div>
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-slate-400 font-bold text-[9px] uppercase">Pçs</span>
-                      <span className="font-mono font-bold text-slate-700 text-[11px]">
-                        {totalPrazosMetrics.pecas.toLocaleString('pt-BR')}
-                      </span>
+                    <div className="px-2 py-1.5 flex flex-col gap-1 bg-white text-[10px] leading-tight">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-slate-400 font-bold text-[9px] uppercase">Ped</span>
+                        <span className="font-mono font-black text-slate-900 text-[12px]">
+                          {totalPrazosMetrics.pedidos.toLocaleString('pt-BR')}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-slate-400 font-bold text-[9px] uppercase">Pçs</span>
+                        <span className="font-mono font-bold text-slate-700 text-[11px]">
+                          {totalPrazosMetrics.pecas.toLocaleString('pt-BR')}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-slate-400 font-bold text-[9px] uppercase">m³</span>
+                        <span className="font-mono font-bold text-slate-700 text-[11px]">
+                          {totalPrazosMetrics.cubagem.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                        </span>
+                      </div>
                     </div>
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-slate-400 font-bold text-[9px] uppercase">m³</span>
-                      <span className="font-mono font-bold text-slate-700 text-[11px]">
-                        {totalPrazosMetrics.cubagem.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
-                      </span>
-                    </div>
-                  </div>
-                </button>
+                  </button>
+                </div>
 
                 {/* Cards de cada Faixa de Prazo */}
                 {PRAZO_FAIXAS.map(faixa => {
@@ -6539,9 +6546,10 @@ export const PcpJsMartinsPage: React.FC = () => {
                   const isDPlus = faixa === 'D+'
                   const dateInfo = getFaixaCalendarDate(faixa, opRefDate)
 
-                  // Cores temáticas para o cabeçalho
+                  // Cores temáticas para o cabeçalho e rótulo superior de data
                   let headerStyle = 'bg-[#dbeafe] text-[#0369a1] border-b border-sky-200'
                   let ringStyle = 'ring-2 ring-sky-600 border-sky-600'
+                  let topLabelStyle = isSelected ? 'text-sky-700' : 'text-slate-700'
                   if (isSelected) {
                     headerStyle = 'bg-[#0284c7] text-white border-b border-[#0369a1]'
                   }
@@ -6551,63 +6559,69 @@ export const PcpJsMartinsPage: React.FC = () => {
                       ? 'bg-rose-600 text-white border-b border-rose-700'
                       : 'bg-rose-100 text-rose-800 border-b border-rose-200'
                     ringStyle = 'ring-2 ring-rose-600 border-rose-600'
+                    topLabelStyle = 'text-rose-700'
                   } else if (isErro) {
                     headerStyle = isSelected
                       ? 'bg-amber-500 text-slate-950 border-b border-amber-600'
                       : 'bg-amber-100 text-amber-900 border-b border-amber-200'
                     ringStyle = 'ring-2 ring-amber-500 border-amber-500'
+                    topLabelStyle = 'text-amber-700'
                   } else if (isDPlus) {
                     headerStyle = isSelected
                       ? 'bg-indigo-600 text-white border-b border-indigo-700'
                       : 'bg-indigo-100 text-indigo-900 border-b border-indigo-200'
                     ringStyle = 'ring-2 ring-indigo-600 border-indigo-600'
+                    topLabelStyle = 'text-indigo-700'
                   }
 
                   return (
-                    <button
-                      key={faixa}
-                      type="button"
-                      onClick={() => {
-                        setPlanFilterPrazos(prev =>
-                          prev.includes(faixa)
-                            ? prev.filter(p => p !== faixa)
-                            : [...prev, faixa]
-                        )
-                      }}
-                      title={`Filtrar por prazo ${faixa}`}
-                      className={`flex flex-col rounded-xl border transition-all cursor-pointer text-left overflow-hidden w-[96px] sm:w-[104px] shrink-0 shadow-2xs hover:shadow-xs ${
-                        isSelected
-                          ? `${ringStyle} shadow-sm`
-                          : 'border-slate-200/90 hover:border-slate-300 bg-white'
-                      }`}
-                    >
-                      <div className={`px-2 py-1.5 text-center flex flex-col items-center justify-center leading-tight ${headerStyle}`}>
-                        <span className="text-[9.5px] font-semibold tracking-tight opacity-90">{dateInfo.dateLabel}</span>
-                        <span className="text-[12.5px] font-black italic tracking-wide">{faixa}</span>
-                      </div>
-                      <div className="px-2 py-1.5 flex flex-col gap-1 bg-white text-[10px] leading-tight">
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-slate-400 font-bold text-[9px] uppercase">Ped</span>
-                          <span className={`font-mono font-black text-[12px] ${
-                            isVencido && metrics.pedidos > 0 ? 'text-rose-700' : (isErro && metrics.pedidos > 0 ? 'text-amber-800' : 'text-slate-900')
-                          }`}>
-                            {metrics.pedidos.toLocaleString('pt-BR')}
-                          </span>
+                    <div key={faixa} className="flex flex-col items-center gap-1 shrink-0">
+                      <span className={`text-[10.5px] font-extrabold tracking-tight whitespace-nowrap leading-none ${topLabelStyle}`}>
+                        {dateInfo.dateLabel}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPlanFilterPrazos(prev =>
+                            prev.includes(faixa)
+                              ? prev.filter(p => p !== faixa)
+                              : [...prev, faixa]
+                          )
+                        }}
+                        title={`Filtrar por prazo ${faixa} (${dateInfo.dateLabel})`}
+                        className={`flex flex-col rounded-xl border transition-all cursor-pointer text-left overflow-hidden w-[96px] sm:w-[104px] shrink-0 shadow-2xs hover:shadow-xs ${
+                          isSelected
+                            ? `${ringStyle} shadow-sm`
+                            : 'border-slate-200/90 hover:border-slate-300 bg-white'
+                        }`}
+                      >
+                        <div className={`px-2 py-1.5 text-center flex items-center justify-center leading-tight ${headerStyle}`}>
+                          <span className="text-[12.5px] font-black italic tracking-wide">{faixa}</span>
                         </div>
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-slate-400 font-bold text-[9px] uppercase">Pçs</span>
-                          <span className="font-mono font-bold text-slate-700 text-[11px]">
-                            {metrics.pecas.toLocaleString('pt-BR')}
-                          </span>
+                        <div className="px-2 py-1.5 flex flex-col gap-1 bg-white text-[10px] leading-tight">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-slate-400 font-bold text-[9px] uppercase">Ped</span>
+                            <span className={`font-mono font-black text-[12px] ${
+                              isVencido && metrics.pedidos > 0 ? 'text-rose-700' : (isErro && metrics.pedidos > 0 ? 'text-amber-800' : 'text-slate-900')
+                            }`}>
+                              {metrics.pedidos.toLocaleString('pt-BR')}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-slate-400 font-bold text-[9px] uppercase">Pçs</span>
+                            <span className="font-mono font-bold text-slate-700 text-[11px]">
+                              {metrics.pecas.toLocaleString('pt-BR')}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-slate-400 font-bold text-[9px] uppercase">m³</span>
+                            <span className="font-mono font-bold text-slate-700 text-[11px]">
+                              {metrics.cubagem.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                            </span>
+                          </div>
                         </div>
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-slate-400 font-bold text-[9px] uppercase">m³</span>
-                          <span className="font-mono font-bold text-slate-700 text-[11px]">
-                            {metrics.cubagem.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
-                          </span>
-                        </div>
-                      </div>
-                    </button>
+                      </button>
+                    </div>
                   )
                 })}
 
@@ -6616,7 +6630,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                     type="button"
                     onClick={() => setPlanFilterPrazos([])}
                     title="Limpar seleção de prazos"
-                    className="self-center px-2 py-1 text-[10px] text-rose-600 hover:text-rose-800 hover:bg-rose-50 rounded-lg border border-rose-200 font-extrabold cursor-pointer shrink-0 transition-colors whitespace-nowrap shadow-2xs"
+                    className="self-center mt-4 px-2 py-1 text-[10px] text-rose-600 hover:text-rose-800 hover:bg-rose-50 rounded-lg border border-rose-200 font-extrabold cursor-pointer shrink-0 transition-colors whitespace-nowrap shadow-2xs"
                   >
                     Limpar prazos ({planFilterPrazos.length})
                   </button>
