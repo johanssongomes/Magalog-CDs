@@ -265,8 +265,8 @@ export function getOperationalReferenceDate(rows: any[]): Date {
   return latest || today
 }
 
-// Lista das faixas oficiais de prazo/SLA (inclui Erro para agendamento em fins de semana)
-export const PRAZO_FAIXAS = ['Vencido', 'Erro', 'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D+'] as const
+// Lista das faixas oficiais de prazo/SLA (inclui Bloqueado Expedição e Erro para agendamento em fins de semana)
+export const PRAZO_FAIXAS = ['Vencido', 'Bloqueado', 'Erro', 'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D+'] as const
 
 // Helper para calcular dias úteis (desconsiderando Sábado e Domingo)
 export function countBusinessDays(startDate: Date, endDate: Date): number {
@@ -318,6 +318,9 @@ export function getFaixaCalendarDate(faixa: string, refDate: Date): { dateLabel:
   if (faixa === 'Vencido') {
     return { dateLabel: 'Passado', isCalendarDate: false }
   }
+  if (faixa === 'Bloqueado') {
+    return { dateLabel: 'Expedição', isCalendarDate: false }
+  }
   if (faixa === 'Erro') {
     return { dateLabel: 'Sáb / Dom', isCalendarDate: false }
   }
@@ -346,6 +349,10 @@ export function getFaixaCalendarDate(faixa: string, refDate: Date): { dateLabel:
 // Helper para calcular a faixa de prazo (SLA) para Venda (PREVENTREGA) e Abastecimento (DTPEDIDO)
 // Regra: Para Venda (e ABA Vendas: RET, LEN, RLE), Sábado e Domingo NÃO entram como dia útil; se o prazo cair no Sábado ou Domingo, é classificado como "Erro"
 export function getPrazoFaixa(row: any, isAba: boolean, refDate: Date): string {
+  const statusDesc = getStatusPedidoDesc(row?.status ?? row?.STATUS ?? row?.calc_status_pedido).toUpperCase()
+  if (statusDesc === 'BLOQUEADO EXPEDICAO') {
+    return 'Bloqueado'
+  }
   const cod = String(row?.codmodal || row?.CODMODAL || row?.calc_codmodal || '').trim().toUpperCase()
   const isAbaVendas = cod === 'RET' || cod === 'LEN' || cod === 'RLE'
   const isAbaEffective = isAba && !isAbaVendas
@@ -5691,7 +5698,7 @@ export const PcpJsMartinsPage: React.FC = () => {
         // - Vendas: Prazo Cliente (PREVENTREGA) -> Vencido, Erro, D0..D7, D+
         // - Abastecimento: Aging do Pedido (DTPEDIDO) -> D0..D7, D+
         // ------------------------------------------------------------
-        const agingCols = ['Vencido', 'Erro', 'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D+']
+        const agingCols = ['Vencido', 'Bloqueado', 'Erro', 'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D+']
 
         interface AgingItemAccumulator {
           chavePrincipal: string
@@ -6982,6 +6989,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                   const isSelected = planFilterPrazos.includes(faixa)
                   const metrics = prazoMetrics[faixa] || { pedidos: 0, pecas: 0, cubagem: 0 }
                   const isVencido = faixa === 'Vencido'
+                  const isBloqueado = faixa === 'Bloqueado'
                   const isErro = faixa === 'Erro'
                   const isDPlus = faixa === 'D+'
                   const dateInfo = getFaixaCalendarDate(faixa, opRefDate)
@@ -7003,6 +7011,12 @@ export const PcpJsMartinsPage: React.FC = () => {
                       : 'bg-rose-100 text-rose-800 border-b border-rose-200'
                     ringStyle = 'ring-2 ring-rose-600 border-rose-600'
                     topLabelStyle = 'text-rose-700'
+                  } else if (isBloqueado) {
+                    headerStyle = isSelected
+                      ? 'bg-purple-700 text-white border-b border-purple-800'
+                      : 'bg-purple-100 text-purple-900 border-b border-purple-200'
+                    ringStyle = 'ring-2 ring-purple-700 border-purple-700'
+                    topLabelStyle = 'text-purple-700'
                   } else if (isErro) {
                     headerStyle = isSelected
                       ? 'bg-amber-500 text-slate-950 border-b border-amber-600'
@@ -7049,9 +7063,11 @@ export const PcpJsMartinsPage: React.FC = () => {
                                 ? 'font-bold text-slate-300'
                                 : isVencido
                                   ? 'font-black text-rose-700'
-                                  : isErro
-                                    ? 'font-black text-amber-800'
-                                    : 'font-black text-slate-900'
+                                  : isBloqueado
+                                    ? 'font-black text-purple-800'
+                                    : isErro
+                                      ? 'font-black text-amber-800'
+                                      : 'font-black text-slate-900'
                             }`}>
                               {hasPed ? metrics.pedidos.toLocaleString('pt-BR') : '-'}
                             </span>
@@ -7606,11 +7622,13 @@ export const PcpJsMartinsPage: React.FC = () => {
                                                                   {det.prazo && (
                                                                     <span className={`text-[8px] font-extrabold px-1 py-0.5 rounded ${det.prazo === 'Vencido'
                                                                       ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                                                                      : det.prazo === 'Erro'
-                                                                        ? 'bg-amber-100 text-amber-900 border border-amber-300 font-black'
-                                                                        : det.prazo === 'D0'
-                                                                          ? 'bg-blue-100 text-blue-800 border border-blue-200'
-                                                                          : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                                                      : det.prazo === 'Bloqueado'
+                                                                        ? 'bg-purple-100 text-purple-900 border border-purple-300 font-black'
+                                                                        : det.prazo === 'Erro'
+                                                                          ? 'bg-amber-100 text-amber-900 border border-amber-300 font-black'
+                                                                          : det.prazo === 'D0'
+                                                                            ? 'bg-blue-100 text-blue-800 border border-blue-200'
+                                                                            : 'bg-slate-100 text-slate-700 border border-slate-200'
                                                                       }`}>
                                                                       {det.prazo}
                                                                     </span>
@@ -8802,11 +8820,13 @@ export const PcpJsMartinsPage: React.FC = () => {
                                           <span className={`text-[8px] font-extrabold px-1 py-0.5 rounded ${
                                             group.prazo === 'Vencido'
                                               ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                                              : group.prazo === 'Erro'
-                                                ? 'bg-amber-100 text-amber-900 border border-amber-300 font-black'
-                                                : group.prazo === 'D0'
-                                                  ? 'bg-blue-100 text-blue-800 border border-blue-200'
-                                                  : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                              : group.prazo === 'Bloqueado'
+                                                ? 'bg-purple-100 text-purple-900 border border-purple-300 font-black'
+                                                : group.prazo === 'Erro'
+                                                  ? 'bg-amber-100 text-amber-900 border border-amber-300 font-black'
+                                                  : group.prazo === 'D0'
+                                                    ? 'bg-blue-100 text-blue-800 border border-blue-200'
+                                                    : 'bg-slate-100 text-slate-700 border border-slate-200'
                                           }`}>
                                             {group.prazo}
                                           </span>
@@ -8823,11 +8843,13 @@ export const PcpJsMartinsPage: React.FC = () => {
                                             <span className={`text-[8px] font-extrabold px-1 py-0.5 rounded ${
                                               group.itens[0].prazo === 'Vencido'
                                                 ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                                                : group.itens[0].prazo === 'Erro'
-                                                  ? 'bg-amber-100 text-amber-900 border border-amber-300 font-black'
-                                                  : group.itens[0].prazo === 'D0'
-                                                    ? 'bg-blue-100 text-blue-800 border border-blue-200'
-                                                    : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                                : group.itens[0].prazo === 'Bloqueado'
+                                                  ? 'bg-purple-100 text-purple-900 border border-purple-300 font-black'
+                                                  : group.itens[0].prazo === 'Erro'
+                                                    ? 'bg-amber-100 text-amber-900 border border-amber-300 font-black'
+                                                    : group.itens[0].prazo === 'D0'
+                                                      ? 'bg-blue-100 text-blue-800 border border-blue-200'
+                                                      : 'bg-slate-100 text-slate-700 border border-slate-200'
                                             }`}>
                                               {group.itens[0].prazo}
                                             </span>
@@ -8893,11 +8915,13 @@ export const PcpJsMartinsPage: React.FC = () => {
                                             <span className={`text-[8px] font-extrabold px-1 py-0.5 rounded ${
                                               item.prazo === 'Vencido'
                                                 ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                                                : item.prazo === 'Erro'
-                                                  ? 'bg-amber-100 text-amber-900 border border-amber-300 font-black'
-                                                  : item.prazo === 'D0'
-                                                    ? 'bg-blue-100 text-blue-800 border border-blue-200'
-                                                    : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                                : item.prazo === 'Bloqueado'
+                                                  ? 'bg-purple-100 text-purple-900 border border-purple-300 font-black'
+                                                  : item.prazo === 'Erro'
+                                                    ? 'bg-amber-100 text-amber-900 border border-amber-300 font-black'
+                                                    : item.prazo === 'D0'
+                                                      ? 'bg-blue-100 text-blue-800 border border-blue-200'
+                                                      : 'bg-slate-100 text-slate-700 border border-slate-200'
                                             }`}>
                                               {item.prazo}
                                             </span>
@@ -10406,9 +10430,11 @@ export const PcpJsMartinsPage: React.FC = () => {
                                 className={`py-1.5 px-1.5 text-center font-mono font-black border-r border-white/10 ${
                                   col === 'Vencido'
                                     ? 'bg-[#4c0519] text-rose-200 min-w-[50px] text-[10.5px]'
-                                    : col === 'Erro'
-                                      ? 'bg-[#78350f] text-amber-200 min-w-[50px] text-[10.5px]'
-                                      : 'bg-[#0e3b66] text-sky-100 min-w-[42px] text-[11px]'
+                                    : col === 'Bloqueado'
+                                      ? 'bg-[#3b0764] text-purple-200 min-w-[56px] text-[10.5px]'
+                                      : col === 'Erro'
+                                        ? 'bg-[#78350f] text-amber-200 min-w-[50px] text-[10.5px]'
+                                        : 'bg-[#0e3b66] text-sky-100 min-w-[42px] text-[11px]'
                                 }`}
                               >
                                 {col}
@@ -10956,7 +10982,13 @@ export const PcpJsMartinsPage: React.FC = () => {
                                 <td
                                   key={col}
                                   className={`py-2 px-1.5 text-center font-mono font-black text-[12px] border-l border-sky-800 ${
-                                    isVenc ? 'text-rose-300 bg-[#3b0713]' : (col === 'Erro' && val && val > 0 ? 'text-amber-300 bg-[#3b2307]' : 'text-white')
+                                    isVenc
+                                      ? 'text-rose-300 bg-[#3b0713]'
+                                      : col === 'Bloqueado' && val && val > 0
+                                        ? 'text-purple-300 bg-[#2e1065]'
+                                        : col === 'Erro' && val && val > 0
+                                          ? 'text-amber-300 bg-[#3b2307]'
+                                          : 'text-white'
                                   }`}
                                 >
                                   {val && val > 0 ? (
