@@ -5926,7 +5926,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             {/* ------------------------------------------------------------ */}
             {/* FAIXA HORIZONTAL DEDICADA ÀS SEGMENTAÇÕES DE DADOS (CARD)    */}
             {/* ------------------------------------------------------------ */}
-            <div className="bg-white rounded-3xl border border-blue-100/90 p-4 sm:p-5 shadow-[0_10px_35px_rgba(0,50,150,0.06)] space-y-3.5 relative overflow-visible z-40">
+            <div className="bg-white rounded-3xl border border-blue-100/90 p-4 sm:p-5 shadow-[0_10px_35px_rgba(0,50,150,0.06)] space-y-3.5 relative overflow-visible z-30">
               {/* Marca d'Água / Fundo Futurista: Mapa de Rotas Conectadas & Slogan */}
               <div className="absolute top-0 right-0 bottom-0 w-[420px] pointer-events-none select-none overflow-hidden rounded-r-3xl hidden xl:flex flex-col justify-between items-end p-5 pr-6 z-0">
                 <svg viewBox="0 0 400 150" className="w-full h-auto opacity-20">
@@ -6364,7 +6364,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                 </div>
 
                 {/* 2. Filtros em Linha (Horizontal) e Cards Rápidos de Visão Geral (KPIs) */}
-                <div className="flex flex-col 2xl:flex-row items-stretch 2xl:items-center justify-between gap-3.5 pt-2 border-t border-slate-100/90 relative z-30 w-full">
+                <div className="flex flex-wrap items-center justify-between gap-3.5 pt-2 border-t border-slate-100/90 relative z-30 w-full">
                   {/* Filtros em Linha */}
                   <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
                     {/* 1. Busca Destino / Rota / Pedido */}
@@ -6448,7 +6448,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                   </div>
 
                   {/* Lado Direito: Cards Rápidos de Visão Geral (4 Colunas elegantes alinhadas à direita) */}
-                  <div className="w-full 2xl:w-auto shrink-0">
+                  <div className="w-full sm:w-auto shrink-0 max-w-full">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 w-full">
                   {/* Card 1: Total Pedidos */}
                   <div className="px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-gradient-to-b from-white to-slate-50/90 border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-blue-200 transition-all flex flex-col justify-center">

@@ -174,6 +174,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }, [visibleNavItems, activeTab, setActiveTab])
 
   return (
+    <>
     <aside className={`${isCollapsed ? 'w-20' : 'w-80'} bg-slate-900 border-r border-slate-800 flex flex-col h-screen sticky top-0 shrink-0 transition-all duration-300 z-40 relative`}>
       {/* Faixa decorativa em gradiente colorido na lateral esquerda */}
       <div 
@@ -414,6 +415,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         )}
       </div>
+    </aside>
 
       {/* Modal de Usuários Online */}
       <OnlineUsersModal 
@@ -435,6 +437,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           setActiveTab('agenda')
         }}
       />
-    </aside>
+    </>
   )
 }
