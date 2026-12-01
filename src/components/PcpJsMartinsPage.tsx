@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import {
   CalendarDays,
   Hammer,
@@ -9555,8 +9556,8 @@ export const PcpJsMartinsPage: React.FC = () => {
                     </div>
 
                     {/* Modal de Configuração de Metas e Capacidades */}
-                    {showConfigOperacional && (
-                      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+                    {showConfigOperacional && createPortal(
+                      <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
                         <div className="bg-[#0a192f] border border-sky-500/40 rounded-2xl p-5 shadow-2xl max-w-sm w-full space-y-4 text-white">
                           <div className="flex items-center justify-between border-b border-sky-500/30 pb-2">
                             <div className="flex items-center gap-2">
@@ -9649,12 +9650,13 @@ export const PcpJsMartinsPage: React.FC = () => {
                             </button>
                           </div>
                         </div>
-                      </div>
+                      </div>,
+                      document.body
                     )}
 
                     {/* Modal de Configuração GChat: Envio Manual + Agendamento de Horários */}
-                    {showGchatModal && (
-                      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-4" data-html2canvas-ignore="true">
+                    {showGchatModal && createPortal(
+                      <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/65 backdrop-blur-xs p-4" data-html2canvas-ignore="true">
                         <div className="bg-[#0a192f] border border-sky-500/40 rounded-2xl p-5 shadow-2xl max-w-lg w-full space-y-4 text-white max-h-[90vh] overflow-y-auto">
                           {/* Cabeçalho */}
                           <div className="flex items-center justify-between border-b border-sky-500/30 pb-2.5">
@@ -9919,7 +9921,8 @@ export const PcpJsMartinsPage: React.FC = () => {
                             </div>
                           </div>
                         </div>
-                      </div>
+                      </div>,
+                      document.body
                     )}
                   </div>
                 )}
