@@ -6105,7 +6105,7 @@ export const PcpJsMartinsPage: React.FC = () => {
 
                           {[
                             { id: 'Venda', label: 'Venda', badge: 'RO/COU', icon: ShoppingCart, activeColor: 'bg-[#0066ff] text-white shadow-md shadow-blue-500/30 ring-2 ring-blue-300' },
-                            { id: 'Abastecimento', label: 'Abastecimento', badge: 'ABA', icon: Fuel, activeColor: 'bg-emerald-600 text-white shadow-md shadow-emerald-500/30 ring-2 ring-emerald-300' },
+                            { id: 'Abastecimento', label: 'Aba', badge: 'ABA', icon: Fuel, activeColor: 'bg-emerald-600 text-white shadow-md shadow-emerald-500/30 ring-2 ring-emerald-300' },
                             { id: 'Tranfs', label: 'Tranfs', badge: 'TRF', icon: Truck, activeColor: 'bg-purple-600 text-white shadow-md shadow-purple-500/30 ring-2 ring-purple-300' }
                           ].map(item => {
                             const isSelected = planFilterTipoModal.includes(item.id)
@@ -6213,7 +6213,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                   }`}
                               >
                                 <RegIcon size={12} className={isSelected ? 'text-white' : 'text-slate-600'} />
-                                <span>{regiao}</span>
+                                <span>{regUpper === 'METROPOLITANA' ? 'RMF' : regiao}</span>
                               </button>
                             )
                           })}
