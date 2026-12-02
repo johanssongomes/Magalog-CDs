@@ -300,7 +300,7 @@ export const ApiPcpTab: React.FC = () => {
       if (liberationDateStart && (!o.data_liberacao || o.data_liberacao < liberationDateStart)) return false
       if (liberationDateEnd && (!o.data_liberacao || o.data_liberacao > liberationDateEnd)) return false
 
-      if (idSet && !idSet.has(o.pedido)) return false
+      if (idSet && !idSet.has(o.pedido) && !(o.lote && idSet.has(o.lote))) return false
 
       if (quickLower) {
         const hay = `${o.pedido} ${o.id_carga} ${o.lote} ${o.cep} ${o.filial_destino} ${o.modalidade} ${o.planos.join(' ')}`.toLowerCase()
@@ -1079,15 +1079,15 @@ export const ApiPcpTab: React.FC = () => {
           </div>
         </div>
 
-        {/* Linha 3: Busca por múltiplos IDs de pedidos */}
+        {/* Linha 3: Busca por múltiplos IDs de pedidos ou lotes */}
         <div>
           <div className="flex items-center justify-between mb-1">
             <label className="text-[11px] font-bold text-slate-600">
-              IDs dos pedidos (múltiplos — separe por vírgula, espaço ou quebra de linha)
+              Pedidos ou Lotes (múltiplos — separe por vírgula, espaço ou quebra de linha)
             </label>
             {parsedOrderIds.length > 0 && (
               <span className="text-[11px] font-bold text-blue-600">
-                {parsedOrderIds.length} pedido(s) informado(s)
+                {parsedOrderIds.length} código(s) informado(s)
               </span>
             )}
           </div>
@@ -1095,7 +1095,7 @@ export const ApiPcpTab: React.FC = () => {
             rows={2}
             value={orderIdsInput}
             onChange={e => setOrderIdsInput(e.target.value)}
-            placeholder="Cole aqui um ou vários números de pedidos (ex.: 1188291193, 1187180551, 1025127803)..."
+            placeholder="Cole aqui um ou vários números de pedidos ou lotes (ex.: 1188291193, 1004775, 15122122)..."
             className="w-full px-3 py-1.5 text-xs font-mono bg-slate-50 border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-y"
           />
         </div>
