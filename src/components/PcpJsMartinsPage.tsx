@@ -995,10 +995,11 @@ export const PcpJsMartinsPage: React.FC = () => {
     // 2. De-Para exato de CEP (8 dígitos) manual/base - TEM PRIORIDADE MÁXIMA PARA SOBRESCREVER ROTA
     if (c && cepRotaMap[c] && !isGenericRoute(cepRotaMap[c])) return cepRotaMap[c]
 
-    // 3. De-Para por prefixo (5 dígitos) - TEM PRIORIDADE MÁXIMA PARA SOBRESCREVER ROTA
-    if (p5 && prefix5RotaMap[p5] && !isGenericRoute(prefix5RotaMap[p5])) return prefix5RotaMap[p5]
+    // 2.1 Prefixo (5 dígitos) explicitamente marcado como LOGPLACE
+    if (p5 && prefix5RotaMap[p5] && prefix5RotaMap[p5].toUpperCase() === 'LOGPLACE') return 'LOGPLACE'
 
-    // Se já é uma rota oficial conhecida e não genérica, mantém
+    // 3. Se já é uma rota oficial conhecida e não genérica vinda do Oracle, mantém
+    // (evita que prefixo genérico de 5 dígitos sobrescreva rotas oficiais, ex: 60115 -> FORTALEZA G sobrepondo FORTALEZA J)
     if (!isGenericRoute(originalRoute) && originalRoute !== '') {
       return originalRoute
     }
@@ -1022,6 +1023,9 @@ export const PcpJsMartinsPage: React.FC = () => {
     if (sedexRule) {
       return sedexRule.rota
     }
+
+    // 7. Fallback: De-Para por prefixo (5 dígitos) apenas quando a rota é genérica/vazia e não caiu em faixa oficial
+    if (p5 && prefix5RotaMap[p5] && !isGenericRoute(prefix5RotaMap[p5])) return prefix5RotaMap[p5]
 
     return originalRoute
   }, [cepRotaMap, prefix5RotaMap])

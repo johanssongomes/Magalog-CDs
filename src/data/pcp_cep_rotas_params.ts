@@ -151,7 +151,7 @@ export const INITIAL_CEP_ROTA_PARAMS: CepRotaParamItem[] = [
   },
   {
     "cep": "60025200",
-    "descricaorota": "994-EC1 CE CRATEUS"
+    "descricaorota": "994-EC2 CE FORTALEZA H"
   },
   {
     "cep": "60030",
@@ -271,7 +271,7 @@ export const INITIAL_CEP_ROTA_PARAMS: CepRotaParamItem[] = [
   },
   {
     "cep": "60115280",
-    "descricaorota": "994-EC1 CE LIMOEIRO DO NORTE"
+    "descricaorota": "994-EC2 CE FORTALEZA J"
   },
   {
     "cep": "60120",
@@ -1170,7 +1170,7 @@ export const INITIAL_CEP_ROTA_PARAMS: CepRotaParamItem[] = [
   },
   {
     "cep": "60410426",
-    "descricaorota": "994-EC1 CE CANINDE"
+    "descricaorota": "994-EC2 CE FORTALEZA H"
   },
   {
     "cep": "60410622",
@@ -1578,7 +1578,7 @@ export const INITIAL_CEP_ROTA_PARAMS: CepRotaParamItem[] = [
   },
   {
     "cep": "60534240",
-    "descricaorota": "994-EC1 CE PACAJUS"
+    "descricaorota": "994-EC2 CE FORTALEZA F"
   },
   {
     "cep": "60534260",
@@ -1680,7 +1680,7 @@ export const INITIAL_CEP_ROTA_PARAMS: CepRotaParamItem[] = [
   },
   {
     "cep": "60541242",
-    "descricaorota": "994-EC1 CE CAUCAIA A"
+    "descricaorota": "994-EC2 CE FORTALEZA F"
   },
   {
     "cep": "60541245",
@@ -2050,7 +2050,7 @@ export const INITIAL_CEP_ROTA_PARAMS: CepRotaParamItem[] = [
   },
   {
     "cep": "60743010",
-    "descricaorota": "994-EC1 CE MARACANAU"
+    "descricaorota": "994-EC2 CE FORTALEZA I"
   },
   {
     "cep": "60743245",
@@ -2203,7 +2203,7 @@ export const INITIAL_CEP_ROTA_PARAMS: CepRotaParamItem[] = [
   },
   {
     "cep": "60761470",
-    "descricaorota": "994-EC1 CE MARACANAU"
+    "descricaorota": "994-EC2 CE FORTALEZA C"
   },
   {
     "cep": "60761520",
@@ -2607,7 +2607,7 @@ export const INITIAL_CEP_ROTA_PARAMS: CepRotaParamItem[] = [
   },
   {
     "cep": "60841710",
-    "descricaorota": "994-EC1 CE ICO"
+    "descricaorota": "994-EC2 CE FORTALEZA N"
   },
   {
     "cep": "60842",
@@ -2719,7 +2719,7 @@ export const INITIAL_CEP_ROTA_PARAMS: CepRotaParamItem[] = [
   },
   {
     "cep": "60863010",
-    "descricaorota": "994-EC1 CE CASCAVEL"
+    "descricaorota": "994-EC2 CE FORTALEZA M"
   },
   {
     "cep": "60863357",
