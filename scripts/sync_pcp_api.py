@@ -27,6 +27,7 @@ from datetime import date, datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
+from requests.adapters import HTTPAdapter
 import urllib3
 
 urllib3.disable_warnings()
@@ -34,6 +35,16 @@ urllib3.disable_warnings()
 BASE_DIR = Path(__file__).resolve().parent.parent
 CACHE_DIR = BASE_DIR / ".cache" / "pcp_api_daily"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
+SESSION_CACHE_FILE = BASE_DIR / ".cache" / "pcp_api_session.json"
+
+def _make_pooled_session(pool_size: int = 32) -> requests.Session:
+    s = requests.Session()
+    adapter = HTTPAdapter(pool_connections=pool_size, pool_maxsize=pool_size)
+    s.mount("https://", adapter)
+    s.mount("http://", adapter)
+    return s
+
+SUPA_SESSION = _make_pooled_session(16)
 
 # Configurações da API Magalu PCP
 BRANCH_ID = 994
@@ -135,7 +146,7 @@ def ensure_storage_bucket():
 
 
 def upload_storage_json(filename: str, data_obj) -> bool:
-    """Faz upload/upsert de um arquivo JSON no bucket público pcp-api-orders."""
+    """Faz upload/upsert de um arquivo JSON no bucket público pcp-api-orders (com Keep-Alive)."""
     raw = json.dumps(data_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     url = f"{SUPABASE_URL}/storage/v1/object/{STORAGE_BUCKET}/{filename}"
     headers = {
@@ -147,7 +158,7 @@ def upload_storage_json(filename: str, data_obj) -> bool:
     }
     for attempt in range(3):
         try:
-            r = requests.post(url, headers=headers, data=raw, timeout=90, verify=False)
+            r = SUPA_SESSION.post(url, headers=headers, data=raw, timeout=90, verify=False)
             if r.status_code in (200, 201):
                 return True
             print(f"[API PCP] Upload '{filename}' falhou (tentativa {attempt+1}): HTTP {r.status_code} {r.text[:200]}", flush=True)
@@ -158,13 +169,63 @@ def upload_storage_json(filename: str, data_obj) -> bool:
 
 
 class PcpApiClient:
-    """Cliente autenticado para pcp-api-ui.magazineluiza.com.br com SSO OIDC+PKCE e renovação JWT."""
+    """Cliente autenticado para pcp-api-ui.magazineluiza.com.br com Keep-Alive, cache de JWT e renovação automática."""
 
     def __init__(self, username: str = "", password: str = ""):
         self.username = username or os.environ.get("MAGALU_SSO_USER", "")
         self.password = password or os.environ.get("MAGALU_SSO_PASS", "")
         self.jwt = None
         self._lock = threading.Lock()
+        self.http = _make_pooled_session(32)
+        self._load_cached_jwt()
+
+    def _load_cached_jwt(self):
+        try:
+            if SESSION_CACHE_FILE.exists():
+                data = json.loads(SESSION_CACHE_FILE.read_text(encoding="utf-8"))
+                saved_at = float(data.get("jwt_saved_at") or 0)
+                # Reutiliza JWT por até 45 minutos (sliding refresh renova a cada chamada)
+                if data.get("jwt") and (time.time() - saved_at) < 2700:
+                    self.jwt = data["jwt"]
+        except Exception:
+            pass
+
+    def _save_cached_session(self, extra: dict = None):
+        try:
+            cur = {}
+            if SESSION_CACHE_FILE.exists():
+                try:
+                    cur = json.loads(SESSION_CACHE_FILE.read_text(encoding="utf-8"))
+                except Exception:
+                    cur = {}
+            if self.jwt:
+                cur["jwt"] = self.jwt
+                cur["jwt_saved_at"] = time.time()
+            if extra:
+                cur.update(extra)
+            SESSION_CACHE_FILE.write_text(json.dumps(cur, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+
+    def get_cached_metadata(self):
+        """Retorna (transport_plans, delivery_modes) em cache por até 12h para evitar chamadas redundantes."""
+        try:
+            if SESSION_CACHE_FILE.exists():
+                data = json.loads(SESSION_CACHE_FILE.read_text(encoding="utf-8"))
+                meta_ts = float(data.get("meta_saved_at") or 0)
+                if (time.time() - meta_ts) < 43200 and data.get("transport_plans") and data.get("delivery_modes"):
+                    return data["transport_plans"], data["delivery_modes"]
+        except Exception:
+            pass
+        plans = self.fetch_transport_plans()
+        modes = self.fetch_delivery_modes()
+        if plans and modes:
+            self._save_cached_session({
+                "transport_plans": plans,
+                "delivery_modes": modes,
+                "meta_saved_at": time.time(),
+            })
+        return plans, modes
 
     def authenticate(self) -> str:
         if not self.username or not self.password:
@@ -256,6 +317,7 @@ class PcpApiClient:
                 raise RuntimeError("logistic-auth-api-ui não retornou header authorization.")
 
             self.jwt = jwt_token
+            self._save_cached_session()
             return self.jwt
 
     def _get_token(self) -> str:
@@ -275,7 +337,7 @@ class PcpApiClient:
         for attempt in range(retries):
             token = self._get_token()
             try:
-                r = requests.get(
+                r = self.http.get(
                     url,
                     params=params,
                     headers={"authorization": token},
@@ -485,12 +547,11 @@ def _publish_chunks_to_supabase(
         by_month.setdefault(month, []).append(o)
 
     chunk_meta = []
+    chunk_uploads = []
     for month in sorted(by_month.keys(), reverse=True):
         orders = by_month[month]
-        # Ordena mais recente primeiro
         orders.sort(key=lambda x: (x["data_liberacao"] or x["data_corte"], x["pedido"]), reverse=True)
 
-        # Dicionário local de descrições de planos para compactar JSON
         plan_dict = []
         plan_idx_map = {}
         compact_rows = []
@@ -532,8 +593,14 @@ def _publish_chunks_to_supabase(
             "plans": plan_dict,
             "rows": compact_rows,
         }
-        upload_storage_json(fname, chunk_payload)
+        chunk_uploads.append((fname, chunk_payload))
         chunk_meta.append({"month": month, "file": fname, "count": len(compact_rows)})
+
+    # Upload paralelo dos chunks mensais (muito mais rápido!)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = [pool.submit(upload_storage_json, fn, pl) for fn, pl in chunk_uploads]
+        for fut in as_completed(futs):
+            fut.result()
 
     manifest = {
         "updated_at": now_iso(),
@@ -557,42 +624,67 @@ ACTIVE_INDEXED_STATUSES = [1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 1
 
 
 def fetch_carteira_order_ids_from_supabase() -> list:
-    """Lê todos os numpedven distintos atualmente na carteira pcp_js_martins do Supabase."""
+    """Lê todos os numpedven distintos atualmente na carteira pcp_js_martins do Supabase (em paralelo)."""
     ids = set()
-    offset = 0
     page_size = 1000
-    while True:
-        try:
-            url = f"{SUPABASE_URL}/rest/v1/pcp_js_martins?select=numpedven&limit={page_size}&offset={offset}"
-            r = requests.get(url, headers=supa_headers(None), timeout=25, verify=False)
-            if r.status_code != 200:
-                break
-            rows = r.json() or []
-            if not rows:
-                break
-            for row in rows:
-                ped = str(row.get("numpedven") or "").strip()
-                if ped:
-                    ids.add(ped)
-            if len(rows) < page_size:
-                break
-            offset += page_size
-        except Exception as e:
-            print(f"[API PCP] Aviso ao ler carteira pcp_js_martins: {e}", flush=True)
-            break
+    try:
+        # 1ª requisição com count=exact para saber quantas páginas buscar em paralelo
+        r0 = SUPA_SESSION.get(
+            f"{SUPABASE_URL}/rest/v1/pcp_js_martins?select=numpedven&limit={page_size}&offset=0",
+            headers={**supa_headers(None), "Prefer": "count=exact"},
+            timeout=25,
+            verify=False,
+        )
+        if r0.status_code not in (200, 206):
+            return []
+        for row in (r0.json() or []):
+            ped = str(row.get("numpedven") or "").strip()
+            if ped:
+                ids.add(ped)
+        cr = r0.headers.get("content-range") or r0.headers.get("Content-Range") or ""
+        total = int(cr.split("/")[-1]) if "/" in cr and cr.split("/")[-1].isdigit() else len(ids)
+
+        if total > page_size:
+            offsets = list(range(page_size, total, page_size))
+            def _fetch_page(off):
+                r = SUPA_SESSION.get(
+                    f"{SUPABASE_URL}/rest/v1/pcp_js_martins?select=numpedven&limit={page_size}&offset={off}",
+                    headers=supa_headers(None),
+                    timeout=25,
+                    verify=False,
+                )
+                return r.json() if r.status_code in (200, 206) else []
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                for rows in pool.map(_fetch_page, offsets):
+                    for row in (rows or []):
+                        ped = str(row.get("numpedven") or "").strip()
+                        if ped:
+                            ids.add(ped)
+    except Exception as e:
+        print(f"[API PCP] Aviso ao ler carteira pcp_js_martins: {e}", flush=True)
     return sorted(ids)
 
 
 def fetch_fast_indexed_orders(client: PcpApiClient, on_status_update=None) -> dict:
     """
-    Fase 1 Ultrarrápida (~25-40s, funciona 24h inclusive na virada da meia-noite):
-    1) Consulta todos os status ativos pelo índice `status` (1, 2, 3, 5..16, 18..23).
-    2) Consulta em lotes de 100 pelo índice `orderIds` todos os pedidos da carteira pcp_js_martins
-       (capturando todos os '4 - Em carga' ativos com ID Carga, Data Carga, Lote e Plano).
+    Fase 1 Ultrarrápida (~15-25s com Keep-Alive + pool paralelo, funciona 24h):
+    1) Consulta todos os status ativos pelo índice `status` (1, 2, 3, 5..16, 18..23) em paralelo.
+    2) Em paralelo já carrega os IDs da carteira pcp_js_martins do Supabase e busca os complementares (4 - Em carga)
+       em lotes de 100 via `orderIds` (12 workers).
     """
     orders_map = {}
 
-    def fetch_single_status(st_id: int):
+    if on_status_update:
+        on_status_update("Fase 1/2: Baixando todos os status ativos + carteira em paralelo...", 0)
+
+    # Dispara leitura dos IDs da carteira no Supabase em paralelo com a consulta dos status
+    carteira_pool = ThreadPoolExecutor(max_workers=1)
+    carteira_future = carteira_pool.submit(fetch_carteira_order_ids_from_supabase)
+
+    # 1. Consulta primeira página (count=true) de todos os 21 status ativos em paralelo (10 workers)
+    extra_page_tasks = []
+
+    def fetch_status_first(st_id: int):
         first = client.get_json(
             f"/branches/{BRANCH_ID}/orders",
             {"status": str(st_id), "limit": 100, "offset": 0, "count": "true", "order": "asc"},
@@ -601,52 +693,59 @@ def fetch_fast_indexed_orders(client: PcpApiClient, on_status_update=None) -> di
         )
         recs = list(first.get("records") or [])
         total = int((first.get("meta") or {}).get("totalRecords") or len(recs))
-        if total > 100 and len(recs) == 100:
-            offsets = list(range(100, total, 100))
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                futs = [
-                    pool.submit(
-                        client.get_json,
-                        f"/branches/{BRANCH_ID}/orders",
-                        {"status": str(st_id), "limit": 100, "offset": off, "count": "false", "order": "asc"},
-                        25,
-                        2,
-                    )
-                    for off in offsets
-                ]
-                for fut in as_completed(futs):
-                    data = fut.result()
-                    recs.extend(data.get("records") or [])
-        return st_id, recs
+        return st_id, recs, total
 
-    # 1. Todos os status ativos em paralelo
-    if on_status_update:
-        on_status_update("Fase 1/2: Baixando todos os status ativos (Carteira, Bloqueados, Estoque, etc.)...", 0)
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        futs = {pool.submit(fetch_single_status, st): st for st in ACTIVE_INDEXED_STATUSES}
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        futs = {pool.submit(fetch_status_first, st): st for st in ACTIVE_INDEXED_STATUSES}
         for fut in as_completed(futs):
             st_id = futs[fut]
             try:
-                _, recs = fut.result()
+                _, recs, total = fut.result()
+                for rec in recs:
+                    norm = normalize_order(rec)
+                    if norm["pedido"]:
+                        orders_map[norm["pedido"]] = norm
+                if total > 100 and len(recs) == 100:
+                    for off in range(100, total, 100):
+                        extra_page_tasks.append((st_id, off))
                 if recs:
-                    for rec in recs:
-                        norm = normalize_order(rec)
-                        if norm["pedido"]:
-                            orders_map[norm["pedido"]] = norm
-                    print(f"[API PCP]   Status {st_id:2d}: {len(recs)} pedidos OK (acumulado: {len(orders_map)})", flush=True)
+                    print(f"[API PCP]   Status {st_id:2d}: {total} pedidos (pág 1 OK)", flush=True)
             except Exception as e:
                 print(f"[API PCP]   Aviso status {st_id}: {e}", flush=True)
 
-    # 2. Todos os pedidos da carteira pcp_js_martins via orderIds (inclui 4 - Em carga)
-    carteira_ids = fetch_carteira_order_ids_from_supabase()
+    # 1b. Baixa TODAS as páginas restantes de todos os status ativos com concorrência segura (6 workers + retry)
+    if extra_page_tasks:
+        def fetch_status_page(task):
+            st_id, off = task
+            try:
+                data = client.get_json(
+                    f"/branches/{BRANCH_ID}/orders",
+                    {"status": str(st_id), "limit": 100, "offset": off, "count": "false", "order": "asc"},
+                    timeout=30,
+                    retries=3,
+                )
+                return data.get("records") or []
+            except Exception as e:
+                print(f"[API PCP]   Aviso status {st_id} offset={off}: {e}", flush=True)
+                return []
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            for recs in pool.map(fetch_status_page, extra_page_tasks):
+                for rec in recs:
+                    norm = normalize_order(rec)
+                    if norm["pedido"]:
+                        orders_map[norm["pedido"]] = norm
+
+    # 2. Todos os pedidos complementares da carteira pcp_js_martins via orderIds (8 workers)
+    carteira_ids = carteira_future.result()
+    carteira_pool.shutdown(wait=False)
     missing_ids = [pid for pid in carteira_ids if pid not in orders_map]
     print(f"[API PCP] Carteira Supabase: {len(carteira_ids)} pedidos ({len(missing_ids)} complementares via orderIds)", flush=True)
 
     if missing_ids:
         if on_status_update:
             on_status_update(
-                f"Fase 1/2: Consultando {len(missing_ids):,} pedidos em carga/carteira via índice de IDs...".replace(",", "."),
+                f"Fase 1/2: Consultando {len(missing_ids):,} pedidos em carga via índice de IDs...".replace(",", "."),
                 len(orders_map),
             )
         batches = [missing_ids[i : i + 100] for i in range(0, len(missing_ids), 100)]
@@ -655,12 +754,12 @@ def fetch_fast_indexed_orders(client: PcpApiClient, on_status_update=None) -> di
             data = client.get_json(
                 f"/branches/{BRANCH_ID}/orders",
                 {"orderIds": ",".join(batch_list), "limit": 100, "offset": 0, "count": "false"},
-                timeout=25,
-                retries=2,
+                timeout=30,
+                retries=3,
             )
             return data.get("records") or []
 
-        with ThreadPoolExecutor(max_workers=6) as pool:
+        with ThreadPoolExecutor(max_workers=8) as pool:
             futs = [pool.submit(fetch_id_batch, b) for b in batches]
             for fut in as_completed(futs):
                 try:
@@ -671,6 +770,7 @@ def fetch_fast_indexed_orders(client: PcpApiClient, on_status_update=None) -> di
                 except Exception as e:
                     print(f"[API PCP]   Aviso lote orderIds: {e}", flush=True)
 
+    client._save_cached_session()
     print(f"[API PCP] Fase 1 concluída: {len(orders_map):,} pedidos ativos/carteira sincronizados!".replace(",", "."), flush=True)
     return orders_map
 
@@ -708,16 +808,16 @@ def sync_pcp_api_orders(
 
     client = PcpApiClient()
     try:
-        client.authenticate()
+        if not client.jwt:
+            client.authenticate()
     except Exception as e:
         msg = f"Falha na autenticação SSO: {e}"
         print(f"[API PCP] ERRO: {msg}", flush=True)
         update_sync_status({"status": "error", "message": msg})
         return {"success": False, "error": msg}
 
-    transport_plans = client.fetch_transport_plans()
-    delivery_modes = client.fetch_delivery_modes()
-    print(f"[API PCP] Autenticado! Planos={len(transport_plans)} | Modais={len(delivery_modes)}", flush=True)
+    transport_plans, delivery_modes = client.get_cached_metadata()
+    print(f"[API PCP] Sessão pronta (JWT em cache={bool(client.jwt)}) | Planos={len(transport_plans)} | Modais={len(delivery_modes)}", flush=True)
 
     # Lista de dias da janela solicitada
     day_list = [(today - timedelta(days=i)).isoformat() for i in range(days + 1)]

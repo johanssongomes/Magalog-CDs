@@ -192,12 +192,14 @@ export const ApiPcpTab: React.FC = () => {
         return
       }
 
-      const all: PcpApiOrder[] = []
       const chunks = m.chunks
-      for (let i = 0; i < chunks.length; i++) {
-        const ch = chunks[i]
-        setLoadingProgress(`Carregando mês ${ch.month} (${i + 1}/${chunks.length}) — ${ch.count.toLocaleString('pt-BR')} pedidos...`)
-        const rows = await fetchPcpApiChunk(ch.file, m.updated_at)
+      setLoadingProgress(`Carregando ${chunks.length} mês(es) em paralelo (${m.total_orders.toLocaleString('pt-BR')} pedidos)...`)
+      const chunkArrays = await Promise.all(
+        chunks.map(ch => fetchPcpApiChunk(ch.file, m.updated_at))
+      )
+      const all: PcpApiOrder[] = []
+      for (let i = 0; i < chunkArrays.length; i++) {
+        const rows = chunkArrays[i]
         for (let j = 0; j < rows.length; j++) {
           all.push(rows[j])
         }
