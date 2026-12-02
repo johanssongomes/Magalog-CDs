@@ -4551,13 +4551,14 @@ export const PcpJsMartinsPage: React.FC = () => {
             const matchDest = r.calc_destino && r.calc_destino.toLowerCase().includes(term)
             const matchReg = r.calc_regiao && r.calc_regiao.toLowerCase().includes(term)
             const matchPed = r.calc_ped && r.calc_ped.toLowerCase().includes(term)
+            const matchLote = String(r.numlote || r.NUMLOTE || '').replace(/\.0+$/, '').toLowerCase().includes(term)
             const matchRota = String(r.descricaorota || r.DESCRICAOROTA || '').toLowerCase().includes(term)
             const matchFil = String(r.filentrega || r.FILENTREGA || '').toLowerCase().includes(term)
             const matchItem = String(r.item || r.ITEM || '').toLowerCase().includes(term)
             const matchDesc = String(r.descricao || r.DESCRICAO || '').toLowerCase().includes(term)
             const matchCep = String(r.cep_entrega || r.CEP_ENTREGA || '').replace(/\.0+$/, '').includes(term)
             const matchStatusPed = r.calc_status_pedido && r.calc_status_pedido.toLowerCase().includes(term)
-            return matchDest || matchReg || matchPed || matchRota || matchFil || matchItem || matchDesc || matchCep || matchStatusPed
+            return matchDest || matchReg || matchPed || matchLote || matchRota || matchFil || matchItem || matchDesc || matchCep || matchStatusPed
           })
         }
 
@@ -6845,7 +6846,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                           type="text"
                           value={planSearchTerm}
                           onChange={e => setPlanSearchTerm(e.target.value)}
-                          placeholder="Destino, pedidos..."
+                          placeholder="Destino, pedidos, lote..."
                           className="w-full pl-7 pr-6 py-1 text-[11.5px] rounded-lg border border-slate-200 focus:outline-none focus:ring-1.5 focus:ring-blue-500 bg-white hover:bg-slate-50/50 transition-colors shadow-2xs placeholder:text-slate-400"
                         />
                         {planSearchTerm && (

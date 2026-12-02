@@ -1,7 +1,9 @@
 {
-  "status": "running",
-  "step": "connecting",
-  "progress": 10,
-  "message": "Conectando ao banco Oracle MLPDW...",
-  "updated_at": "2026-12-02T00:10:56.376948"
+  "status": "success",
+  "step": "completed",
+  "progress": 100,
+  "total": 11541,
+  "elapsed_seconds": 76.3,
+  "message": "Carteira atualizada com sucesso! 11,541 itens sincronizados em 76.3s.",
+  "updated_at": "2026-12-02T12:57:32.165287"
 }
