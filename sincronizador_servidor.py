@@ -1299,16 +1299,16 @@ active_syncs = {
 }
 
 def _import_gchat_module():
-    scripts_dir = str(BASE_DIR / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
+    for candidate in (str(BASE_DIR), str(BASE_DIR / "scripts")):
+        if candidate not in sys.path:
+            sys.path.insert(0, candidate)
     import enviar_painel_gchat
     return enviar_painel_gchat
 
 def _import_api_pcp_module():
-    scripts_dir = str(BASE_DIR / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
+    for candidate in (str(BASE_DIR), str(BASE_DIR / "scripts")):
+        if candidate not in sys.path:
+            sys.path.insert(0, candidate)
     import sync_pcp_api
     return sync_pcp_api
 

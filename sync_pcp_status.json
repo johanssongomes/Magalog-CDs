@@ -2,8 +2,8 @@
   "status": "success",
   "step": "completed",
   "progress": 100,
-  "total": 11630,
-  "elapsed_seconds": 36.4,
-  "message": "Carteira atualizada com sucesso! 11,630 itens sincronizados em 36.4s (Oracle 19.1s · Upload 10.8s).",
-  "updated_at": "2026-12-02T14:47:50.930101"
+  "total": 11339,
+  "elapsed_seconds": 30.2,
+  "message": "Carteira atualizada com sucesso! 11,339 itens sincronizados em 30.2s (Oracle 19.8s · Upload 8.8s).",
+  "updated_at": "2026-12-02T16:14:45.822676"
 }

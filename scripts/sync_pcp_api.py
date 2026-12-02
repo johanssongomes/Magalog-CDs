@@ -32,7 +32,26 @@ import urllib3
 
 urllib3.disable_warnings()
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+def _disable_windows_quick_edit():
+    """Evita que um clique acidental na janela preta do Windows pause o sincronizador."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        h_stdin = kernel32.GetStdHandle(-10)
+        mode = ctypes.c_uint32()
+        if kernel32.GetConsoleMode(h_stdin, ctypes.byref(mode)):
+            new_mode = (mode.value & ~0x0040) | 0x0080
+            kernel32.SetConsoleMode(h_stdin, new_mode)
+    except Exception:
+        pass
+
+_disable_windows_quick_edit()
+
+# Funciona tanto dentro de scripts/ no projeto quanto copiado avulso na Área de Trabalho do servidor
+SCRIPT_DIR = Path(__file__).resolve().parent
+BASE_DIR = SCRIPT_DIR.parent if SCRIPT_DIR.name.lower() == "scripts" else SCRIPT_DIR
 CACHE_DIR = BASE_DIR / ".cache" / "pcp_api_daily"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 SESSION_CACHE_FILE = BASE_DIR / ".cache" / "pcp_api_session.json"
@@ -55,20 +74,45 @@ LOGISTIC_AUTH_URL = "https://logistic-auth-api-ui.magazineluiza.com.br/v1/logist
 PCP_API_BASE = f"https://pcp-api-ui.magazineluiza.com.br/api"
 STORAGE_BUCKET = "pcp-api-orders"
 
-# Carrega .env local (gitignored)
+# Carrega .env local (procura na pasta do script, na raiz do projeto e no diretório atual)
 def load_dotenv_file():
-    env_path = BASE_DIR / ".env"
-    if not env_path.exists():
-        return
-    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
+    candidates = [
+        SCRIPT_DIR / ".env",
+        BASE_DIR / ".env",
+        Path.cwd() / ".env",
+    ]
+    seen = set()
+    for env_path in candidates:
+        resolved = str(env_path.resolve())
+        if resolved in seen or not env_path.exists():
             continue
-        k, v = line.split("=", 1)
-        k = k.strip()
-        v = v.strip().strip('"').strip("'")
-        if k and k not in os.environ:
-            os.environ[k] = v
+        seen.add(resolved)
+        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip().strip('"').strip("'")
+            if k and k not in os.environ:
+                os.environ[k] = v
+
+def save_sso_credentials_to_local_env(user: str, password: str) -> Path:
+    """Salva MAGALU_SSO_USER e MAGALU_SSO_PASS no .env local (ao lado do script no servidor)."""
+    env_path = BASE_DIR / ".env"
+    existing_lines = []
+    if env_path.exists():
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped.startswith("MAGALU_SSO_USER=") or stripped.startswith("MAGALU_SSO_PASS="):
+                continue
+            existing_lines.append(line)
+    existing_lines.append(f"MAGALU_SSO_USER={user}")
+    existing_lines.append(f"MAGALU_SSO_PASS={password}")
+    env_path.write_text("\n".join(existing_lines) + "\n", encoding="utf-8")
+    os.environ["MAGALU_SSO_USER"] = user
+    os.environ["MAGALU_SSO_PASS"] = password
+    return env_path
 
 load_dotenv_file()
 
@@ -229,8 +273,25 @@ class PcpApiClient:
 
     def authenticate(self) -> str:
         if not self.username or not self.password:
+            # Recarrega .env caso tenha sido criado após o import
+            load_dotenv_file()
+            self.username = self.username or os.environ.get("MAGALU_SSO_USER", "")
+            self.password = self.password or os.environ.get("MAGALU_SSO_PASS", "")
+        if (not self.username or not self.password) and sys.stdin and sys.stdin.isatty():
+            import getpass
+            print("\n" + "=" * 60, flush=True)
+            print("CONFIGURAÇÃO INICIAL SSO MAGALU (APENAS NA 1ª VEZ NESTE SERVIDOR)", flush=True)
+            print("=" * 60, flush=True)
+            u = input("Usuário SSO Magalu [joh_gomes]: ").strip() or "joh_gomes"
+            p = getpass.getpass("Senha SSO Magalu (não aparece ao digitar): ").strip()
+            if u and p:
+                saved_path = save_sso_credentials_to_local_env(u, p)
+                self.username = u
+                self.password = p
+                print(f"[API PCP] Credenciais salvas com segurança em: {saved_path}\n", flush=True)
+        if not self.username or not self.password:
             raise RuntimeError(
-                "Credenciais SSO não configuradas. Defina MAGALU_SSO_USER e MAGALU_SSO_PASS no arquivo .env local."
+                f"Credenciais SSO não configuradas. Crie o arquivo .env em '{BASE_DIR / '.env'}' com MAGALU_SSO_USER e MAGALU_SSO_PASS (ou execute sync_pcp_api.py no terminal para configurar)."
             )
         with self._lock:
             code_verifier = secrets.token_urlsafe(64)
