@@ -269,7 +269,7 @@ class PcpApiClient:
             with self._lock:
                 self.jwt = new_tok
 
-    def get_json(self, path: str, params: dict = None, timeout: int = 60, retries: int = 3):
+    def get_json(self, path: str, params: dict = None, timeout: int = 90, retries: int = 3):
         url = f"{PCP_API_BASE}{path}"
         last_err = None
         for attempt in range(retries):
@@ -291,13 +291,13 @@ class PcpApiClient:
                     return {"meta": {"recordCount": 0, "totalRecords": 0}, "records": []}
                 if r.status_code >= 500:
                     last_err = f"HTTP {r.status_code}: {r.text[:200]}"
-                    time.sleep(1.5 * (attempt + 1))
+                    time.sleep(3.0 * (attempt + 1))
                     continue
                 r.raise_for_status()
                 return r.json()
             except Exception as e:
                 last_err = str(e)
-                time.sleep(1.5 * (attempt + 1))
+                time.sleep(3.0 * (attempt + 1))
         raise RuntimeError(f"Erro na requisição {path} ({params}): {last_err}")
 
     def fetch_transport_plans(self):
@@ -677,50 +677,99 @@ def sync_pcp_api_orders(
 
     completed_since_publish = 0
     published_first = False
+    consecutive_errors = 0
+    aborted_outage = False
     errors = []
 
     with ThreadPoolExecutor(max_workers=max_day_workers) as pool:
-        futs = {pool.submit(fetch_and_cache_day, d): d for d in days_to_fetch}
-        for fut in as_completed(futs):
-            d_iso = futs[fut]
-            try:
-                _, day_rows = fut.result()
-                for o in day_rows:
-                    all_orders_by_id[o["pedido"]] = o
-                synced_days += 1
-                completed_since_publish += 1
-                print(
-                    f"[API PCP] Dia {d_iso} OK ({len(day_rows)} pedidos) | Progresso: {synced_days}/{target_days} | Total acumulado: {len(all_orders_by_id)}",
-                    flush=True,
-                )
-                update_sync_status({
-                    "status": "running",
-                    "message": f"Sincronizando dia {d_iso} ({synced_days}/{target_days}) — {len(all_orders_by_id):,} pedidos...".replace(",", "."),
-                    "days_window": days,
-                    "synced_days": synced_days,
-                    "target_days": target_days,
-                    "total_orders": len(all_orders_by_id),
-                })
+        futs = {}
+        day_iter = iter(days_to_fetch)
 
-                # Publica imediatamente no 1º dia concluído e depois a cada 5 dias para o site já exibir os dados!
-                if not published_first or completed_since_publish >= 5:
-                    published_first = True
-                    completed_since_publish = 0
-                    _publish_chunks_to_supabase(
-                        all_orders_by_id,
-                        date_from,
-                        date_to,
-                        days,
-                        synced_days,
-                        target_days,
-                        transport_plans,
-                        delivery_modes,
+        # Submete em janela controlada (evita enfileirar todos os 91 dias se a API estiver fora do ar)
+        for _ in range(min(max_day_workers, len(days_to_fetch))):
+            d = next(day_iter, None)
+            if d:
+                futs[pool.submit(fetch_and_cache_day, d)] = d
+
+        while futs:
+            done_futs = []
+            for fut in as_completed(list(futs.keys())):
+                done_futs.append(fut)
+                break
+            for fut in done_futs:
+                d_iso = futs.pop(fut)
+                try:
+                    _, day_rows = fut.result()
+                    consecutive_errors = 0
+                    for o in day_rows:
+                        all_orders_by_id[o["pedido"]] = o
+                    synced_days += 1
+                    completed_since_publish += 1
+                    print(
+                        f"[API PCP] Dia {d_iso} OK ({len(day_rows)} pedidos) | Progresso: {synced_days}/{target_days} | Total acumulado: {len(all_orders_by_id)}",
+                        flush=True,
                     )
-            except Exception as e:
-                errors.append(f"{d_iso}: {e}")
-                print(f"[API PCP] ERRO dia {d_iso}: {e}", flush=True)
+                    update_sync_status({
+                        "status": "running",
+                        "message": f"Sincronizando dia {d_iso} ({synced_days}/{target_days}) — {len(all_orders_by_id):,} pedidos...".replace(",", "."),
+                        "days_window": days,
+                        "synced_days": synced_days,
+                        "target_days": target_days,
+                        "total_orders": len(all_orders_by_id),
+                    })
 
-    # Publicação final completa
+                    # Publica imediatamente no 1º dia concluído e depois a cada 5 dias para o site já exibir os dados!
+                    if not published_first or completed_since_publish >= 5:
+                        published_first = True
+                        completed_since_publish = 0
+                        _publish_chunks_to_supabase(
+                            all_orders_by_id,
+                            date_from,
+                            date_to,
+                            days,
+                            synced_days,
+                            target_days,
+                            transport_plans,
+                            delivery_modes,
+                        )
+                except Exception as e:
+                    consecutive_errors += 1
+                    errors.append(f"{d_iso}: {e}")
+                    print(f"[API PCP] ERRO dia {d_iso}: {e}", flush=True)
+                    # Preserva cache anterior desse dia se existir
+                    cf = _cache_file(d_iso)
+                    if cf.exists():
+                        try:
+                            for o in json.loads(cf.read_text(encoding="utf-8")):
+                                all_orders_by_id[o["pedido"]] = o
+                        except Exception:
+                            pass
+
+                    # Circuit-breaker: se 4 dias seguidos falharem (API Magalu fora do ar / manutenção noturna), interrompe
+                    if consecutive_errors >= 4:
+                        aborted_outage = True
+                        print("[API PCP] Circuit-breaker ativado: API PCP Magalu instável (HTTP 500 / Timeout). Base anterior preservada.", flush=True)
+                        for pending_fut in list(futs.keys()):
+                            pending_fut.cancel()
+                        futs.clear()
+                        break
+
+                if not aborted_outage:
+                    nxt = next(day_iter, None)
+                    if nxt:
+                        futs[pool.submit(fetch_and_cache_day, nxt)] = nxt
+
+    if aborted_outage and len(all_orders_by_id) == 0:
+        msg = "API PCP Magalu temporariamente indisponível (HTTP 500 / Timeout — comum na virada da meia-noite). Base anterior no Supabase foi preservada; tente novamente em alguns minutos."
+        update_sync_status({"status": "error", "message": msg})
+        return {"success": False, "error": msg}
+
+    if len(all_orders_by_id) == 0:
+        msg = "Nenhum pedido retornado pela API PCP. Base anterior no Supabase preservada."
+        update_sync_status({"status": "error", "message": msg})
+        return {"success": False, "error": msg}
+
+    # Publicação final completa (somente se houver dados válidos!)
     manifest = _publish_chunks_to_supabase(
         all_orders_by_id,
         date_from,
@@ -736,12 +785,14 @@ def sync_pcp_api_orders(
     summary_msg = (
         f"Sincronização concluída em {elapsed}s: {manifest['total_orders']:,} pedidos ({synced_days}/{target_days} dias)."
     ).replace(",", ".")
-    if errors:
+    if aborted_outage:
+        summary_msg = f"Sincronização parcial (API Magalu instável): {manifest['total_orders']:,} pedidos salvos ({synced_days}/{target_days} dias).".replace(",", ".")
+    elif errors:
         summary_msg += f" ({len(errors)} avisos)"
 
     print(f"[API PCP] {summary_msg}", flush=True)
     update_sync_status({
-        "status": "completed",
+        "status": "error" if aborted_outage else "completed",
         "message": summary_msg,
         "days_window": days,
         "synced_days": synced_days,
@@ -750,7 +801,7 @@ def sync_pcp_api_orders(
         "elapsed_seconds": elapsed,
         "errors_count": len(errors),
     })
-    return {"success": True, "manifest": manifest, "elapsed": elapsed, "errors": errors}
+    return {"success": not aborted_outage, "manifest": manifest, "elapsed": elapsed, "errors": errors}
 
 
 def run_live_query(filters: dict) -> dict:
