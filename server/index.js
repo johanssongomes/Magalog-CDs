@@ -1179,6 +1179,7 @@ app.post('/api/pcp-api/sync', (req, res) => {
     const child = spawn('python', args, {
       cwd: path.join(__dirname, '..'),
       detached: true,
+      windowsHide: true,
       stdio: 'ignore'
     })
     child.unref()

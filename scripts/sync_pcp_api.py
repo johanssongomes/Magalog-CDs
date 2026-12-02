@@ -334,7 +334,13 @@ class PcpApiClient:
             print(f"[API PCP] Aviso ao buscar deliverymodes: {e}", flush=True)
             return []
 
-    def fetch_orders_by_day(self, day_iso: str, date_mode: str = "liberation", page_workers: int = 4) -> list:
+    def fetch_orders_by_day(
+        self,
+        day_iso: str,
+        date_mode: str = "liberation",
+        page_workers: int = 4,
+        on_progress=None,
+    ) -> list:
         """
         Busca todos os pedidos de um único dia (limit=100, count=false para máxima velocidade).
         date_mode: 'liberation' (liberationDateStart/End) ou 'cut' (cutDateStart/End).
@@ -350,6 +356,8 @@ class PcpApiClient:
         # Primeira página para saber se há dados
         first = self.get_json(f"/branches/{BRANCH_ID}/orders", {**base_params, "offset": 0})
         records = list(first.get("records") or [])
+        if on_progress:
+            on_progress(day_iso, len(records))
         if len(records) < 100:
             return records
 
@@ -380,6 +388,8 @@ class PcpApiClient:
                 if len(recs) < 100:
                     stop = True
                     break
+            if on_progress:
+                on_progress(day_iso, len(records))
             if stop:
                 break
             offset += page_workers * 100
@@ -548,12 +558,12 @@ def sync_pcp_api_orders(
     force: bool = False,
     refresh_recent_days: int = 4,
     include_cut_date_future: bool = True,
-    max_day_workers: int = 3,
+    max_day_workers: int = 2,
 ):
     """
     Sincroniza todos os pedidos com Data de Liberação (e Data de Corte recente/futura) nos últimos `days` dias.
     - Usa cache diário em `.cache/pcp_api_daily/YYYY-MM-DD.json` para dias históricos.
-    - Publica progressivamente no Supabase Storage a cada 5 dias concluídos para exibição imediata no painel.
+    - Publica progressivamente no Supabase Storage no 1º dia concluído e a cada 5 dias para exibição imediata no painel.
     """
     t0 = time.time()
     today = date.today()
@@ -608,12 +618,42 @@ def sync_pcp_api_orders(
 
     print(f"[API PCP] Dias em cache local: {cached_count} | Dias a consultar na API: {len(days_to_fetch)}", flush=True)
 
-    # Se já existem muitos dias em cache, publica imediatamente antes de atualizar o restante
     synced_days = cached_count
     target_days = len(day_list)
+    last_wave_report = {"ts": 0.0}
+    wave_lock = threading.Lock()
+
+    update_sync_status({
+        "status": "running",
+        "message": f"Autenticado! Iniciando coleta de {len(days_to_fetch)} dia(s) ({cached_count} em cache)...",
+        "days_window": days,
+        "synced_days": synced_days,
+        "target_days": target_days,
+        "total_orders": len(all_orders_by_id),
+    })
+
+    def _on_wave_progress(d_iso: str, count_in_day: int):
+        now_t = time.time()
+        with wave_lock:
+            print(f"[API PCP]   -> {d_iso}: {count_in_day} pedidos baixados...", flush=True)
+            if now_t - last_wave_report["ts"] >= 4.0:
+                last_wave_report["ts"] = now_t
+                update_sync_status({
+                    "status": "running",
+                    "message": f"Baixando dia {d_iso} ({count_in_day} pedidos no dia) | Concluídos: {synced_days}/{target_days} ({len(all_orders_by_id):,} acumulados)".replace(",", "."),
+                    "days_window": days,
+                    "synced_days": synced_days,
+                    "target_days": target_days,
+                    "total_orders": len(all_orders_by_id),
+                })
 
     def fetch_and_cache_day(d_iso: str):
-        raw_lib = client.fetch_orders_by_day(d_iso, date_mode="liberation", page_workers=6)
+        raw_lib = client.fetch_orders_by_day(
+            d_iso,
+            date_mode="liberation",
+            page_workers=4,
+            on_progress=_on_wave_progress,
+        )
         day_map = {}
         for rec in raw_lib:
             norm = normalize_order(rec)
@@ -775,7 +815,7 @@ if __name__ == "__main__":
     parser.add_argument("--days", type=int, default=90, help="Janela em dias (padrão: 90)")
     parser.add_argument("--force", action="store_true", help="Ignora cache diário local e baixa tudo novamente")
     parser.add_argument("--recent", type=int, default=4, help="Quantos dias recentes sempre re-consultar (padrão: 4)")
-    parser.add_argument("--workers", type=int, default=3, help="Dias em paralelo (padrão: 3)")
+    parser.add_argument("--workers", type=int, default=2, help="Dias em paralelo (padrão: 2)")
     parser.add_argument("--live-query", type=str, default="", help="JSON com filtros para consulta ao vivo")
     args = parser.parse_args()
 

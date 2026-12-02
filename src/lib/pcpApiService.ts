@@ -201,7 +201,19 @@ export async function getPcpApiSyncStatus(): Promise<PcpApiSyncStatus> {
 export async function triggerPcpApiSync(days: number = 90, force: boolean = false): Promise<{ success: boolean; message: string }> {
   const now = new Date().toISOString()
   try {
-    // 1. Registra comando no Supabase para o sincronizador_servidor.py (funciona na Vercel e local)
+    // 1. Tenta disparar direto no backend local Express (evita duplicar com o sentinela quando em localhost)
+    try {
+      const localRes = await fetch('/api/pcp-api/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ days, force }),
+      })
+      if (localRes.ok) {
+        return { success: true, message: `Sincronização de ${days} dias iniciada no servidor local!` }
+      }
+    } catch { }
+
+    // 2. Se estiver na Vercel/remoto, registra comando no Supabase para o sincronizador_servidor.py
     await supabase
       .from('performance_metrics')
       .upsert(
@@ -220,19 +232,26 @@ export async function triggerPcpApiSync(days: number = 90, force: boolean = fals
         { onConflict: 'cell_key' }
       )
 
-    // 2. Se backend local estiver disponível, dispara diretamente também
-    try {
-      fetch('/api/pcp-api/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ days, force }),
-      }).catch(() => { })
-    } catch { }
-
     return { success: true, message: `Sincronização de ${days} dias solicitada!` }
   } catch (err: any) {
     return { success: false, message: err?.message || 'Erro ao solicitar sincronização.' }
   }
+}
+
+export async function resetPcpApiSyncStatus(): Promise<void> {
+  const now = new Date().toISOString()
+  try {
+    await supabase
+      .from('performance_metrics')
+      .upsert(
+        {
+          cell_key: 'pcp_api_sync_command',
+          value: JSON.stringify({ status: 'idle', message: '', updated_at: now }),
+          updated_at: now,
+        },
+        { onConflict: 'cell_key' }
+      )
+  } catch { }
 }
 
 export interface PcpApiLiveFilters {

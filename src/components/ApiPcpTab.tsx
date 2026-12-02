@@ -45,6 +45,7 @@ import {
   fetchPcpApiChunk,
   getPcpApiSyncStatus,
   triggerPcpApiSync,
+  resetPcpApiSyncStatus,
   runPcpApiLiveQuery,
 } from '../lib/pcpApiService'
 
@@ -216,7 +217,8 @@ export const ApiPcpTab: React.FC = () => {
     getPcpApiSyncStatus().then(setSyncStatus)
   }, [loadSyncedBase])
 
-  // Polling de progresso enquanto sincronização estiver rodando
+  // Polling de progresso enquanto sincronização estiver rodando (recarrega base ao publicar novos lotes)
+  const lastLoadedOrdersRef = useRef<number>(0)
   useEffect(() => {
     if (syncStatus.status !== 'running' && syncStatus.status !== 'requested') return
     const timer = setInterval(async () => {
@@ -224,8 +226,11 @@ export const ApiPcpTab: React.FC = () => {
       setSyncStatus(st)
       if (st.status === 'completed') {
         loadSyncedBase()
+      } else if (st.status === 'running' && st.total_orders && st.total_orders > lastLoadedOrdersRef.current + 1500) {
+        lastLoadedOrdersRef.current = st.total_orders
+        loadSyncedBase()
       }
-    }, 4500)
+    }, 4000)
     return () => clearInterval(timer)
   }, [syncStatus.status, loadSyncedBase])
 
@@ -710,9 +715,22 @@ export const ApiPcpTab: React.FC = () => {
                 {syncStatus.status === 'error' ? <AlertCircle size={14} /> : <RefreshCw size={13} className="animate-spin" />}
                 {syncStatus.message || 'Sincronizando com a API PCP...'}
               </span>
-              {isSyncRunning && syncStatus.target_days ? (
-                <span className="font-mono font-bold text-amber-300">{syncPct}%</span>
-              ) : null}
+              <div className="flex items-center gap-2 shrink-0">
+                {isSyncRunning && syncStatus.target_days ? (
+                  <span className="font-mono font-bold text-amber-300">{syncPct}%</span>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await resetPcpApiSyncStatus()
+                    setSyncStatus({ status: 'idle' })
+                  }}
+                  className="text-[10px] text-slate-300 hover:text-white underline cursor-pointer"
+                  title="Limpar barra de status caso a janela do sincronizador tenha sido fechada manualmente"
+                >
+                  Ocultar/Resetar
+                </button>
+              </div>
             </div>
             {isSyncRunning && (
               <div className="w-full h-2 bg-slate-900/80 rounded-full overflow-hidden border border-white/10">
