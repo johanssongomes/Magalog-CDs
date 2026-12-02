@@ -156,6 +156,7 @@ export const ApiPcpTab: React.FC = () => {
   const [liberationDateEnd, setLiberationDateEnd] = useState('')
   const [orderIdsInput, setOrderIdsInput] = useState('')
   const [quickSearch, setQuickSearch] = useState('')
+  const [cepPresenceFilter, setCepPresenceFilter] = useState<'all' | 'with_cep' | 'without_cep'>('all')
 
   // Ordenação e paginação
   const [sortKey, setSortKey] = useState<SortKey>('data_liberacao')
@@ -302,6 +303,9 @@ export const ApiPcpTab: React.FC = () => {
 
       if (idSet && !idSet.has(o.pedido) && !(o.lote && idSet.has(o.lote))) return false
 
+      if (cepPresenceFilter === 'with_cep' && !String(o.cep || '').trim()) return false
+      if (cepPresenceFilter === 'without_cep' && String(o.cep || '').trim() !== '') return false
+
       if (quickLower) {
         const hay = `${o.pedido} ${o.id_carga} ${o.lote} ${o.cep} ${o.filial_destino} ${o.modalidade} ${o.planos.join(' ')}`.toLowerCase()
         if (!hay.includes(quickLower)) return false
@@ -323,6 +327,7 @@ export const ApiPcpTab: React.FC = () => {
     liberationDateEnd,
     parsedOrderIds,
     quickSearch,
+    cepPresenceFilter,
   ])
 
   // Ordenação
@@ -357,6 +362,7 @@ export const ApiPcpTab: React.FC = () => {
     liberationDateEnd,
     orderIdsInput,
     quickSearch,
+    cepPresenceFilter,
     liveMode,
   ])
 
@@ -390,26 +396,54 @@ export const ApiPcpTab: React.FC = () => {
     }
   }, [filteredOrders])
 
-  // Contagem dedicada: Pedidos PROGRAMADOS (tipo_entrega_id = 3) em 2 - Carteira (status_id = 2)
-  const programadosCarteiraCount = useMemo(() => {
-    let count = 0
+  // Contagens dedicadas: Pedidos PROGRAMADOS (tipo_entrega_id = 3) em 2 - Carteira (status_id = 2)
+  // Separados entre COM CEP (PROG. CARTEIRA) e SEM CEP (ECOM)
+  const { programadosComCepCount, programadosEcomSemCepCount } = useMemo(() => {
+    let comCep = 0
+    let semCep = 0
     for (let i = 0; i < activeDataset.length; i++) {
       const o = activeDataset[i]
-      if (o.status_id === 2 && o.tipo_entrega_id === 3) count++
+      if (o.status_id === 2 && o.tipo_entrega_id === 3) {
+        if (String(o.cep || '').trim()) comCep++
+        else semCep++
+      }
     }
-    return count
+    return { programadosComCepCount: comCep, programadosEcomSemCepCount: semCep }
   }, [activeDataset])
 
   const isProgramadosCarteiraActive =
-    selectedStatuses.length === 1 && selectedStatuses[0] === 2 && selectedOrderType === '3'
+    selectedStatuses.length === 1 &&
+    selectedStatuses[0] === 2 &&
+    selectedOrderType === '3' &&
+    cepPresenceFilter === 'with_cep'
+
+  const isEcomSemCepActive =
+    selectedStatuses.length === 1 &&
+    selectedStatuses[0] === 2 &&
+    selectedOrderType === '3' &&
+    cepPresenceFilter === 'without_cep'
 
   const handleToggleProgramadosCarteira = () => {
     if (isProgramadosCarteiraActive) {
       setSelectedStatuses([])
       setSelectedOrderType('')
+      setCepPresenceFilter('all')
     } else {
       setSelectedStatuses([2])
       setSelectedOrderType('3')
+      setCepPresenceFilter('with_cep')
+    }
+  }
+
+  const handleToggleEcomSemCep = () => {
+    if (isEcomSemCepActive) {
+      setSelectedStatuses([])
+      setSelectedOrderType('')
+      setCepPresenceFilter('all')
+    } else {
+      setSelectedStatuses([2])
+      setSelectedOrderType('3')
+      setCepPresenceFilter('without_cep')
     }
   }
 
@@ -519,6 +553,7 @@ export const ApiPcpTab: React.FC = () => {
     setLiberationDateEnd('')
     setOrderIdsInput('')
     setQuickSearch('')
+    setCepPresenceFilter('all')
     setLiveMode(false)
     setLiveInfo(null)
     setLiveError(null)
@@ -770,7 +805,7 @@ export const ApiPcpTab: React.FC = () => {
       </div>
 
       {/* CARDS DE KPIs (DINÂMICOS SOBRE OS PEDIDOS FILTRADOS) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
         <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-2xs">
           <span className="text-[11px] font-bold text-slate-500 uppercase flex items-center gap-1">
             <Package size={13} className="text-blue-600" /> Pedidos Filtrados
@@ -799,8 +834,8 @@ export const ApiPcpTab: React.FC = () => {
           onClick={handleToggleProgramadosCarteira}
           title={
             isProgramadosCarteiraActive
-              ? 'Clique para remover o filtro de Programados em Carteira'
-              : 'Clique para filtrar somente pedidos PROGRAMADOS em 2 - Carteira'
+              ? 'Clique para remover o filtro de Programados em Carteira (com CEP)'
+              : 'Clique para filtrar somente pedidos PROGRAMADOS em 2 - Carteira COM CEP'
           }
           className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
             isProgramadosCarteiraActive
@@ -819,10 +854,42 @@ export const ApiPcpTab: React.FC = () => {
             )}
           </div>
           <p className="text-xl font-black text-sky-700 mt-1 tabular-nums">
-            {programadosCarteiraCount.toLocaleString('pt-BR')}
+            {programadosComCepCount.toLocaleString('pt-BR')}
           </p>
           <span className="text-[10px] text-slate-500">
-            {isProgramadosCarteiraActive ? 'Clique para limpar' : 'Programado · 2 - Carteira'}
+            {isProgramadosCarteiraActive ? 'Clique para limpar' : 'Com CEP · 2 - Carteira'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleToggleEcomSemCep}
+          title={
+            isEcomSemCepActive
+              ? 'Clique para remover o filtro ECOM (Programados sem CEP)'
+              : 'Clique para filtrar somente pedidos PROGRAMADOS em 2 - Carteira SEM CEP (ECOM)'
+          }
+          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+            isEcomSemCepActive
+              ? 'bg-orange-50 border-orange-500 ring-2 ring-orange-400/50 shadow-sm'
+              : 'bg-white border-slate-200 hover:border-orange-400 hover:bg-orange-50/40 shadow-2xs'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] font-bold text-orange-700 uppercase flex items-center gap-1 truncate">
+              <Zap size={13} className="text-orange-600 shrink-0" /> ECOM
+            </span>
+            {isEcomSemCepActive && (
+              <span className="px-1.5 py-0.5 rounded bg-orange-600 text-white text-[9px] font-bold uppercase shrink-0">
+                Ativo
+              </span>
+            )}
+          </div>
+          <p className="text-xl font-black text-orange-700 mt-1 tabular-nums">
+            {programadosEcomSemCepCount.toLocaleString('pt-BR')}
+          </p>
+          <span className="text-[10px] text-slate-500">
+            {isEcomSemCepActive ? 'Clique para limpar' : 'Sem CEP · 2 - Carteira'}
           </span>
         </button>
 
