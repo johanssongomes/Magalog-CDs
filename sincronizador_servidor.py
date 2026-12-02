@@ -24,6 +24,25 @@ import requests
 
 urllib3.disable_warnings()
 
+def _disable_windows_quick_edit():
+    """Desativa o Modo QuickEdit do console Windows para evitar que um clique na janela pause o sincronizador."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        h_stdin = kernel32.GetStdHandle(-10)  # STD_INPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if kernel32.GetConsoleMode(h_stdin, ctypes.byref(mode)):
+            ENABLE_QUICK_EDIT_MODE = 0x0040
+            ENABLE_EXTENDED_FLAGS = 0x0080
+            new_mode = (mode.value & ~ENABLE_QUICK_EDIT_MODE) | ENABLE_EXTENDED_FLAGS
+            kernel32.SetConsoleMode(h_stdin, new_mode)
+    except Exception:
+        pass
+
+_disable_windows_quick_edit()
+
 BASE_DIR = Path(__file__).resolve().parent
 STATUS_FILE = BASE_DIR / "sync_pcp_status.json"
 CACHE_JSON_FILE = BASE_DIR / "pcp_planning_summary.json"
