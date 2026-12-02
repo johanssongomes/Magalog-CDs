@@ -1395,15 +1395,15 @@ export const PcpJsMartinsPage: React.FC = () => {
   // Ordenação da Visão 2 (Cruzamento Dt. Pedido x Prev. Entrega)
   type DateSortKey = 'dtPedido' | 'prevEntrega' | 'carteiraPedidos' | 'carteiraQtd' | 'carteiraCub' | 'processoPedidos' | 'processoQtd' | 'processoCub' | 'totalPedidos' | 'totalQtd' | 'totalCub'
   const [dateSortKey, setDateSortKey] = useState<DateSortKey>('dtPedido')
-  const [dateSortAsc, setDateSortAsc] = useState<boolean>(true)
+  const [dateSortAsc, setDateSortAsc] = useState<boolean>(false)
 
   const handleDateSort = (key: DateSortKey) => {
     if (dateSortKey === key) {
       setDateSortAsc(prev => !prev)
     } else {
       setDateSortKey(key)
-      // Datas padrão asc (cronológico), valores numéricos padrão desc
-      setDateSortAsc(key === 'dtPedido' || key === 'prevEntrega')
+      // Prev. Entrega padrão asc (menor -> maior); Dt. Pedido e valores numéricos padrão desc (maior -> menor)
+      setDateSortAsc(key === 'prevEntrega')
     }
   }
 
@@ -5570,6 +5570,15 @@ export const PcpJsMartinsPage: React.FC = () => {
           }))
 
           itens.sort((a, b) => {
+            // Quando ordenando pela coluna principal do agrupamento, mantém os filhos em ordem natural:
+            // - Modo Dt. Pedido -> filhos (Prev. Entrega) sempre da menor data para a maior
+            // - Modo Prev. Entrega -> filhos (Dt. Pedido) da maior data para a menor
+            if (effectiveDateSortKey === 'dtPedido' && !isGroupByPrev) {
+              return a.dateTimestamp - b.dateTimestamp
+            }
+            if (effectiveDateSortKey === 'prevEntrega' && isGroupByPrev) {
+              return b.dateTimestamp - a.dateTimestamp
+            }
             let diff = 0
             switch (effectiveDateSortKey) {
               case 'dtPedido':
@@ -8550,6 +8559,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                             onClick={() => {
                               setDateGroupMode('dtPedido')
                               setDateSortKey('dtPedido')
+                              setDateSortAsc(false)
                               setCollapsedDates(new Set())
                             }}
                             title="Agrupar por Data do Pedido"
@@ -8566,6 +8576,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                             onClick={() => {
                               setDateGroupMode('prevEntrega')
                               setDateSortKey('prevEntrega')
+                              setDateSortAsc(true)
                               setCollapsedDates(new Set())
                             }}
                             title="Agrupar por Previsão de Entrega"
@@ -8617,6 +8628,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                     const next = dateGroupMode === 'dtPedido' ? 'prevEntrega' : 'dtPedido'
                                     setDateGroupMode(next)
                                     setDateSortKey(next)
+                                    setDateSortAsc(next === 'prevEntrega')
                                     setCollapsedDates(new Set())
                                   }}
                                   title={`Clique para alternar agrupamento (atualmente: ${dateGroupMode === 'dtPedido' ? 'Dt. Pedido' : 'Prev. Entrega'})`}
