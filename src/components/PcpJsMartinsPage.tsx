@@ -1377,10 +1377,10 @@ export const PcpJsMartinsPage: React.FC = () => {
     })
   }
 
-  // Estado para recolher/expandir datas na Visão 2 do painel lateral (agrupado por DT. PEDIDO ou PREV. ENTREGA)
-  const [collapsedDates, setCollapsedDates] = useState<Set<string>>(new Set())
+  // Estado para expandir/recolher datas na Visão 2 do painel lateral (por padrão todas começam recolhidas)
+  const [expandedDates, setExpandedDates] = useState<Set<string>>(new Set())
   const toggleCollapseDate = (dateKey: string) => {
-    setCollapsedDates(prev => {
+    setExpandedDates(prev => {
       const next = new Set(prev)
       if (next.has(dateKey)) next.delete(dateKey)
       else next.add(dateKey)
@@ -8560,7 +8560,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                               setDateGroupMode('dtPedido')
                               setDateSortKey('dtPedido')
                               setDateSortAsc(false)
-                              setCollapsedDates(new Set())
+                              setExpandedDates(new Set())
                             }}
                             title="Agrupar por Data do Pedido"
                             className={`px-2 py-0.5 text-[9.5px] font-bold rounded transition-all cursor-pointer ${
@@ -8577,7 +8577,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                               setDateGroupMode('prevEntrega')
                               setDateSortKey('prevEntrega')
                               setDateSortAsc(true)
-                              setCollapsedDates(new Set())
+                              setExpandedDates(new Set())
                             }}
                             title="Agrupar por Previsão de Entrega"
                             className={`px-2 py-0.5 text-[9.5px] font-bold rounded transition-all cursor-pointer ${
@@ -8594,7 +8594,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                         <div className="flex items-center bg-[#072440] p-0.5 rounded-lg border border-sky-400/25">
                           <button
                             type="button"
-                            onClick={() => setCollapsedDates(new Set())}
+                            onClick={() => setExpandedDates(new Set(sortedDateGroups.map(d => d.dateStr)))}
                             title="Expandir todas as datas"
                             className="px-2 py-0.5 text-[9.5px] font-bold text-sky-200/90 hover:text-white hover:bg-white/10 rounded transition-all cursor-pointer"
                           >
@@ -8602,7 +8602,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                           </button>
                           <button
                             type="button"
-                            onClick={() => setCollapsedDates(new Set(sortedDateGroups.map(d => d.dateStr)))}
+                            onClick={() => setExpandedDates(new Set())}
                             title="Recolher todas as datas"
                             className="px-2 py-0.5 text-[9.5px] font-bold text-sky-200/90 hover:text-white hover:bg-white/10 rounded transition-all cursor-pointer"
                           >
@@ -8629,7 +8629,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                     setDateGroupMode(next)
                                     setDateSortKey(next)
                                     setDateSortAsc(next === 'prevEntrega')
-                                    setCollapsedDates(new Set())
+                                    setExpandedDates(new Set())
                                   }}
                                   title={`Clique para alternar agrupamento (atualmente: ${dateGroupMode === 'dtPedido' ? 'Dt. Pedido' : 'Prev. Entrega'})`}
                                   className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500/35 text-sky-200 hover:text-white border border-sky-400/30 text-[8px] font-bold tracking-normal transition-all cursor-pointer normal-case shadow-2xs"
@@ -8819,7 +8819,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                             </tr>
                           ) : (
                             filteredDateGroups.map(group => {
-                              const isCollapsed = collapsedDates.has(group.dateStr)
+                              const isCollapsed = !expandedDates.has(group.dateStr)
                               return (
                                 <React.Fragment key={group.dateStr}>
                                   {/* Linha Grupo Principal (Nível 1) */}
