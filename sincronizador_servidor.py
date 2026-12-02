@@ -18,11 +18,19 @@ import time
 import base64
 import datetime
 import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 import urllib3
 import requests
+from requests.adapters import HTTPAdapter
 
 urllib3.disable_warnings()
+
+# Sessão HTTP compartilhada com Keep-Alive e pool de conexões para o Supabase
+SUPA_HTTP = requests.Session()
+_supa_adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
+SUPA_HTTP.mount("https://", _supa_adapter)
+SUPA_HTTP.mount("http://", _supa_adapter)
 
 def _disable_windows_quick_edit():
     """Desativa o Modo QuickEdit do console Windows para evitar que um clique na janela pause o sincronizador."""
@@ -387,12 +395,18 @@ def sync_carteira():
         })
 
         print("[ORACLE] Executando consulta da Carteira...")
+        t_oracle = time.time()
         cursor = conn.cursor()
+        try:
+            cursor.arraysize = 5000
+        except Exception:
+            pass
         cursor.execute(ORACLE_QUERY)
         col_names = [d[0] for d in cursor.description]
         rows = cursor.fetchall()
         total_rows = len(rows)
-        print(f"[ORACLE] Total de pedidos/itens retornados: {total_rows:,} registros.")
+        t_oracle_elapsed = round(time.time() - t_oracle, 1)
+        print(f"[ORACLE] Total de pedidos/itens retornados: {total_rows:,} registros em {t_oracle_elapsed}s.")
 
         if total_rows == 0:
             print("[AVISO] Nenhum registro retornado da consulta.")
@@ -414,31 +428,37 @@ def sync_carteira():
         })
 
         # Limpa dados antigos da filial 994
+        t_del = time.time()
         del_headers = {
             "apikey": SUPABASE_KEY,
             "Authorization": f"Bearer {SUPABASE_KEY}"
         }
-        del_res = requests.delete(
+        del_res = SUPA_HTTP.delete(
             f"{SUPABASE_URL}/rest/v1/pcp_js_martins?filorig=eq.994",
             headers=del_headers,
             verify=False,
-            timeout=30
+            timeout=45
         )
         if del_res.status_code not in (200, 204):
             print(f"[SUPABASE WARNING] Limpeza retornou status {del_res.status_code}")
+        print(f"[SUPABASE] Limpeza concluída em {round(time.time() - t_del, 1)}s.")
 
         write_status({
             "status": "running",
             "step": "uploading",
             "progress": 60,
             "total_found": total_rows,
-            "message": f"Gravando {total_rows:,} registros em lotes no Supabase..."
+            "message": f"Gravando {total_rows:,} registros em paralelo no Supabase..."
         })
 
-        batch_size = 200
+        t_up = time.time()
+        batch_size = 500
         serialized = [serialize_row(col_names, r) for r in rows]
-        inserted_total = 0
-        total_batches = (total_rows + batch_size - 1) // batch_size
+        batches = [
+            (i // batch_size + 1, serialized[i : i + batch_size])
+            for i in range(0, total_rows, batch_size)
+        ]
+        total_batches = len(batches)
 
         headers = {
             "apikey": SUPABASE_KEY,
@@ -447,34 +467,53 @@ def sync_carteira():
             "Prefer": "return=minimal"
         }
 
-        for i in range(0, total_rows, batch_size):
-            batch = serialized[i : i + batch_size]
-            b_idx = i // batch_size + 1
-            res = requests.post(
-                f"{SUPABASE_URL}/rest/v1/pcp_js_martins",
-                headers=headers,
-                json=batch,
-                verify=False,
-                timeout=45
-            )
-            if res.status_code not in (200, 201):
-                raise RuntimeError(f"Erro ao inserir lote {b_idx}: {res.status_code} - {res.text}")
+        def _upload_batch(b_idx, batch):
+            last_err = None
+            for attempt in range(3):
+                try:
+                    res = SUPA_HTTP.post(
+                        f"{SUPABASE_URL}/rest/v1/pcp_js_martins",
+                        headers=headers,
+                        json=batch,
+                        verify=False,
+                        timeout=45
+                    )
+                    if res.status_code in (200, 201):
+                        return b_idx, len(batch)
+                    last_err = f"{res.status_code} - {res.text[:200]}"
+                except Exception as e:
+                    last_err = str(e)
+                time.sleep(1.0 * (attempt + 1))
+            raise RuntimeError(f"Erro ao inserir lote {b_idx}: {last_err}")
 
-            inserted_total += len(batch)
-            pct = 60 + int((inserted_total / total_rows) * 35)
-            write_status({
-                "status": "running",
-                "step": "uploading",
-                "progress": pct,
-                "current_batch": b_idx,
-                "total_batches": total_batches,
-                "inserted": inserted_total,
-                "total": total_rows,
-                "message": f"Gravando lote {b_idx}/{total_batches} ({inserted_total:,}/{total_rows:,})..."
-            })
+        inserted_total = 0
+        completed_batches = 0
+        last_status_ts = 0.0
 
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            futs = [pool.submit(_upload_batch, b_idx, batch) for b_idx, batch in batches]
+            for fut in as_completed(futs):
+                _, batch_len = fut.result()
+                inserted_total += batch_len
+                completed_batches += 1
+                now_ts = time.time()
+                if completed_batches == total_batches or (now_ts - last_status_ts) >= 1.5:
+                    last_status_ts = now_ts
+                    pct = 60 + int((inserted_total / total_rows) * 35)
+                    write_status({
+                        "status": "running",
+                        "step": "uploading",
+                        "progress": pct,
+                        "current_batch": completed_batches,
+                        "total_batches": total_batches,
+                        "inserted": inserted_total,
+                        "total": total_rows,
+                        "message": f"Gravando lote {completed_batches}/{total_batches} ({inserted_total:,}/{total_rows:,})..."
+                    })
+
+        t_up_elapsed = round(time.time() - t_up, 1)
         elapsed = round(time.time() - start_time, 1)
-        success_msg = f"Carteira atualizada com sucesso! {inserted_total:,} itens sincronizados em {elapsed}s."
+        success_msg = f"Carteira atualizada com sucesso! {inserted_total:,} itens sincronizados em {elapsed}s (Oracle {t_oracle_elapsed}s · Upload {t_up_elapsed}s)."
         print(f"\n[SUCESSO] {success_msg}\n")
 
         write_status({
