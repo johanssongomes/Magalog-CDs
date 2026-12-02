@@ -1235,7 +1235,9 @@ active_syncs = {
     "pcp": False,
     "supply": False,
     "estoque": False,
-    "gchat": False
+    "gchat": False,
+    "api_pcp": False,
+    "api_pcp_query": False
 }
 
 def _import_gchat_module():
@@ -1244,6 +1246,82 @@ def _import_gchat_module():
         sys.path.insert(0, scripts_dir)
     import enviar_painel_gchat
     return enviar_painel_gchat
+
+def _import_api_pcp_module():
+    scripts_dir = str(BASE_DIR / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import sync_pcp_api
+    return sync_pcp_api
+
+def get_supabase_api_pcp_command():
+    try:
+        url = f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.pcp_api_sync_command&select=value"
+        res = requests.get(url, headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"}, verify=False, timeout=8)
+        if res.status_code == 200:
+            data = res.json()
+            if data and "value" in data[0]:
+                val = data[0]["value"]
+                return json.loads(val) if isinstance(val, str) else val
+    except Exception:
+        pass
+    return None
+
+def get_supabase_api_pcp_query_command():
+    try:
+        url = f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.pcp_api_query_command&select=value"
+        res = requests.get(url, headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"}, verify=False, timeout=8)
+        if res.status_code == 200:
+            data = res.json()
+            if data and "value" in data[0]:
+                val = data[0]["value"]
+                return json.loads(val) if isinstance(val, str) else val
+    except Exception:
+        pass
+    return None
+
+def write_api_pcp_query_result(data):
+    try:
+        url = f"{SUPABASE_URL}/rest/v1/performance_metrics?on_conflict=cell_key"
+        headers = {
+            "apikey": SUPABASE_KEY,
+            "Authorization": f"Bearer {SUPABASE_KEY}",
+            "Content-Type": "application/json",
+            "Prefer": "resolution=merge-duplicates"
+        }
+        payload = {
+            "cell_key": "pcp_api_query_result",
+            "value": json.dumps(data, ensure_ascii=False),
+            "updated_at": datetime.datetime.now().isoformat()
+        }
+        requests.post(url, headers=headers, json=payload, verify=False, timeout=20)
+    except Exception as e:
+        print(f"[API PCP QUERY AVISO] {e}")
+
+def _run_api_pcp_sync_thread(days=90, force=False):
+    active_syncs["api_pcp"] = True
+    try:
+        mod = _import_api_pcp_module()
+        mod.sync_pcp_api_orders(days=int(days or 90), force=bool(force))
+    except Exception as e:
+        print(f"[API PCP SYNC ERRO] {e}")
+    finally:
+        active_syncs["api_pcp"] = False
+
+def _run_api_pcp_query_thread(cmd_payload):
+    active_syncs["api_pcp_query"] = True
+    req_id = (cmd_payload or {}).get("request_id", "")
+    try:
+        mod = _import_api_pcp_module()
+        res = mod.run_live_query((cmd_payload or {}).get("filters") or {})
+        res["request_id"] = req_id
+        res["status"] = "completed"
+        write_api_pcp_query_result(res)
+    except Exception as e:
+        print(f"[API PCP QUERY ERRO] {e}")
+        write_api_pcp_query_result({"request_id": req_id, "status": "error", "error": str(e), "records": []})
+    finally:
+        active_syncs["api_pcp_query"] = False
 
 def get_supabase_gchat_command():
     try:
@@ -1341,6 +1419,7 @@ def sentinel_loop():
     print("  [PCP]     'Atualizar Carteira' -> canal pcp_sync_command")
     print("  [SUPPLY]  'Atualizar Supply'   -> canal supply_sync_command")
     print("  [ESTOQUE] 'Atualizar Estoque'  -> canal estoque_sync_command")
+    print("  [API_PCP] 'Sincronizar API'    -> canais pcp_api_sync_command + pcp_api_query_command")
     print("  [GCHAT]   'Envio & Horários'   -> canal pcp_gchat_send_command + pcp_gchat_config")
     print("Consultas rodam em paralelo! Mantenha esta janela minimizada.")
     print("Pressione Ctrl+C para encerrar quando quiser.")
@@ -1375,6 +1454,8 @@ def sentinel_loop():
     last_supply_time = ""
     last_estoque_time = ""
     last_gchat_time = ""
+    last_api_pcp_time = ""
+    last_api_pcp_query_id = ""
     last_gchat_schedule_check = 0.0
     sent_schedule_slots = set()
     weekday_map = ["SEG", "TER", "QUA", "QUI", "SEX", "SAB", "DOM"]
@@ -1419,6 +1500,38 @@ def sentinel_loop():
                         threading.Thread(target=_run_estoque_thread, daemon=True).start()
                     else:
                         print(f"\n[ESTOQUE] Sincronização do Estoque WIS já em andamento. Aguardando...")
+
+            # --- Canal API PCP (Sincronização 90d via Site) ---
+            api_pcp_cmd = get_supabase_api_pcp_command()
+            if api_pcp_cmd and isinstance(api_pcp_cmd, dict):
+                ap_status = api_pcp_cmd.get("status")
+                ap_req_time = api_pcp_cmd.get("requested_at", "")
+                if ap_status == "requested" and ap_req_time != last_api_pcp_time:
+                    last_api_pcp_time = ap_req_time
+                    if not active_syncs["api_pcp"]:
+                        days_arg = api_pcp_cmd.get("days", 90)
+                        force_arg = api_pcp_cmd.get("force", False)
+                        print(f"\n[API PCP] Sinal detectado do site às {ap_req_time} (days={days_arg}, force={force_arg}). Iniciando sync...")
+                        threading.Thread(
+                            target=_run_api_pcp_sync_thread,
+                            args=(days_arg, force_arg),
+                            daemon=True
+                        ).start()
+
+            # --- Canal API PCP (Consulta ao Vivo por IDs/Filtros via Site) ---
+            api_q_cmd = get_supabase_api_pcp_query_command()
+            if api_q_cmd and isinstance(api_q_cmd, dict):
+                aq_status = api_q_cmd.get("status")
+                aq_id = api_q_cmd.get("request_id", "")
+                if aq_status == "requested" and aq_id and aq_id != last_api_pcp_query_id:
+                    last_api_pcp_query_id = aq_id
+                    if not active_syncs["api_pcp_query"]:
+                        print(f"\n[API PCP LIVE] Consulta ao vivo {aq_id} recebida do site. Executando...")
+                        threading.Thread(
+                            target=_run_api_pcp_query_thread,
+                            args=(api_q_cmd,),
+                            daemon=True
+                        ).start()
 
             # --- Canal GChat (Envio Manual via Site) ---
             gchat_cmd = get_supabase_gchat_command()

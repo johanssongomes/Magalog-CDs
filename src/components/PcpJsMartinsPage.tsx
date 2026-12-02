@@ -96,6 +96,7 @@ import {
   CEP_RANGES_CONTA_FRETE,
   findCepInRange
 } from '../data/pcp_cep_ranges_params'
+import { ApiPcpTab } from './ApiPcpTab'
 
 // Mapeamento oficial da coluna STATUS para a descrição da Operação
 export const STATUS_PEDIDO_MAP: Record<string, string> = {
@@ -680,10 +681,10 @@ const MultiSelectDropdown: React.FC<MultiSelectDropdownProps> = ({
 }
 
 export const PcpJsMartinsPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'planejamento' | 'programacao' | 'controle' | 'cadastros'>(() => {
+  const [activeTab, setActiveTab] = useState<'planejamento' | 'programacao' | 'controle' | 'cadastros' | 'api_pcp'>(() => {
     try {
       const saved = localStorage.getItem('magalog_pcp_active_tab')
-      if (saved && ['planejamento', 'programacao', 'controle', 'cadastros'].includes(saved)) {
+      if (saved && ['planejamento', 'programacao', 'controle', 'cadastros', 'api_pcp'].includes(saved)) {
         return saved as any
       }
     } catch { }
@@ -2834,6 +2835,12 @@ export const PcpJsMartinsPage: React.FC = () => {
       label: 'Cadastros Auxiliares',
       subtitle: 'Parâmetros de De-Para (Modalidade, Linhas e Regras de Negócio)',
       icon: <Settings2 size={15} />
+    },
+    {
+      id: 'api_pcp',
+      label: 'API PCP',
+      subtitle: 'Revisão de Pedidos (18 Colunas · Últimos 90 dias + Consulta ao Vivo)',
+      icon: <Zap size={15} />
     }
   ] as const
 
@@ -11242,6 +11249,13 @@ export const PcpJsMartinsPage: React.FC = () => {
 
       {/* ------------------------------------------------------------------ */}
       {/* ABA 2: PROGRAMAÇÃO (EM CONSTRUÇÃO)                                 */}
+      {/* ------------------------------------------------------------------ */}
+      {/* ABA 5: API PCP (REVISÃO DE PEDIDOS — 18 COLUNAS + 90 DIAS + LIVE)  */}
+      {/* ------------------------------------------------------------------ */}
+      {activeTab === 'api_pcp' && (
+        <ApiPcpTab />
+      )}
+
       {/* ------------------------------------------------------------------ */}
       {activeTab === 'programacao' && (
         <div className="bg-white rounded-2xl border border-slate-200 p-8 sm:p-12 shadow-2xs flex flex-col items-center justify-center text-center space-y-6 min-h-[460px]">

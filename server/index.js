@@ -6,7 +6,7 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 import { createClient } from '@supabase/supabase-js'
 import { DatabaseSync } from 'node:sqlite'
-import { exec } from 'child_process'
+import { exec, execFile, spawn } from 'child_process'
 
 dotenv.config()
 
@@ -1142,6 +1142,49 @@ app.post('/api/gchat/send', async (req, res) => {
   } catch (err) {
     console.error('Erro /api/gchat/send:', err)
     return res.status(500).json({ error: err?.message || 'Erro interno ao enviar para o GChat.' })
+  }
+})
+
+// Consulta ao vivo na API PCP Magalu (executa scripts/sync_pcp_api.py --live-query localmente)
+app.post('/api/pcp-api/live-query', (req, res) => {
+  const filters = req.body || {}
+  const scriptPath = path.join(__dirname, '../scripts/sync_pcp_api.py')
+  execFile(
+    'python',
+    [scriptPath, '--live-query', JSON.stringify(filters)],
+    { cwd: path.join(__dirname, '..'), maxBuffer: 25 * 1024 * 1024, timeout: 90000 },
+    (err, stdout, stderr) => {
+      if (err) {
+        console.error('Erro /api/pcp-api/live-query:', stderr || err.message)
+        return res.status(500).json({ success: false, error: stderr || err.message })
+      }
+      try {
+        const parsed = JSON.parse(stdout.trim())
+        return res.json(parsed)
+      } catch (e) {
+        return res.status(500).json({ success: false, error: 'Resposta inválida do script Python', raw: stdout.slice(0, 500) })
+      }
+    }
+  )
+})
+
+// Dispara sincronização em segundo plano da API PCP Magalu -> Supabase Storage
+app.post('/api/pcp-api/sync', (req, res) => {
+  const days = Number(req.body?.days || 90)
+  const force = Boolean(req.body?.force)
+  const scriptPath = path.join(__dirname, '../scripts/sync_pcp_api.py')
+  const args = [scriptPath, '--days', String(days)]
+  if (force) args.push('--force')
+  try {
+    const child = spawn('python', args, {
+      cwd: path.join(__dirname, '..'),
+      detached: true,
+      stdio: 'ignore'
+    })
+    child.unref()
+    return res.json({ success: true, message: `Sincronização API PCP (${days} dias) iniciada em segundo plano.` })
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err?.message || 'Erro ao iniciar sincronização.' })
   }
 })
 

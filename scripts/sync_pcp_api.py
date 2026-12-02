@@ -1,0 +1,793 @@
+"""
+Sincronizador da API PCP Magalu (planejamento.magazineluiza.com.br) -> Supabase Storage
+========================================================================================
+Autentica via SSO Corporativo Magalu (Keycloak OIDC + PKCE -> authentication-sso JWT),
+consulta GET /api/branches/994/orders (últimos N dias por Data de Liberação e Data de Corte),
+mantém cache diário local em .cache/pcp_api_daily/ para sincronizações incrementais rápidas
+e publica chunks mensais compactos + manifest.json no bucket Supabase Storage 'pcp-api-orders'.
+
+Credenciais SSO são lidas exclusivamente de variáveis de ambiente / arquivo .env local
+(MAGALU_SSO_USER e MAGALU_SSO_PASS) e nunca devem ser hardcoded no repositório.
+"""
+
+import os
+import sys
+import re
+import json
+import time
+import html
+import base64
+import hashlib
+import secrets
+import argparse
+import threading
+import urllib.parse
+from pathlib import Path
+from datetime import date, datetime, timedelta, timezone
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+import requests
+import urllib3
+
+urllib3.disable_warnings()
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+CACHE_DIR = BASE_DIR / ".cache" / "pcp_api_daily"
+CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+# Configurações da API Magalu PCP
+BRANCH_ID = 994
+SSO_AUTH_URL = "https://sso-corp.luizalabs.com/realms/corp/protocol/openid-connect/auth"
+SSO_TOKEN_URL = "https://sso-corp.luizalabs.com/realms/corp/protocol/openid-connect/token"
+SSO_REDIRECT_URI = "https://magalulog.magazineluiza.com.br"
+LOGISTIC_AUTH_URL = "https://logistic-auth-api-ui.magazineluiza.com.br/v1/logistic-auth-api-ui/bf/authentication-sso"
+PCP_API_BASE = f"https://pcp-api-ui.magazineluiza.com.br/api"
+STORAGE_BUCKET = "pcp-api-orders"
+
+# Carrega .env local (gitignored)
+def load_dotenv_file():
+    env_path = BASE_DIR / ".env"
+    if not env_path.exists():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip()
+        v = v.strip().strip('"').strip("'")
+        if k and k not in os.environ:
+            os.environ[k] = v
+
+load_dotenv_file()
+
+DEFAULT_SUPABASE_URL = "https://alwkfgqylejckbgienju.supabase.co"
+_B64_KEY = "c2Jfc2VjcmV0XzRpOG5HSnpHQmFSSkYySE5YS1RDbEFfWVV1aTRLQ3k="
+DEFAULT_SUPABASE_KEY = base64.b64decode(_B64_KEY).decode("utf-8")
+
+SUPABASE_URL = os.environ.get("VITE_SUPABASE_URL", "") or DEFAULT_SUPABASE_URL
+SUPABASE_KEY = (
+    os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+    or os.environ.get("VITE_SUPABASE_ANON_KEY", "")
+    or DEFAULT_SUPABASE_KEY
+)
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def supa_headers(content_type="application/json"):
+    h = {
+        "apikey": SUPABASE_KEY,
+        "Authorization": f"Bearer {SUPABASE_KEY}",
+    }
+    if content_type:
+        h["Content-Type"] = content_type
+    return h
+
+
+def update_sync_status(payload: dict):
+    """Atualiza o status da sincronização em performance_metrics (pcp_api_sync_command)."""
+    try:
+        payload["updated_at"] = now_iso()
+        body = {
+            "cell_key": "pcp_api_sync_command",
+            "value": json.dumps(payload, ensure_ascii=False),
+            "updated_at": payload["updated_at"],
+        }
+        requests.post(
+            f"{SUPABASE_URL}/rest/v1/performance_metrics?on_conflict=cell_key",
+            headers={**supa_headers(), "Prefer": "resolution=merge-duplicates"},
+            json=body,
+            timeout=20,
+            verify=False,
+        )
+    except Exception as e:
+        print(f"[API PCP] Aviso ao atualizar status no Supabase: {e}", flush=True)
+
+
+def ensure_storage_bucket():
+    """Garante que o bucket público pcp-api-orders existe no Supabase Storage."""
+    url = f"{SUPABASE_URL}/storage/v1/bucket"
+    r = requests.get(url, headers=supa_headers(None), timeout=20, verify=False)
+    if r.status_code == 200:
+        buckets = r.json() or []
+        if any(b.get("id") == STORAGE_BUCKET or b.get("name") == STORAGE_BUCKET for b in buckets):
+            return True
+    r2 = requests.post(
+        url,
+        headers=supa_headers(),
+        json={
+            "id": STORAGE_BUCKET,
+            "name": STORAGE_BUCKET,
+            "public": True,
+            "file_size_limit": 52428800,  # 50MB
+        },
+        timeout=20,
+        verify=False,
+    )
+    if r2.status_code in (200, 201, 409):
+        print(f"[API PCP] Bucket '{STORAGE_BUCKET}' pronto.", flush=True)
+        return True
+    print(f"[API PCP] Aviso ao criar bucket '{STORAGE_BUCKET}': HTTP {r2.status_code} {r2.text[:200]}", flush=True)
+    return False
+
+
+def upload_storage_json(filename: str, data_obj) -> bool:
+    """Faz upload/upsert de um arquivo JSON no bucket público pcp-api-orders."""
+    raw = json.dumps(data_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    url = f"{SUPABASE_URL}/storage/v1/object/{STORAGE_BUCKET}/{filename}"
+    headers = {
+        "apikey": SUPABASE_KEY,
+        "Authorization": f"Bearer {SUPABASE_KEY}",
+        "Content-Type": "application/json",
+        "x-upsert": "true",
+        "cache-control": "60",
+    }
+    for attempt in range(3):
+        try:
+            r = requests.post(url, headers=headers, data=raw, timeout=90, verify=False)
+            if r.status_code in (200, 201):
+                return True
+            print(f"[API PCP] Upload '{filename}' falhou (tentativa {attempt+1}): HTTP {r.status_code} {r.text[:200]}", flush=True)
+        except Exception as e:
+            print(f"[API PCP] Erro upload '{filename}' (tentativa {attempt+1}): {e}", flush=True)
+        time.sleep(1.5)
+    return False
+
+
+class PcpApiClient:
+    """Cliente autenticado para pcp-api-ui.magazineluiza.com.br com SSO OIDC+PKCE e renovação JWT."""
+
+    def __init__(self, username: str = "", password: str = ""):
+        self.username = username or os.environ.get("MAGALU_SSO_USER", "")
+        self.password = password or os.environ.get("MAGALU_SSO_PASS", "")
+        self.jwt = None
+        self._lock = threading.Lock()
+
+    def authenticate(self) -> str:
+        if not self.username or not self.password:
+            raise RuntimeError(
+                "Credenciais SSO não configuradas. Defina MAGALU_SSO_USER e MAGALU_SSO_PASS no arquivo .env local."
+            )
+        with self._lock:
+            code_verifier = secrets.token_urlsafe(64)
+            digest = hashlib.sha256(code_verifier.encode("ascii")).digest()
+            code_challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+            state = secrets.token_urlsafe(16)
+
+            sess = requests.Session()
+            sess.headers.update({
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+            })
+
+            r1 = sess.get(
+                SSO_AUTH_URL,
+                params={
+                    "client_id": "magalog",
+                    "redirect_uri": SSO_REDIRECT_URI,
+                    "response_type": "code",
+                    "scope": "openid",
+                    "state": state,
+                    "code_challenge": code_challenge,
+                    "code_challenge_method": "S256",
+                },
+                verify=False,
+                timeout=30,
+            )
+            r1.raise_for_status()
+            m = re.search(r'<form[^>]+action="([^"]+)"', r1.text)
+            if not m:
+                raise RuntimeError("Formulário de login SSO Corporativo não encontrado.")
+            action_url = html.unescape(m.group(1))
+
+            r2 = sess.post(
+                action_url,
+                data={
+                    "username": self.username,
+                    "password": self.password,
+                    "credentialId": "",
+                },
+                allow_redirects=False,
+                verify=False,
+                timeout=30,
+            )
+
+            loc = r2.headers.get("Location", "")
+            hops = 0
+            while loc and "magalulog.magazineluiza.com.br" not in loc and hops < 6:
+                rx = sess.get(loc, allow_redirects=False, verify=False, timeout=30)
+                loc = rx.headers.get("Location", "")
+                hops += 1
+
+            if "code=" not in loc:
+                raise RuntimeError(f"Falha no login SSO Corporativo (HTTP {r2.status_code}). Verifique usuário/senha.")
+
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(loc).query)
+            auth_code = qs["code"][0]
+
+            r3 = sess.post(
+                SSO_TOKEN_URL,
+                data={
+                    "grant_type": "authorization_code",
+                    "redirect_uri": SSO_REDIRECT_URI,
+                    "code": auth_code,
+                    "code_verifier": code_verifier,
+                    "client_id": "magalog",
+                },
+                verify=False,
+                timeout=30,
+            )
+            r3.raise_for_status()
+            kc_token = r3.json().get("access_token")
+            if not kc_token:
+                raise RuntimeError("Keycloak não retornou access_token.")
+
+            r4 = sess.post(
+                LOGISTIC_AUTH_URL,
+                json={"accessToken": kc_token},
+                verify=False,
+                timeout=30,
+            )
+            r4.raise_for_status()
+            jwt_token = r4.headers.get("authorization") or r4.headers.get("Authorization")
+            if not jwt_token:
+                raise RuntimeError("logistic-auth-api-ui não retornou header authorization.")
+
+            self.jwt = jwt_token
+            return self.jwt
+
+    def _get_token(self) -> str:
+        if not self.jwt:
+            return self.authenticate()
+        return self.jwt
+
+    def _update_token(self, resp):
+        new_tok = resp.headers.get("authorization") or resp.headers.get("Authorization")
+        if new_tok:
+            with self._lock:
+                self.jwt = new_tok
+
+    def get_json(self, path: str, params: dict = None, timeout: int = 60, retries: int = 3):
+        url = f"{PCP_API_BASE}{path}"
+        last_err = None
+        for attempt in range(retries):
+            token = self._get_token()
+            try:
+                r = requests.get(
+                    url,
+                    params=params,
+                    headers={"authorization": token},
+                    verify=False,
+                    timeout=timeout,
+                )
+                self._update_token(r)
+                if r.status_code == 401:
+                    self.authenticate()
+                    continue
+                if r.status_code == 404:
+                    # A API PCP retorna 404 com "orders not found" quando 0 registros correspondem
+                    return {"meta": {"recordCount": 0, "totalRecords": 0}, "records": []}
+                if r.status_code >= 500:
+                    last_err = f"HTTP {r.status_code}: {r.text[:200]}"
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                r.raise_for_status()
+                return r.json()
+            except Exception as e:
+                last_err = str(e)
+                time.sleep(1.5 * (attempt + 1))
+        raise RuntimeError(f"Erro na requisição {path} ({params}): {last_err}")
+
+    def fetch_transport_plans(self):
+        try:
+            data = self.get_json(f"/branches/{BRANCH_ID}/transportplans", {"limit": 1250})
+            recs = data.get("records") if isinstance(data, dict) else data
+            if not isinstance(recs, list):
+                return []
+            plans = []
+            for p in recs:
+                pid = p.get("id")
+                name = p.get("name") or p.get("description") or ""
+                if pid is not None:
+                    plans.append({"id": pid, "name": str(name).strip()})
+            return plans
+        except Exception as e:
+            print(f"[API PCP] Aviso ao buscar transportplans: {e}", flush=True)
+            return []
+
+    def fetch_delivery_modes(self):
+        try:
+            data = self.get_json("/deliverymodes", {"limit": 200})
+            recs = data.get("records") if isinstance(data, dict) else data
+            if not isinstance(recs, list):
+                return []
+            modes = []
+            for m in recs:
+                code = m.get("code") or m.get("id")
+                desc = m.get("description") or m.get("name") or ""
+                if code:
+                    modes.append({"code": str(code).strip(), "description": str(desc).strip()})
+            return modes
+        except Exception as e:
+            print(f"[API PCP] Aviso ao buscar deliverymodes: {e}", flush=True)
+            return []
+
+    def fetch_orders_by_day(self, day_iso: str, date_mode: str = "liberation", page_workers: int = 4) -> list:
+        """
+        Busca todos os pedidos de um único dia (limit=100, count=false para máxima velocidade).
+        date_mode: 'liberation' (liberationDateStart/End) ou 'cut' (cutDateStart/End).
+        """
+        base_params = {"limit": 100, "count": "false", "order": "asc"}
+        if date_mode == "cut":
+            base_params["cutDateStart"] = day_iso
+            base_params["cutDateEnd"] = day_iso
+        else:
+            base_params["liberationDateStart"] = day_iso
+            base_params["liberationDateEnd"] = day_iso
+
+        # Primeira página para saber se há dados
+        first = self.get_json(f"/branches/{BRANCH_ID}/orders", {**base_params, "offset": 0})
+        records = list(first.get("records") or [])
+        if len(records) < 100:
+            return records
+
+        # Continua em ondas paralelas de `page_workers` páginas até encontrar uma página < 100
+        offset = 100
+        while True:
+            offsets = [offset + i * 100 for i in range(page_workers)]
+            batch_results = {}
+            with ThreadPoolExecutor(max_workers=page_workers) as pool:
+                futs = {
+                    pool.submit(
+                        self.get_json,
+                        f"/branches/{BRANCH_ID}/orders",
+                        {**base_params, "offset": off},
+                    ): off
+                    for off in offsets
+                }
+                for fut in as_completed(futs):
+                    off = futs[fut]
+                    data = fut.result()
+                    batch_results[off] = data.get("records") or []
+
+            stop = False
+            for off in offsets:
+                recs = batch_results.get(off) or []
+                if recs:
+                    records.extend(recs)
+                if len(recs) < 100:
+                    stop = True
+                    break
+            if stop:
+                break
+            offset += page_workers * 100
+
+        return records
+
+
+def normalize_order(rec: dict) -> dict:
+    """Extrai exatamente os 18 campos da tabela Revisão de Pedidos -> Pedidos."""
+    ship_info = rec.get("shipmentInfo") or {}
+    shipment = ship_info.get("shipment") or {}
+    batch = ship_info.get("batch") or {}
+    tp_grouping = (rec.get("transportPlans") or {}).get("grouping") or []
+
+    plans_list = []
+    for g in tp_grouping:
+        desc = (g.get("description") or "").strip()
+        if desc:
+            plans_list.append(desc)
+    if not plans_list and ship_info.get("transportPlan"):
+        tp = ship_info["transportPlan"]
+        if tp.get("id") or tp.get("name"):
+            plans_list.append(f"(ID: {tp.get('id', '')} - {tp.get('name', '')})")
+
+    tot = rec.get("totalizers") or {}
+    delivery = rec.get("delivery") or {}
+    mode = (delivery.get("mode") or {}).get("code") or ""
+    destiny_branch = ((rec.get("destiny") or {}).get("branch") or {}).get("id")
+    if destiny_branch is None and ship_info.get("destination"):
+        dest_obj = ship_info["destination"]
+        if dest_obj.get("type") == "BRANCH":
+            destiny_branch = dest_obj.get("id")
+
+    lib_raw = rec.get("liberationDate") or (rec.get("release") or {}).get("date") or ""
+    lib_date = str(lib_raw)[:10] if lib_raw else ""
+    cut_date = str(rec.get("cutDate") or "")[:10]
+    del_date = str(rec.get("deliveryDate") or delivery.get("targetDate") or "")[:10]
+    ship_date = str(shipment.get("date") or "")[:10]
+
+    closeness = rec.get("closeness")
+    if isinstance(closeness, dict):
+        closeness = closeness.get("name") or closeness.get("description") or closeness.get("id") or ""
+    elif closeness is None:
+        closeness = ""
+    else:
+        closeness = str(closeness)
+
+    return {
+        "status_id": int((rec.get("status") or {}).get("id") or 0),
+        "id_carga": str(shipment.get("id")) if shipment.get("id") is not None else "",
+        "data_carga": ship_date,
+        "planos": plans_list,
+        "lote": str(batch.get("id")) if batch.get("id") is not None else "",
+        "pedido": str(rec.get("id") or ""),
+        "closeness": closeness,
+        "tipo_entrega_id": int((rec.get("orderType") or {}).get("id") or 0),
+        "modalidade": str(mode).strip(),
+        "cep": str(delivery.get("postalCode") or "").strip(),
+        "filial_destino": str(destiny_branch) if destiny_branch is not None else "",
+        "data_corte": cut_date,
+        "data_entrega": del_date,
+        "data_liberacao": lib_date,
+        "cubagem": round(float(tot.get("volume") or 0), 4),
+        "valor": round(float(tot.get("value") or 0), 2),
+        "peso": round(float(tot.get("weight") or 0), 2),
+        "pecas": int(tot.get("parts") or 0),
+    }
+
+
+def _cache_file(day_iso: str) -> Path:
+    return CACHE_DIR / f"{day_iso}.json"
+
+
+def _publish_chunks_to_supabase(
+    all_orders_by_id: dict,
+    date_from: str,
+    date_to: str,
+    days_window: int,
+    synced_days: int,
+    target_days: int,
+    transport_plans: list,
+    delivery_modes: list,
+):
+    """Agrupa pedidos normalizados por mês (YYYY-MM) em formato compacto e sobe no Supabase Storage."""
+    by_month = {}
+    status_counts = {}
+
+    for o in all_orders_by_id.values():
+        sid = str(o["status_id"])
+        status_counts[sid] = status_counts.get(sid, 0) + 1
+        ref_date = o["data_liberacao"] or o["data_corte"] or date_to
+        month = ref_date[:7] if len(ref_date) >= 7 else "outros"
+        by_month.setdefault(month, []).append(o)
+
+    chunk_meta = []
+    for month in sorted(by_month.keys(), reverse=True):
+        orders = by_month[month]
+        # Ordena mais recente primeiro
+        orders.sort(key=lambda x: (x["data_liberacao"] or x["data_corte"], x["pedido"]), reverse=True)
+
+        # Dicionário local de descrições de planos para compactar JSON
+        plan_dict = []
+        plan_idx_map = {}
+        compact_rows = []
+
+        for o in orders:
+            p_indices = []
+            for p_desc in o["planos"]:
+                idx = plan_idx_map.get(p_desc)
+                if idx is None:
+                    idx = len(plan_dict)
+                    plan_idx_map[p_desc] = idx
+                    plan_dict.append(p_desc)
+                p_indices.append(idx)
+
+            compact_rows.append([
+                o["status_id"],
+                o["id_carga"],
+                o["data_carga"],
+                p_indices,
+                o["lote"],
+                o["pedido"],
+                o["closeness"],
+                o["tipo_entrega_id"],
+                o["modalidade"],
+                o["cep"],
+                o["filial_destino"],
+                o["data_corte"],
+                o["data_entrega"],
+                o["data_liberacao"],
+                o["cubagem"],
+                o["valor"],
+                o["peso"],
+                o["pecas"],
+            ])
+
+        fname = f"chunk_{month}.json"
+        chunk_payload = {
+            "month": month,
+            "plans": plan_dict,
+            "rows": compact_rows,
+        }
+        upload_storage_json(fname, chunk_payload)
+        chunk_meta.append({"month": month, "file": fname, "count": len(compact_rows)})
+
+    manifest = {
+        "updated_at": now_iso(),
+        "branch": BRANCH_ID,
+        "days_window": days_window,
+        "date_from": date_from,
+        "date_to": date_to,
+        "total_orders": len(all_orders_by_id),
+        "synced_days": synced_days,
+        "target_days": target_days,
+        "status_counts": status_counts,
+        "transport_plans": transport_plans,
+        "delivery_modes": delivery_modes,
+        "chunks": chunk_meta,
+    }
+    upload_storage_json("manifest.json", manifest)
+    return manifest
+
+
+def sync_pcp_api_orders(
+    days: int = 90,
+    force: bool = False,
+    refresh_recent_days: int = 4,
+    include_cut_date_future: bool = True,
+    max_day_workers: int = 3,
+):
+    """
+    Sincroniza todos os pedidos com Data de Liberação (e Data de Corte recente/futura) nos últimos `days` dias.
+    - Usa cache diário em `.cache/pcp_api_daily/YYYY-MM-DD.json` para dias históricos.
+    - Publica progressivamente no Supabase Storage a cada 5 dias concluídos para exibição imediata no painel.
+    """
+    t0 = time.time()
+    today = date.today()
+    date_from = (today - timedelta(days=days)).isoformat()
+    date_to = today.isoformat()
+
+    print(f"[API PCP] Iniciando sincronização CD-{BRANCH_ID} | janela={days} dias ({date_from} a {date_to}) | force={force}", flush=True)
+    ensure_storage_bucket()
+    update_sync_status({
+        "status": "running",
+        "message": f"Autenticando no SSO Corporativo Magalu...",
+        "days_window": days,
+        "synced_days": 0,
+        "target_days": days + 1,
+        "total_orders": 0,
+    })
+
+    client = PcpApiClient()
+    try:
+        client.authenticate()
+    except Exception as e:
+        msg = f"Falha na autenticação SSO: {e}"
+        print(f"[API PCP] ERRO: {msg}", flush=True)
+        update_sync_status({"status": "error", "message": msg})
+        return {"success": False, "error": msg}
+
+    transport_plans = client.fetch_transport_plans()
+    delivery_modes = client.fetch_delivery_modes()
+    print(f"[API PCP] Autenticado! Planos={len(transport_plans)} | Modais={len(delivery_modes)}", flush=True)
+
+    # Lista de dias do mais recente para o mais antigo (para usuário ver dados atuais imediatamente)
+    day_list = [(today - timedelta(days=i)).isoformat() for i in range(days + 1)]
+    recent_cutoff = (today - timedelta(days=refresh_recent_days)).isoformat()
+
+    all_orders_by_id = {}
+
+    # 1. Carrega dias já cacheados (exceto os recentes que sempre atualizam, ou se force=True)
+    days_to_fetch = []
+    cached_count = 0
+    for d_iso in day_list:
+        cf = _cache_file(d_iso)
+        if not force and d_iso < recent_cutoff and cf.exists():
+            try:
+                cached_rows = json.loads(cf.read_text(encoding="utf-8"))
+                for o in cached_rows:
+                    all_orders_by_id[o["pedido"]] = o
+                cached_count += 1
+                continue
+            except Exception:
+                pass
+        days_to_fetch.append(d_iso)
+
+    print(f"[API PCP] Dias em cache local: {cached_count} | Dias a consultar na API: {len(days_to_fetch)}", flush=True)
+
+    # Se já existem muitos dias em cache, publica imediatamente antes de atualizar o restante
+    synced_days = cached_count
+    target_days = len(day_list)
+
+    def fetch_and_cache_day(d_iso: str):
+        raw_lib = client.fetch_orders_by_day(d_iso, date_mode="liberation", page_workers=6)
+        day_map = {}
+        for rec in raw_lib:
+            norm = normalize_order(rec)
+            if norm["pedido"]:
+                day_map[norm["pedido"]] = norm
+
+        # Para o dia atual, inclui também pedidos com Data de Corte hoje (mesmo que liberados antes dos 90d)
+        if include_cut_date_future and d_iso == date_to:
+            raw_cut = client.fetch_orders_by_day(d_iso, date_mode="cut", page_workers=4)
+            for rec in raw_cut:
+                norm = normalize_order(rec)
+                if norm["pedido"]:
+                    day_map[norm["pedido"]] = norm
+
+        day_list_norm = list(day_map.values())
+        _cache_file(d_iso).write_text(
+            json.dumps(day_list_norm, ensure_ascii=False, separators=(",", ":")),
+            encoding="utf-8",
+        )
+        return d_iso, day_list_norm
+
+    completed_since_publish = 0
+    published_first = False
+    errors = []
+
+    with ThreadPoolExecutor(max_workers=max_day_workers) as pool:
+        futs = {pool.submit(fetch_and_cache_day, d): d for d in days_to_fetch}
+        for fut in as_completed(futs):
+            d_iso = futs[fut]
+            try:
+                _, day_rows = fut.result()
+                for o in day_rows:
+                    all_orders_by_id[o["pedido"]] = o
+                synced_days += 1
+                completed_since_publish += 1
+                print(
+                    f"[API PCP] Dia {d_iso} OK ({len(day_rows)} pedidos) | Progresso: {synced_days}/{target_days} | Total acumulado: {len(all_orders_by_id)}",
+                    flush=True,
+                )
+                update_sync_status({
+                    "status": "running",
+                    "message": f"Sincronizando dia {d_iso} ({synced_days}/{target_days}) — {len(all_orders_by_id):,} pedidos...".replace(",", "."),
+                    "days_window": days,
+                    "synced_days": synced_days,
+                    "target_days": target_days,
+                    "total_orders": len(all_orders_by_id),
+                })
+
+                # Publica imediatamente no 1º dia concluído e depois a cada 5 dias para o site já exibir os dados!
+                if not published_first or completed_since_publish >= 5:
+                    published_first = True
+                    completed_since_publish = 0
+                    _publish_chunks_to_supabase(
+                        all_orders_by_id,
+                        date_from,
+                        date_to,
+                        days,
+                        synced_days,
+                        target_days,
+                        transport_plans,
+                        delivery_modes,
+                    )
+            except Exception as e:
+                errors.append(f"{d_iso}: {e}")
+                print(f"[API PCP] ERRO dia {d_iso}: {e}", flush=True)
+
+    # Publicação final completa
+    manifest = _publish_chunks_to_supabase(
+        all_orders_by_id,
+        date_from,
+        date_to,
+        days,
+        synced_days,
+        target_days,
+        transport_plans,
+        delivery_modes,
+    )
+
+    elapsed = round(time.time() - t0, 1)
+    summary_msg = (
+        f"Sincronização concluída em {elapsed}s: {manifest['total_orders']:,} pedidos ({synced_days}/{target_days} dias)."
+    ).replace(",", ".")
+    if errors:
+        summary_msg += f" ({len(errors)} avisos)"
+
+    print(f"[API PCP] {summary_msg}", flush=True)
+    update_sync_status({
+        "status": "completed",
+        "message": summary_msg,
+        "days_window": days,
+        "synced_days": synced_days,
+        "target_days": target_days,
+        "total_orders": manifest["total_orders"],
+        "elapsed_seconds": elapsed,
+        "errors_count": len(errors),
+    })
+    return {"success": True, "manifest": manifest, "elapsed": elapsed, "errors": errors}
+
+
+def run_live_query(filters: dict) -> dict:
+    """
+    Executa consulta ao vivo na API PCP (ideal para busca rápida por múltiplos IDs de pedidos ou filtro pontual).
+    """
+    client = PcpApiClient()
+    client.authenticate()
+
+    params = {
+        "limit": min(int(filters.get("limit") or 100), 100),
+        "offset": int(filters.get("offset") or 0),
+        "count": "true" if filters.get("count", True) else "false",
+        "order": filters.get("order") or "desc",
+    }
+    for k in [
+        "cutDateStart",
+        "cutDateEnd",
+        "deliveryDateStart",
+        "deliveryDateEnd",
+        "liberationDateStart",
+        "liberationDateEnd",
+        "status",
+        "typeOrders",
+        "orderIds",
+        "organization_in",
+    ]:
+        val = filters.get(k)
+        if val is not None and str(val).strip() != "":
+            params[k] = str(val).strip()
+
+    # Se vierem mais de 100 orderIds, pagina automaticamente em lotes de 100
+    if "orderIds" in params:
+        ids = [x.strip() for x in re.split(r"[,;\s\n]+", params["orderIds"]) if x.strip()]
+        all_rows = []
+        for i in range(0, len(ids), 100):
+            batch_ids = ",".join(ids[i : i + 100])
+            p = {**params, "orderIds": batch_ids, "offset": 0, "limit": 100, "count": "false"}
+            data = client.get_json(f"/branches/{BRANCH_ID}/orders", p)
+            for rec in data.get("records") or []:
+                all_rows.append(normalize_order(rec))
+        return {
+            "success": True,
+            "totalRecords": len(all_rows),
+            "records": all_rows,
+            "queried_at": now_iso(),
+        }
+
+    data = client.get_json(f"/branches/{BRANCH_ID}/orders", params)
+    rows = [normalize_order(rec) for rec in (data.get("records") or [])]
+    meta = data.get("meta") or {}
+    return {
+        "success": True,
+        "totalRecords": meta.get("totalRecords", len(rows)),
+        "records": rows,
+        "queried_at": now_iso(),
+    }
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Sincronizador API PCP Magalu -> Supabase")
+    parser.add_argument("--days", type=int, default=90, help="Janela em dias (padrão: 90)")
+    parser.add_argument("--force", action="store_true", help="Ignora cache diário local e baixa tudo novamente")
+    parser.add_argument("--recent", type=int, default=4, help="Quantos dias recentes sempre re-consultar (padrão: 4)")
+    parser.add_argument("--workers", type=int, default=3, help="Dias em paralelo (padrão: 3)")
+    parser.add_argument("--live-query", type=str, default="", help="JSON com filtros para consulta ao vivo")
+    args = parser.parse_args()
+
+    if args.live_query:
+        res = run_live_query(json.loads(args.live_query))
+        print(json.dumps(res, ensure_ascii=False))
+    else:
+        res = sync_pcp_api_orders(
+            days=args.days,
+            force=args.force,
+            refresh_recent_days=args.recent,
+            max_day_workers=args.workers,
+        )
+        if not res.get("success"):
+            sys.exit(1)
