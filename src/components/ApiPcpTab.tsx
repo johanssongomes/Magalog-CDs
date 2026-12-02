@@ -390,6 +390,29 @@ export const ApiPcpTab: React.FC = () => {
     }
   }, [filteredOrders])
 
+  // Contagem dedicada: Pedidos PROGRAMADOS (tipo_entrega_id = 3) em 2 - Carteira (status_id = 2)
+  const programadosCarteiraCount = useMemo(() => {
+    let count = 0
+    for (let i = 0; i < activeDataset.length; i++) {
+      const o = activeDataset[i]
+      if (o.status_id === 2 && o.tipo_entrega_id === 3) count++
+    }
+    return count
+  }, [activeDataset])
+
+  const isProgramadosCarteiraActive =
+    selectedStatuses.length === 1 && selectedStatuses[0] === 2 && selectedOrderType === '3'
+
+  const handleToggleProgramadosCarteira = () => {
+    if (isProgramadosCarteiraActive) {
+      setSelectedStatuses([])
+      setSelectedOrderType('')
+    } else {
+      setSelectedStatuses([2])
+      setSelectedOrderType('3')
+    }
+  }
+
   const totalPages = Math.max(1, Math.ceil(sortedOrders.length / pageSize))
   const safePage = Math.min(page, totalPages)
   const paginatedOrders = useMemo(() => {
@@ -747,7 +770,7 @@ export const ApiPcpTab: React.FC = () => {
       </div>
 
       {/* CARDS DE KPIs (DINÂMICOS SOBRE OS PEDIDOS FILTRADOS) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
         <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-2xs">
           <span className="text-[11px] font-bold text-slate-500 uppercase flex items-center gap-1">
             <Package size={13} className="text-blue-600" /> Pedidos Filtrados
@@ -770,6 +793,38 @@ export const ApiPcpTab: React.FC = () => {
           </p>
           <span className="text-[10px] text-slate-400">Status 4 / Status 2</span>
         </div>
+
+        <button
+          type="button"
+          onClick={handleToggleProgramadosCarteira}
+          title={
+            isProgramadosCarteiraActive
+              ? 'Clique para remover o filtro de Programados em Carteira'
+              : 'Clique para filtrar somente pedidos PROGRAMADOS em 2 - Carteira'
+          }
+          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+            isProgramadosCarteiraActive
+              ? 'bg-sky-50 border-sky-500 ring-2 ring-sky-400/50 shadow-sm'
+              : 'bg-white border-slate-200 hover:border-sky-400 hover:bg-sky-50/40 shadow-2xs'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] font-bold text-sky-700 uppercase flex items-center gap-1 truncate">
+              <Clock size={13} className="text-sky-600 shrink-0" /> Prog. Carteira
+            </span>
+            {isProgramadosCarteiraActive && (
+              <span className="px-1.5 py-0.5 rounded bg-sky-600 text-white text-[9px] font-bold uppercase shrink-0">
+                Ativo
+              </span>
+            )}
+          </div>
+          <p className="text-xl font-black text-sky-700 mt-1 tabular-nums">
+            {programadosCarteiraCount.toLocaleString('pt-BR')}
+          </p>
+          <span className="text-[10px] text-slate-500">
+            {isProgramadosCarteiraActive ? 'Clique para limpar' : 'Programado · 2 - Carteira'}
+          </span>
+        </button>
 
         <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-2xs">
           <span className="text-[11px] font-bold text-slate-500 uppercase flex items-center gap-1">
