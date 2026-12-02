@@ -1371,6 +1371,10 @@ def _run_api_pcp_query_thread(cmd_payload):
     req_id = (cmd_payload or {}).get("request_id", "")
     try:
         mod = _import_api_pcp_module()
+        if hasattr(mod, "has_sso_credentials") and not mod.has_sso_credentials():
+            # Se esta instância do sincronizador não tem .env SSO, ignora para deixar o sync_pcp_api.py do servidor responder
+            print(f"[API PCP LIVE] Ignorando consulta {req_id} (sem .env SSO local; será atendida pelo sync_pcp_api.py).")
+            return
         res = mod.run_live_query((cmd_payload or {}).get("filters") or {})
         res["request_id"] = req_id
         res["status"] = "completed"

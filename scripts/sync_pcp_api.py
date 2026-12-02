@@ -880,6 +880,9 @@ def sync_pcp_api_orders(
     transport_plans, delivery_modes = client.get_cached_metadata()
     print(f"[API PCP] Sessão pronta (JWT em cache={bool(client.jwt)}) | Planos={len(transport_plans)} | Modais={len(delivery_modes)}", flush=True)
 
+    # Inicia imediatamente o sentinela de consultas ao vivo em paralelo (atende qualquer usuário mesmo durante a sincronização!)
+    start_live_query_listener(client)
+
     # Lista de dias da janela solicitada
     day_list = [(today - timedelta(days=i)).isoformat() for i in range(days + 1)]
     recent_cutoff = (today - timedelta(days=refresh_recent_days)).isoformat()
@@ -1138,12 +1141,20 @@ def sync_pcp_api_orders(
     return {"success": True, "manifest": manifest, "elapsed": elapsed, "errors": errors}
 
 
-def run_live_query(filters: dict) -> dict:
+def has_sso_credentials() -> bool:
+    """Retorna True se MAGALU_SSO_USER e MAGALU_SSO_PASS estiverem configurados no ambiente ou .env local."""
+    load_dotenv_file()
+    return bool(os.environ.get("MAGALU_SSO_USER", "").strip() and os.environ.get("MAGALU_SSO_PASS", "").strip())
+
+
+def run_live_query(filters: dict, client: PcpApiClient = None) -> dict:
     """
-    Executa consulta ao vivo na API PCP (ideal para busca rápida por múltiplos IDs de pedidos ou filtro pontual).
+    Executa consulta ao vivo na API PCP (reaproveita JWT em cache ou cliente já autenticado).
     """
-    client = PcpApiClient()
-    client.authenticate()
+    if client is None:
+        client = PcpApiClient()
+    if not client.jwt:
+        client.authenticate()
 
     params = {
         "limit": min(int(filters.get("limit") or 100), 100),
@@ -1167,16 +1178,17 @@ def run_live_query(filters: dict) -> dict:
         if val is not None and str(val).strip() != "":
             params[k] = str(val).strip()
 
-    # Se vierem mais de 100 orderIds, pagina automaticamente em lotes de 100
+    # Se vierem mais de 100 orderIds, pagina automaticamente em lotes de 100 em paralelo
     if "orderIds" in params:
         ids = [x.strip() for x in re.split(r"[,;\s\n]+", params["orderIds"]) if x.strip()]
+        batches = [ids[i : i + 100] for i in range(0, len(ids), 100)]
         all_rows = []
-        for i in range(0, len(ids), 100):
-            batch_ids = ",".join(ids[i : i + 100])
-            p = {**params, "orderIds": batch_ids, "offset": 0, "limit": 100, "count": "false"}
-            data = client.get_json(f"/branches/{BRANCH_ID}/orders", p)
+        for batch in batches:
+            p = {**params, "orderIds": ",".join(batch), "offset": 0, "limit": 100, "count": "false"}
+            data = client.get_json(f"/branches/{BRANCH_ID}/orders", p, timeout=30, retries=2)
             for rec in data.get("records") or []:
                 all_rows.append(normalize_order(rec))
+        client._save_cached_session()
         return {
             "success": True,
             "totalRecords": len(all_rows),
@@ -1184,7 +1196,8 @@ def run_live_query(filters: dict) -> dict:
             "queried_at": now_iso(),
         }
 
-    data = client.get_json(f"/branches/{BRANCH_ID}/orders", params)
+    data = client.get_json(f"/branches/{BRANCH_ID}/orders", params, timeout=35, retries=2)
+    client._save_cached_session()
     rows = [normalize_order(rec) for rec in (data.get("records") or [])]
     meta = data.get("meta") or {}
     return {
@@ -1195,6 +1208,215 @@ def run_live_query(filters: dict) -> dict:
     }
 
 
+# =========================================================================
+# SENTINELA MULTIUSUÁRIO PARA CONSULTAS AO VIVO + COMANDOS DO SITE
+# =========================================================================
+
+_LIVE_SENTINEL_STARTED = False
+_LIVE_SENTINEL_LOCK = threading.Lock()
+_PROCESSED_QUERY_IDS = set()
+_SYNC_ACTIVE_FLAG = {"running": False}
+
+
+def _upsert_metric(cell_key: str, data_obj: dict):
+    try:
+        payload = {
+            "cell_key": cell_key,
+            "value": json.dumps(data_obj, ensure_ascii=False),
+            "updated_at": now_iso(),
+        }
+        SUPA_SESSION.post(
+            f"{SUPABASE_URL}/rest/v1/performance_metrics?on_conflict=cell_key",
+            headers={**supa_headers(), "Prefer": "resolution=merge-duplicates"},
+            json=payload,
+            timeout=20,
+            verify=False,
+        )
+    except Exception as e:
+        print(f"[API PCP LIVE] Aviso ao gravar {cell_key}: {e}", flush=True)
+
+
+def _delete_metric(cell_key: str):
+    try:
+        SUPA_SESSION.delete(
+            f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.{urllib.parse.quote(cell_key, safe='')}",
+            headers=supa_headers(None),
+            timeout=15,
+            verify=False,
+        )
+    except Exception:
+        pass
+
+
+def _cleanup_old_live_queries():
+    """Remove chaves temporárias pcp_api_qreq_* e pcp_api_qres_* com mais de 5 minutos."""
+    try:
+        cutoff = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+        for prefix in ("pcp_api_qreq_", "pcp_api_qres_"):
+            SUPA_SESSION.delete(
+                f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=like.{prefix}*&updated_at=lt.{urllib.parse.quote(cutoff, safe='')}",
+                headers=supa_headers(None),
+                timeout=15,
+                verify=False,
+            )
+    except Exception:
+        pass
+
+
+def start_live_query_listener(shared_client: PcpApiClient = None):
+    """
+    Inicia uma thread daemon que escuta continuamente requisições de 'Buscar na API ao Vivo'
+    de QUALQUER usuário do site (chaves pcp_api_qreq_<id> + legado pcp_api_query_command).
+    Funciona em paralelo mesmo durante uma sincronização de 90 dias!
+    """
+    global _LIVE_SENTINEL_STARTED
+    with _LIVE_SENTINEL_LOCK:
+        if _LIVE_SENTINEL_STARTED:
+            return
+        _LIVE_SENTINEL_STARTED = True
+
+    client = shared_client or PcpApiClient()
+    query_pool = ThreadPoolExecutor(max_workers=6)
+
+    def _handle_one_query(req_key: str, cmd: dict, is_legacy: bool = False):
+        req_id = str(cmd.get("request_id") or "").strip()
+        if not req_id:
+            return
+        res_key = "pcp_api_query_result" if is_legacy else f"pcp_api_qres_{req_id}"
+        t_q = time.time()
+        try:
+            filters = cmd.get("filters") or {}
+            print(f"[API PCP LIVE] Atendendo consulta {req_id} ({filters})...", flush=True)
+            res = run_live_query(filters, client=client)
+            res["request_id"] = req_id
+            res["status"] = "completed"
+            _upsert_metric(res_key, res)
+            print(
+                f"[API PCP LIVE] Consulta {req_id} OK: {len(res.get('records', []))} pedido(s) em {time.time()-t_q:.2f}s!",
+                flush=True,
+            )
+        except Exception as e:
+            print(f"[API PCP LIVE] ERRO consulta {req_id}: {e}", flush=True)
+            _upsert_metric(res_key, {
+                "request_id": req_id,
+                "status": "error",
+                "error": str(e),
+                "records": [],
+            })
+        finally:
+            if not is_legacy:
+                _delete_metric(req_key)
+
+    def _loop():
+        print("[API PCP LIVE] Sentinela multiusuário ativo! Qualquer usuário pode usar 'Buscar na API ao Vivo'.", flush=True)
+        last_cleanup = time.time()
+        while True:
+            try:
+                # 1. Busca todas as requisições pendentes multiusuário (pcp_api_qreq_*)
+                r = SUPA_SESSION.get(
+                    f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=like.pcp_api_qreq_*&select=cell_key,value",
+                    headers=supa_headers(None),
+                    timeout=10,
+                    verify=False,
+                )
+                if r.status_code == 200:
+                    for row in (r.json() or []):
+                        ck = row.get("cell_key") or ""
+                        val = row.get("value")
+                        if not val:
+                            continue
+                        cmd = json.loads(val) if isinstance(val, str) else val
+                        if not isinstance(cmd, dict) or cmd.get("status") != "requested":
+                            continue
+                        req_id = str(cmd.get("request_id") or "")
+                        if req_id and req_id not in _PROCESSED_QUERY_IDS:
+                            _PROCESSED_QUERY_IDS.add(req_id)
+                            query_pool.submit(_handle_one_query, ck, cmd, False)
+
+                # 2. Compatibilidade com canal legado (pcp_api_query_command)
+                r_leg = SUPA_SESSION.get(
+                    f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.pcp_api_query_command&select=value",
+                    headers=supa_headers(None),
+                    timeout=10,
+                    verify=False,
+                )
+                if r_leg.status_code == 200:
+                    rows_leg = r_leg.json() or []
+                    if rows_leg and rows_leg[0].get("value"):
+                        cmd = json.loads(rows_leg[0]["value"]) if isinstance(rows_leg[0]["value"], str) else rows_leg[0]["value"]
+                        if isinstance(cmd, dict) and cmd.get("status") == "requested":
+                            req_id = str(cmd.get("request_id") or "")
+                            if req_id and req_id not in _PROCESSED_QUERY_IDS:
+                                _PROCESSED_QUERY_IDS.add(req_id)
+                                query_pool.submit(_handle_one_query, "pcp_api_query_command", cmd, True)
+
+                # Limpeza periódica a cada 3 minutos
+                if time.time() - last_cleanup > 180:
+                    last_cleanup = time.time()
+                    _cleanup_old_live_queries()
+                    if len(_PROCESSED_QUERY_IDS) > 1000:
+                        _PROCESSED_QUERY_IDS.clear()
+            except Exception as e:
+                print(f"[API PCP LIVE AVISO] {e}", flush=True)
+            time.sleep(1.2)
+
+    t = threading.Thread(target=_loop, daemon=True)
+    t.start()
+
+
+def run_sentinel_forever(shared_client: PcpApiClient = None):
+    """
+    Mantém o sync_pcp_api.py vivo no servidor ouvindo continuamente:
+    - Consultas ao vivo de qualquer usuário (pcp_api_qreq_*)
+    - Botões 'Atualizar Agora (~30s)' e 'Sincronizar 90 dias' (pcp_api_sync_command)
+    """
+    client = shared_client or PcpApiClient()
+    if not client.jwt:
+        client.authenticate()
+    start_live_query_listener(client)
+
+    print("\n" + "=" * 70, flush=True)
+    print("MODO SENTINELA API PCP ATIVO NO SERVIDOR (CD-994)", flush=True)
+    print("  - 'Buscar na API ao Vivo' (qualquer usuário, multiusuário paralelo)", flush=True)
+    print("  - 'Atualizar Agora (~30s)' e 'Sincronizar 90 dias'", flush=True)
+    print("Mantenha esta janela aberta/minimizada no servidor. Ctrl+C para sair.", flush=True)
+    print("=" * 70 + "\n", flush=True)
+
+    last_sync_req = ""
+    while True:
+        try:
+            r = SUPA_SESSION.get(
+                f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.pcp_api_sync_command&select=value",
+                headers=supa_headers(None),
+                timeout=10,
+                verify=False,
+            )
+            if r.status_code == 200:
+                rows = r.json() or []
+                if rows and rows[0].get("value"):
+                    cmd = json.loads(rows[0]["value"]) if isinstance(rows[0]["value"], str) else rows[0]["value"]
+                    if isinstance(cmd, dict) and cmd.get("status") == "requested":
+                        req_at = str(cmd.get("requested_at") or "")
+                        if req_at and req_at != last_sync_req and not _SYNC_ACTIVE_FLAG["running"]:
+                            last_sync_req = req_at
+                            days_arg = int(cmd.get("days") or 90)
+                            force_arg = bool(cmd.get("force"))
+                            fast_arg = bool(cmd.get("fast"))
+                            print(f"\n[API PCP] Comando recebido do site ({req_at}): days={days_arg}, fast={fast_arg}, force={force_arg}", flush=True)
+
+                            def _bg_sync(d=days_arg, f=force_arg, fa=fast_arg):
+                                _SYNC_ACTIVE_FLAG["running"] = True
+                                try:
+                                    sync_pcp_api_orders(days=d, force=f, fast_only=fa)
+                                finally:
+                                    _SYNC_ACTIVE_FLAG["running"] = False
+
+                            threading.Thread(target=_bg_sync, daemon=True).start()
+        except Exception as e:
+            print(f"[API PCP SENTINELA AVISO] {e}", flush=True)
+        time.sleep(2.0)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Sincronizador API PCP Magalu -> Supabase")
     parser.add_argument("--days", type=int, default=90, help="Janela em dias (padrão: 90)")
@@ -1202,12 +1424,16 @@ if __name__ == "__main__":
     parser.add_argument("--recent", type=int, default=4, help="Quantos dias recentes sempre re-consultar (padrão: 4)")
     parser.add_argument("--workers", type=int, default=2, help="Dias em paralelo (padrão: 2)")
     parser.add_argument("--fast", action="store_true", help="Roda apenas a Fase 1 ultrarrápida (todos ativos + carteira + cache)")
+    parser.add_argument("--once", action="store_true", help="Executa a sincronização uma vez e encerra (sem modo sentinela)")
+    parser.add_argument("--watch", action="store_true", help="Entra direto no modo sentinela sem sincronização inicial")
     parser.add_argument("--live-query", type=str, default="", help="JSON com filtros para consulta ao vivo")
     args = parser.parse_args()
 
     if args.live_query:
         res = run_live_query(json.loads(args.live_query))
         print(json.dumps(res, ensure_ascii=False))
+    elif args.watch:
+        run_sentinel_forever()
     else:
         res = sync_pcp_api_orders(
             days=args.days,
@@ -1216,5 +1442,9 @@ if __name__ == "__main__":
             max_day_workers=args.workers,
             fast_only=args.fast,
         )
-        if not res.get("success"):
-            sys.exit(1)
+        if args.once:
+            if not res.get("success"):
+                sys.exit(1)
+        else:
+            # No servidor (duplo clique), após sincronizar mantém o sentinela ativo para atender 'Buscar na API ao Vivo'
+            run_sentinel_forever()

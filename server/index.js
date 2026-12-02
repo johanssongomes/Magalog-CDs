@@ -1174,7 +1174,7 @@ app.post('/api/pcp-api/sync', (req, res) => {
   const force = Boolean(req.body?.force)
   const fast = Boolean(req.body?.fast)
   const scriptPath = path.join(__dirname, '../scripts/sync_pcp_api.py')
-  const args = [scriptPath, '--days', String(days)]
+  const args = [scriptPath, '--days', String(days), '--once']
   if (force) args.push('--force')
   if (fast) args.push('--fast')
   try {

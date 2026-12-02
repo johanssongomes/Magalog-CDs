@@ -306,15 +306,18 @@ export async function runPcpApiLiveQuery(
     }
   } catch { }
 
-  // 2. Fallback via Supabase bridge -> sincronizador_servidor.py (funciona na Vercel)
+  // 2. Fallback via Supabase bridge multiusuário (pcp_api_qreq_<id> -> pcp_api_qres_<id>)
+  // Atendido pelo sync_pcp_api.py (ou sincronizador_servidor.py) rodando no servidor corporativo!
   const requestId = `q_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  const reqKey = `pcp_api_qreq_${requestId}`
+  const resKey = `pcp_api_qres_${requestId}`
   const now = new Date().toISOString()
   try {
     await supabase
       .from('performance_metrics')
       .upsert(
         {
-          cell_key: 'pcp_api_query_command',
+          cell_key: reqKey,
           value: JSON.stringify({
             status: 'requested',
             request_id: requestId,
@@ -326,14 +329,14 @@ export async function runPcpApiLiveQuery(
         { onConflict: 'cell_key' }
       )
 
-    // Poll por até 35s aguardando o sincronizador corporativo responder
+    // Poll a cada 1s por até 35s aguardando a resposta exclusiva deste requestId
     const deadline = Date.now() + 35000
     while (Date.now() < deadline) {
-      await new Promise(r => setTimeout(r, 1500))
+      await new Promise(r => setTimeout(r, 1000))
       const { data } = await supabase
         .from('performance_metrics')
         .select('value')
-        .eq('cell_key', 'pcp_api_query_result')
+        .eq('cell_key', resKey)
         .maybeSingle()
 
       if (data?.value) {
@@ -358,7 +361,7 @@ export async function runPcpApiLiveQuery(
       success: false,
       records: [],
       totalRecords: 0,
-      error: 'Tempo esgotado aguardando o sincronizador corporativo (verifique se sincronizador_servidor.py está rodando).',
+      error: 'Tempo esgotado aguardando o servidor (verifique se sync_pcp_api.py está rodando no servidor corporativo).',
     }
   } catch (err: any) {
     return { success: false, records: [], totalRecords: 0, error: err?.message || 'Erro ao consultar API ao vivo.' }
