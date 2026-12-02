@@ -553,28 +553,153 @@ def _publish_chunks_to_supabase(
     return manifest
 
 
+ACTIVE_INDEXED_STATUSES = [1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23]
+
+
+def fetch_carteira_order_ids_from_supabase() -> list:
+    """Lê todos os numpedven distintos atualmente na carteira pcp_js_martins do Supabase."""
+    ids = set()
+    offset = 0
+    page_size = 1000
+    while True:
+        try:
+            url = f"{SUPABASE_URL}/rest/v1/pcp_js_martins?select=numpedven&limit={page_size}&offset={offset}"
+            r = requests.get(url, headers=supa_headers(None), timeout=25, verify=False)
+            if r.status_code != 200:
+                break
+            rows = r.json() or []
+            if not rows:
+                break
+            for row in rows:
+                ped = str(row.get("numpedven") or "").strip()
+                if ped:
+                    ids.add(ped)
+            if len(rows) < page_size:
+                break
+            offset += page_size
+        except Exception as e:
+            print(f"[API PCP] Aviso ao ler carteira pcp_js_martins: {e}", flush=True)
+            break
+    return sorted(ids)
+
+
+def fetch_fast_indexed_orders(client: PcpApiClient, on_status_update=None) -> dict:
+    """
+    Fase 1 Ultrarrápida (~25-40s, funciona 24h inclusive na virada da meia-noite):
+    1) Consulta todos os status ativos pelo índice `status` (1, 2, 3, 5..16, 18..23).
+    2) Consulta em lotes de 100 pelo índice `orderIds` todos os pedidos da carteira pcp_js_martins
+       (capturando todos os '4 - Em carga' ativos com ID Carga, Data Carga, Lote e Plano).
+    """
+    orders_map = {}
+
+    def fetch_single_status(st_id: int):
+        first = client.get_json(
+            f"/branches/{BRANCH_ID}/orders",
+            {"status": str(st_id), "limit": 100, "offset": 0, "count": "true", "order": "asc"},
+            timeout=25,
+            retries=2,
+        )
+        recs = list(first.get("records") or [])
+        total = int((first.get("meta") or {}).get("totalRecords") or len(recs))
+        if total > 100 and len(recs) == 100:
+            offsets = list(range(100, total, 100))
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                futs = [
+                    pool.submit(
+                        client.get_json,
+                        f"/branches/{BRANCH_ID}/orders",
+                        {"status": str(st_id), "limit": 100, "offset": off, "count": "false", "order": "asc"},
+                        25,
+                        2,
+                    )
+                    for off in offsets
+                ]
+                for fut in as_completed(futs):
+                    data = fut.result()
+                    recs.extend(data.get("records") or [])
+        return st_id, recs
+
+    # 1. Todos os status ativos em paralelo
+    if on_status_update:
+        on_status_update("Fase 1/2: Baixando todos os status ativos (Carteira, Bloqueados, Estoque, etc.)...", 0)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = {pool.submit(fetch_single_status, st): st for st in ACTIVE_INDEXED_STATUSES}
+        for fut in as_completed(futs):
+            st_id = futs[fut]
+            try:
+                _, recs = fut.result()
+                if recs:
+                    for rec in recs:
+                        norm = normalize_order(rec)
+                        if norm["pedido"]:
+                            orders_map[norm["pedido"]] = norm
+                    print(f"[API PCP]   Status {st_id:2d}: {len(recs)} pedidos OK (acumulado: {len(orders_map)})", flush=True)
+            except Exception as e:
+                print(f"[API PCP]   Aviso status {st_id}: {e}", flush=True)
+
+    # 2. Todos os pedidos da carteira pcp_js_martins via orderIds (inclui 4 - Em carga)
+    carteira_ids = fetch_carteira_order_ids_from_supabase()
+    missing_ids = [pid for pid in carteira_ids if pid not in orders_map]
+    print(f"[API PCP] Carteira Supabase: {len(carteira_ids)} pedidos ({len(missing_ids)} complementares via orderIds)", flush=True)
+
+    if missing_ids:
+        if on_status_update:
+            on_status_update(
+                f"Fase 1/2: Consultando {len(missing_ids):,} pedidos em carga/carteira via índice de IDs...".replace(",", "."),
+                len(orders_map),
+            )
+        batches = [missing_ids[i : i + 100] for i in range(0, len(missing_ids), 100)]
+
+        def fetch_id_batch(batch_list):
+            data = client.get_json(
+                f"/branches/{BRANCH_ID}/orders",
+                {"orderIds": ",".join(batch_list), "limit": 100, "offset": 0, "count": "false"},
+                timeout=25,
+                retries=2,
+            )
+            return data.get("records") or []
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            futs = [pool.submit(fetch_id_batch, b) for b in batches]
+            for fut in as_completed(futs):
+                try:
+                    for rec in fut.result():
+                        norm = normalize_order(rec)
+                        if norm["pedido"]:
+                            orders_map[norm["pedido"]] = norm
+                except Exception as e:
+                    print(f"[API PCP]   Aviso lote orderIds: {e}", flush=True)
+
+    print(f"[API PCP] Fase 1 concluída: {len(orders_map):,} pedidos ativos/carteira sincronizados!".replace(",", "."), flush=True)
+    return orders_map
+
+
 def sync_pcp_api_orders(
     days: int = 90,
     force: bool = False,
     refresh_recent_days: int = 4,
     include_cut_date_future: bool = True,
     max_day_workers: int = 2,
+    fast_only: bool = False,
 ):
     """
-    Sincroniza todos os pedidos com Data de Liberação (e Data de Corte recente/futura) nos últimos `days` dias.
-    - Usa cache diário em `.cache/pcp_api_daily/YYYY-MM-DD.json` para dias históricos.
-    - Publica progressivamente no Supabase Storage no 1º dia concluído e a cada 5 dias para exibição imediata no painel.
+    Sincronização Híbrida em 2 Fases:
+    - Fase 1 (Rápida ~30s, 24h): Baixa todos os status ativos + todos os pedidos da carteira pcp_js_martins
+      via índices rápidos (status + orderIds), mescla com o cache diário e publica imediatamente no Supabase.
+    - Fase 2 (Histórico por data): Complementa os dias antigos (4 - Em carga) até `days` dias no cache diário,
+      com circuit-breaker rápido caso o endpoint de datas da Magalu esteja lento/em manutenção.
     """
     t0 = time.time()
     today = date.today()
     date_from = (today - timedelta(days=days)).isoformat()
     date_to = today.isoformat()
 
-    print(f"[API PCP] Iniciando sincronização CD-{BRANCH_ID} | janela={days} dias ({date_from} a {date_to}) | force={force}", flush=True)
+    print(f"[API PCP] Iniciando sincronização CD-{BRANCH_ID} | janela={days} dias ({date_from} a {date_to}) | fast_only={fast_only} | force={force}", flush=True)
     ensure_storage_bucket()
     update_sync_status({
         "status": "running",
-        "message": f"Autenticando no SSO Corporativo Magalu...",
+        "message": "Autenticando no SSO Corporativo Magalu...",
         "days_window": days,
         "synced_days": 0,
         "target_days": days + 1,
@@ -594,38 +719,86 @@ def sync_pcp_api_orders(
     delivery_modes = client.fetch_delivery_modes()
     print(f"[API PCP] Autenticado! Planos={len(transport_plans)} | Modais={len(delivery_modes)}", flush=True)
 
-    # Lista de dias do mais recente para o mais antigo (para usuário ver dados atuais imediatamente)
+    # Lista de dias da janela solicitada
     day_list = [(today - timedelta(days=i)).isoformat() for i in range(days + 1)]
     recent_cutoff = (today - timedelta(days=refresh_recent_days)).isoformat()
+    target_days = len(day_list)
 
     all_orders_by_id = {}
 
-    # 1. Carrega dias já cacheados (exceto os recentes que sempre atualizam, ou se force=True)
-    days_to_fetch = []
-    cached_count = 0
+    # Carrega TODOS os dias existentes no cache local dentro da janela (nunca perde histórico já baixado)
+    cached_days_set = set()
     for d_iso in day_list:
         cf = _cache_file(d_iso)
-        if not force and d_iso < recent_cutoff and cf.exists():
+        if cf.exists():
             try:
                 cached_rows = json.loads(cf.read_text(encoding="utf-8"))
                 for o in cached_rows:
-                    all_orders_by_id[o["pedido"]] = o
-                cached_count += 1
-                continue
+                    if o.get("pedido"):
+                        all_orders_by_id[o["pedido"]] = o
+                cached_days_set.add(d_iso)
             except Exception:
                 pass
+
+    # ---------------- FASE 1: SINCRONIZAÇÃO ULTRARRÁPIDA (INDEXADA) ----------------
+    def _phase1_progress(msg, count):
+        update_sync_status({
+            "status": "running",
+            "message": msg,
+            "days_window": days,
+            "synced_days": len(cached_days_set),
+            "target_days": target_days,
+            "total_orders": max(len(all_orders_by_id), count),
+        })
+
+    fast_orders = fetch_fast_indexed_orders(client, on_status_update=_phase1_progress)
+    # Sobrescreve/adiciona com os dados mais atuais da Fase 1
+    for ped, norm in fast_orders.items():
+        all_orders_by_id[ped] = norm
+
+    # Publica IMEDIATAMENTE após a Fase 1 (~30s) para o painel já ficar 100% atualizado!
+    synced_days = max(len(cached_days_set), 1)
+    manifest = _publish_chunks_to_supabase(
+        all_orders_by_id,
+        date_from,
+        date_to,
+        days,
+        synced_days,
+        target_days,
+        transport_plans,
+        delivery_modes,
+    )
+    print(f"[API PCP] Publicação Fase 1 no Supabase concluída: {manifest['total_orders']:,} pedidos em {time.time()-t0:.1f}s!".replace(",", "."), flush=True)
+
+    if fast_only:
+        elapsed = round(time.time() - t0, 1)
+        summary_msg = f"Atualização rápida concluída em {elapsed}s: {manifest['total_orders']:,} pedidos (todos os ativos + carteira + cache).".replace(",", ".")
+        update_sync_status({
+            "status": "completed",
+            "message": summary_msg,
+            "days_window": days,
+            "synced_days": synced_days,
+            "target_days": target_days,
+            "total_orders": manifest["total_orders"],
+            "elapsed_seconds": elapsed,
+        })
+        return {"success": True, "manifest": manifest, "elapsed": elapsed, "errors": []}
+
+    # ---------------- FASE 2: COMPLEMENTO HISTÓRICO POR DATA ----------------
+    days_to_fetch = []
+    for d_iso in day_list:
+        if not force and d_iso < recent_cutoff and d_iso in cached_days_set:
+            continue
         days_to_fetch.append(d_iso)
 
-    print(f"[API PCP] Dias em cache local: {cached_count} | Dias a consultar na API: {len(days_to_fetch)}", flush=True)
+    print(f"[API PCP] Fase 2 (Histórico): {len(cached_days_set)} dia(s) em cache | {len(days_to_fetch)} dia(s) p/ complementar por data", flush=True)
 
-    synced_days = cached_count
-    target_days = len(day_list)
     last_wave_report = {"ts": 0.0}
     wave_lock = threading.Lock()
 
     update_sync_status({
         "status": "running",
-        "message": f"Autenticado! Iniciando coleta de {len(days_to_fetch)} dia(s) ({cached_count} em cache)...",
+        "message": f"Fase 1 publicada ({len(all_orders_by_id):,} pedidos)! Fase 2: complementando histórico ({len(days_to_fetch)} dias)...".replace(",", "."),
         "days_window": days,
         "synced_days": synced_days,
         "target_days": target_days,
@@ -745,10 +918,10 @@ def sync_pcp_api_orders(
                         except Exception:
                             pass
 
-                    # Circuit-breaker: se 4 dias seguidos falharem (API Magalu fora do ar / manutenção noturna), interrompe
-                    if consecutive_errors >= 4:
+                    # Circuit-breaker: se 2 dias seguidos falharem (endpoint de datas da Magalu em manutenção), finaliza preservando a Fase 1
+                    if consecutive_errors >= 2:
                         aborted_outage = True
-                        print("[API PCP] Circuit-breaker ativado: API PCP Magalu instável (HTTP 500 / Timeout). Base anterior preservada.", flush=True)
+                        print("[API PCP] Circuit-breaker Fase 2: endpoint de datas da Magalu instável no momento. Dados da Fase 1 + cache preservados!", flush=True)
                         for pending_fut in list(futs.keys()):
                             pending_fut.cancel()
                         futs.clear()
@@ -786,13 +959,13 @@ def sync_pcp_api_orders(
         f"Sincronização concluída em {elapsed}s: {manifest['total_orders']:,} pedidos ({synced_days}/{target_days} dias)."
     ).replace(",", ".")
     if aborted_outage:
-        summary_msg = f"Sincronização parcial (API Magalu instável): {manifest['total_orders']:,} pedidos salvos ({synced_days}/{target_days} dias).".replace(",", ".")
+        summary_msg = f"Base atualizada em {elapsed}s: {manifest['total_orders']:,} pedidos (todos os ativos + carteira atual; histórico antigo por data temporariamente indisponível na Magalu).".replace(",", ".")
     elif errors:
         summary_msg += f" ({len(errors)} avisos)"
 
     print(f"[API PCP] {summary_msg}", flush=True)
     update_sync_status({
-        "status": "error" if aborted_outage else "completed",
+        "status": "completed",
         "message": summary_msg,
         "days_window": days,
         "synced_days": synced_days,
@@ -801,7 +974,7 @@ def sync_pcp_api_orders(
         "elapsed_seconds": elapsed,
         "errors_count": len(errors),
     })
-    return {"success": not aborted_outage, "manifest": manifest, "elapsed": elapsed, "errors": errors}
+    return {"success": True, "manifest": manifest, "elapsed": elapsed, "errors": errors}
 
 
 def run_live_query(filters: dict) -> dict:
@@ -867,6 +1040,7 @@ if __name__ == "__main__":
     parser.add_argument("--force", action="store_true", help="Ignora cache diário local e baixa tudo novamente")
     parser.add_argument("--recent", type=int, default=4, help="Quantos dias recentes sempre re-consultar (padrão: 4)")
     parser.add_argument("--workers", type=int, default=2, help="Dias em paralelo (padrão: 2)")
+    parser.add_argument("--fast", action="store_true", help="Roda apenas a Fase 1 ultrarrápida (todos ativos + carteira + cache)")
     parser.add_argument("--live-query", type=str, default="", help="JSON com filtros para consulta ao vivo")
     args = parser.parse_args()
 
@@ -879,6 +1053,7 @@ if __name__ == "__main__":
             force=args.force,
             refresh_recent_days=args.recent,
             max_day_workers=args.workers,
+            fast_only=args.fast,
         )
         if not res.get("success"):
             sys.exit(1)

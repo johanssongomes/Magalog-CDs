@@ -1317,11 +1317,11 @@ def write_api_pcp_query_result(data):
     except Exception as e:
         print(f"[API PCP QUERY AVISO] {e}")
 
-def _run_api_pcp_sync_thread(days=90, force=False):
+def _run_api_pcp_sync_thread(days=90, force=False, fast_only=False):
     active_syncs["api_pcp"] = True
     try:
         mod = _import_api_pcp_module()
-        mod.sync_pcp_api_orders(days=int(days or 90), force=bool(force))
+        mod.sync_pcp_api_orders(days=int(days or 90), force=bool(force), fast_only=bool(fast_only))
     except Exception as e:
         print(f"[API PCP SYNC ERRO] {e}")
     finally:
@@ -1530,10 +1530,11 @@ def sentinel_loop():
                     if not active_syncs["api_pcp"]:
                         days_arg = api_pcp_cmd.get("days", 90)
                         force_arg = api_pcp_cmd.get("force", False)
-                        print(f"\n[API PCP] Sinal detectado do site às {ap_req_time} (days={days_arg}, force={force_arg}). Iniciando sync...")
+                        fast_arg = api_pcp_cmd.get("fast", False)
+                        print(f"\n[API PCP] Sinal detectado do site às {ap_req_time} (days={days_arg}, fast={fast_arg}, force={force_arg}). Iniciando sync...")
                         threading.Thread(
                             target=_run_api_pcp_sync_thread,
-                            args=(days_arg, force_arg),
+                            args=(days_arg, force_arg, fast_arg),
                             daemon=True
                         ).start()
 

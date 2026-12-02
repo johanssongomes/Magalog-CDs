@@ -437,9 +437,9 @@ export const ApiPcpTab: React.FC = () => {
     }
   }
 
-  const handleTriggerSync = async (days: number, force: boolean = false) => {
+  const handleTriggerSync = async (days: number, force: boolean = false, fast: boolean = false) => {
     setIsTriggeringSync(true)
-    const res = await triggerPcpApiSync(days, force)
+    const res = await triggerPcpApiSync(days, force, fast)
     setSyncStatus({
       status: res.success ? 'requested' : 'error',
       message: res.message,
@@ -651,13 +651,13 @@ export const ApiPcpTab: React.FC = () => {
           <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
-              onClick={() => handleTriggerSync(7, false)}
+              onClick={() => handleTriggerSync(90, false, true)}
               disabled={isTriggeringSync || isSyncRunning}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs font-bold shadow cursor-pointer transition"
-              title="Atualiza rapidamente os últimos 7 dias da API PCP"
+              title="Atualização ultrarrápida (~30s): puxa todos os status ativos + todos os pedidos da sua carteira atual (funciona 24h)"
             >
               <RefreshCw size={13} className={isSyncRunning ? 'animate-spin' : ''} />
-              <span>Atualizar 7d</span>
+              <span>Atualizar Agora (~30s)</span>
             </button>
 
             <button

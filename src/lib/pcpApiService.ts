@@ -198,7 +198,11 @@ export async function getPcpApiSyncStatus(): Promise<PcpApiSyncStatus> {
   return { status: 'idle' }
 }
 
-export async function triggerPcpApiSync(days: number = 90, force: boolean = false): Promise<{ success: boolean; message: string }> {
+export async function triggerPcpApiSync(
+  days: number = 90,
+  force: boolean = false,
+  fast: boolean = false
+): Promise<{ success: boolean; message: string }> {
   const now = new Date().toISOString()
   try {
     // 1. Tenta disparar direto no backend local Express (evita duplicar com o sentinela quando em localhost)
@@ -206,10 +210,15 @@ export async function triggerPcpApiSync(days: number = 90, force: boolean = fals
       const localRes = await fetch('/api/pcp-api/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ days, force }),
+        body: JSON.stringify({ days, force, fast }),
       })
       if (localRes.ok) {
-        return { success: true, message: `Sincronização de ${days} dias iniciada no servidor local!` }
+        return {
+          success: true,
+          message: fast
+            ? 'Atualização rápida (~30s) iniciada no servidor local!'
+            : `Sincronização de ${days} dias iniciada no servidor local!`,
+        }
       }
     } catch { }
 
@@ -223,16 +232,22 @@ export async function triggerPcpApiSync(days: number = 90, force: boolean = fals
             status: 'requested',
             days,
             force,
+            fast,
             requested_at: now,
             updated_at: now,
-            message: `Solicitação enviada (${days} dias)... Aguardando sincronizador corporativo.`,
+            message: fast
+              ? 'Solicitação rápida enviada... Aguardando sincronizador corporativo.'
+              : `Solicitação enviada (${days} dias)... Aguardando sincronizador corporativo.`,
           }),
           updated_at: now,
         },
         { onConflict: 'cell_key' }
       )
 
-    return { success: true, message: `Sincronização de ${days} dias solicitada!` }
+    return {
+      success: true,
+      message: fast ? 'Atualização rápida solicitada!' : `Sincronização de ${days} dias solicitada!`,
+    }
   } catch (err: any) {
     return { success: false, message: err?.message || 'Erro ao solicitar sincronização.' }
   }

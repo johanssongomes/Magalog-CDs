@@ -1172,9 +1172,11 @@ app.post('/api/pcp-api/live-query', (req, res) => {
 app.post('/api/pcp-api/sync', (req, res) => {
   const days = Number(req.body?.days || 90)
   const force = Boolean(req.body?.force)
+  const fast = Boolean(req.body?.fast)
   const scriptPath = path.join(__dirname, '../scripts/sync_pcp_api.py')
   const args = [scriptPath, '--days', String(days)]
   if (force) args.push('--force')
+  if (fast) args.push('--fast')
   try {
     const child = spawn('python', args, {
       cwd: path.join(__dirname, '..'),
