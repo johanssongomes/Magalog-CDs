@@ -7348,7 +7348,29 @@ export const PcpJsMartinsPage: React.FC = () => {
                                   </button>
                                 </div>
                               </div>
-                              <span className="text-[8px] opacity-70">▾</span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    handleCopyPedidosList(
+                                      enrichedFiltered.map((r: any) => String(r.numlote || r.NUMLOTE || '')),
+                                      'ALL_LOTES_REGIAO',
+                                      'lote'
+                                    )
+                                  }}
+                                  title="Copiar todos os lotes únicos filtrados separados por vírgula"
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9.5px] font-bold transition-all cursor-pointer whitespace-nowrap select-none ${
+                                    copiedPedidosKey === 'ALL_LOTES_REGIAO'
+                                      ? 'bg-emerald-500 border-emerald-400 text-white'
+                                      : 'bg-white/15 hover:bg-sky-400/40 border-sky-300/30 text-sky-100 hover:text-white'
+                                  }`}
+                                >
+                                  {copiedPedidosKey === 'ALL_LOTES_REGIAO' ? <Check size={9} /> : <Copy size={9} />}
+                                  <span>Lotes</span>
+                                </button>
+                                <span className="text-[8px] opacity-70">▾</span>
+                              </div>
                             </div>
                           </th>
                           <th className="py-2 px-2 text-center font-bold w-14">
