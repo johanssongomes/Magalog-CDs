@@ -140,6 +140,8 @@ export const INITIAL_FILIAL_ROTA_PARAMS: FilialRotaParamItem[] = [
   { filialRota: '994-EC1 CE ARACATI SAT 2', destino: 'ARACATI', regiao: 'INTERIOR' },
   { filialRota: '994-EC1 CE ARACATI SAT 3', destino: 'ARACATI', regiao: 'INTERIOR' },
   { filialRota: '994-EC1 CE ARACATI SAT 4', destino: 'ARACATI', regiao: 'INTERIOR' },
+  { filialRota: '994-EC1 CE ARACATI SAT 5', destino: 'ARACATI', regiao: 'INTERIOR' },
+  { filialRota: '994-EC1 CE ARACATI SAT 6', destino: 'ARACATI', regiao: 'INTERIOR' },
   { filialRota: '994-EC1 CE BARBALHA', destino: 'CRAJUBAR BARBALHA - LOCAL', regiao: 'INTERIOR' },
   { filialRota: '994-EC1 CE BARBALHA SAT 2', destino: 'CRAJUBAR BARBALHA - SATs', regiao: 'INTERIOR' },
   { filialRota: '994-EC1 CE BREJO SANTO', destino: 'CRAJUBAR BREJO SANTOS - LOCAL', regiao: 'INTERIOR' },
