@@ -1191,6 +1191,50 @@ app.post('/api/pcp-api/sync', (req, res) => {
   }
 })
 
+// Consulta ao vivo no Controle de Carga (executa scripts/sync_pcp_api.py --cargas-live-query localmente)
+app.post('/api/pcp-carga/live-query', (req, res) => {
+  const filters = req.body || {}
+  const scriptPath = path.join(__dirname, '../scripts/sync_pcp_api.py')
+  execFile(
+    'python',
+    [scriptPath, '--cargas-live-query', JSON.stringify(filters)],
+    { cwd: path.join(__dirname, '..'), maxBuffer: 25 * 1024 * 1024, timeout: 90000 },
+    (err, stdout, stderr) => {
+      if (err) {
+        console.error('Erro /api/pcp-carga/live-query:', stderr || err.message)
+        return res.status(500).json({ success: false, error: stderr || err.message })
+      }
+      try {
+        const parsed = JSON.parse(stdout.trim())
+        return res.json(parsed)
+      } catch (e) {
+        return res.status(500).json({ success: false, error: 'Resposta inválida do script Python', raw: stdout.slice(0, 500) })
+      }
+    }
+  )
+})
+
+// Dispara sincronização em segundo plano do Controle de Carga -> Supabase Storage
+app.post('/api/pcp-carga/sync', (req, res) => {
+  const days = Number(req.body?.days || 90)
+  const force = Boolean(req.body?.force)
+  const scriptPath = path.join(__dirname, '../scripts/sync_pcp_api.py')
+  const args = [scriptPath, '--cargas', '--days', String(days), '--once']
+  if (force) args.push('--force')
+  try {
+    const child = spawn('python', args, {
+      cwd: path.join(__dirname, '..'),
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore'
+    })
+    child.unref()
+    return res.json({ success: true, message: `Sincronização Controle de Carga (${days} dias) iniciada em segundo plano.` })
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err?.message || 'Erro ao iniciar sincronização.' })
+  }
+})
+
 app.listen(PORT, () => {
   console.log(`Backend API rodando com Supabase em http://localhost:${PORT}`)
 })

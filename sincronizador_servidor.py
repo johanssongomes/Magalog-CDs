@@ -1295,7 +1295,8 @@ active_syncs = {
     "estoque": False,
     "gchat": False,
     "api_pcp": False,
-    "api_pcp_query": False
+    "api_pcp_query": False,
+    "pcp_carga": False,
 }
 
 def _import_gchat_module():
@@ -1355,6 +1356,32 @@ def write_api_pcp_query_result(data):
         requests.post(url, headers=headers, json=payload, verify=False, timeout=20)
     except Exception as e:
         print(f"[API PCP QUERY AVISO] {e}")
+
+def get_supabase_pcp_carga_command():
+    try:
+        url = f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.pcp_carga_sync_command&select=value"
+        res = requests.get(url, headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"}, verify=False, timeout=8)
+        if res.status_code == 200:
+            data = res.json()
+            if data and "value" in data[0]:
+                val = data[0]["value"]
+                return json.loads(val) if isinstance(val, str) else val
+    except Exception:
+        pass
+    return None
+
+def _run_pcp_carga_sync_thread(days=90, force=False):
+    active_syncs["pcp_carga"] = True
+    try:
+        mod = _import_api_pcp_module()
+        if hasattr(mod, "has_sso_credentials") and not mod.has_sso_credentials():
+            print("[CARGA] Ignorando sync (sem .env SSO local; será atendida pelo sync_pcp_api.py).")
+            return
+        mod.sync_controle_carga(days=int(days or 90), force=bool(force))
+    except Exception as e:
+        print(f"[CARGA SYNC ERRO] {e}")
+    finally:
+        active_syncs["pcp_carga"] = False
 
 def _run_api_pcp_sync_thread(days=90, force=False, fast_only=False):
     active_syncs["api_pcp"] = True
@@ -1518,6 +1545,7 @@ def sentinel_loop():
     last_gchat_time = ""
     last_api_pcp_time = ""
     last_api_pcp_query_id = ""
+    last_pcp_carga_time = ""
     last_gchat_schedule_check = 0.0
     sent_schedule_slots = set()
     weekday_map = ["SEG", "TER", "QUA", "QUI", "SEX", "SAB", "DOM"]
@@ -1593,6 +1621,23 @@ def sentinel_loop():
                         threading.Thread(
                             target=_run_api_pcp_query_thread,
                             args=(api_q_cmd,),
+                            daemon=True
+                        ).start()
+
+            # --- Canal Controle de Carga (Sincronização via Site) ---
+            pcp_carga_cmd = get_supabase_pcp_carga_command()
+            if pcp_carga_cmd and isinstance(pcp_carga_cmd, dict):
+                pc_status = pcp_carga_cmd.get("status")
+                pc_req_time = pcp_carga_cmd.get("requested_at", "")
+                if pc_status == "requested" and pc_req_time != last_pcp_carga_time:
+                    last_pcp_carga_time = pc_req_time
+                    if not active_syncs["pcp_carga"]:
+                        days_c = pcp_carga_cmd.get("days", 90)
+                        force_c = pcp_carga_cmd.get("force", False)
+                        print(f"\n[CARGA] Sinal detectado do site às {pc_req_time} (days={days_c}, force={force_c}). Iniciando sync...")
+                        threading.Thread(
+                            target=_run_pcp_carga_sync_thread,
+                            args=(days_c, force_c),
                             daemon=True
                         ).start()
 

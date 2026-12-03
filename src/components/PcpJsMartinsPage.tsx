@@ -97,6 +97,7 @@ import {
   findCepInRange
 } from '../data/pcp_cep_ranges_params'
 import { ApiPcpTab } from './ApiPcpTab'
+import { ControleCargaTab } from './ControleCargaTab'
 
 // Mapeamento oficial da coluna STATUS para a descrição da Operação
 export const STATUS_PEDIDO_MAP: Record<string, string> = {
@@ -681,10 +682,10 @@ const MultiSelectDropdown: React.FC<MultiSelectDropdownProps> = ({
 }
 
 export const PcpJsMartinsPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'planejamento' | 'programacao' | 'controle' | 'cadastros' | 'api_pcp'>(() => {
+  const [activeTab, setActiveTab] = useState<'planejamento' | 'programacao' | 'controle' | 'cadastros' | 'api_pcp' | 'controle_carga'>(() => {
     try {
       const saved = localStorage.getItem('magalog_pcp_active_tab')
-      if (saved && ['planejamento', 'programacao', 'controle', 'cadastros', 'api_pcp'].includes(saved)) {
+      if (saved && ['planejamento', 'programacao', 'controle', 'cadastros', 'api_pcp', 'controle_carga'].includes(saved)) {
         return saved as any
       }
     } catch { }
@@ -2845,6 +2846,12 @@ export const PcpJsMartinsPage: React.FC = () => {
       label: 'API PCP',
       subtitle: 'Revisão de Pedidos (18 Colunas · Últimos 90 dias + Consulta ao Vivo)',
       icon: <Zap size={15} />
+    },
+    {
+      id: 'controle_carga',
+      label: 'Controle de Carga',
+      subtitle: 'Planos de Cargas e Lotes (15 Colunas · Últimos 90 dias + Consulta ao Vivo)',
+      icon: <Truck size={15} />
     }
   ] as const
 
@@ -11336,6 +11343,13 @@ export const PcpJsMartinsPage: React.FC = () => {
       {/* ------------------------------------------------------------------ */}
       {activeTab === 'api_pcp' && (
         <ApiPcpTab />
+      )}
+
+      {/* ------------------------------------------------------------------ */}
+      {/* ABA 6: CONTROLE DE CARGA (15 COLUNAS + LOTES EXPANSÍVEIS + LIVE)   */}
+      {/* ------------------------------------------------------------------ */}
+      {activeTab === 'controle_carga' && (
+        <ControleCargaTab />
       )}
 
       {/* ------------------------------------------------------------------ */}

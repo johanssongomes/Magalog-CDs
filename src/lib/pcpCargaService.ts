@@ -1,0 +1,307 @@
+import { supabase } from './supabase'
+
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || 'https://alwkfgqylejckbgienju.supabase.co'
+export const PCP_CARGA_BUCKET = 'pcp-controle-carga'
+
+export const PCP_CARGA_STATUS_MAP: Record<number, string> = {
+  2: 'Aguardando Confirmação',
+  3: 'Confirmada',
+  4: 'Cancelada',
+  5: 'Em produção',
+  6: 'Fechada',
+}
+
+export interface PcpCargaBatch {
+  id: string
+  consolidacao: string
+  agrupar_item: string
+  data_geracao: string      // YYYY-MM-DD HH:MM:SS (BRT)
+  modalidade: string
+  closeness: boolean
+  tipo_pedido: string
+  linha_producao: string
+  classificacao: string
+  usuario: string
+  destino_filial: string
+  destino_cliente: string
+  pedidos: number
+  pecas: number
+  cubagem: number
+  peso: number
+  valor: number
+}
+
+export interface PcpCarga {
+  filial: string
+  id_carga: string
+  status_id: number
+  data_criacao: string       // YYYY-MM-DD HH:MM:SS
+  data_carregamento: string  // YYYY-MM-DD HH:MM:SS (BRT)
+  transportador: string
+  tipo_veiculo: string
+  capacidade_veiculo: number
+  plano_transporte: string
+  total_lotes: number
+  total_pedidos: number
+  pecas: number
+  cubagem: number
+  peso: number
+  valor: number
+  lotes: PcpCargaBatch[]
+}
+
+export interface PcpCargaChunkMeta {
+  month: string
+  file: string
+  count: number
+}
+
+export interface PcpCargaManifest {
+  updated_at: string
+  branch: number
+  days_window: number
+  date_from: string
+  date_to: string
+  total_cargas: number
+  total_lotes: number
+  status_counts: Record<string, number>
+  chunks: PcpCargaChunkMeta[]
+}
+
+export interface PcpCargaSyncStatus {
+  status: 'idle' | 'requested' | 'running' | 'completed' | 'error'
+  message?: string
+  days_window?: number
+  total_cargas?: number
+  total_lotes?: number
+  elapsed_seconds?: number
+  updated_at?: string
+  requested_at?: string
+}
+
+export interface PcpCargaLiveFilters {
+  startDate?: string
+  endDate?: string
+  startDateCreated?: string
+  endDateCreated?: string
+  status?: string
+  productionLine?: string
+  transportPlanId?: string
+  carrierDescription?: string
+  shipmentId?: string
+  batchId?: string
+  user?: string
+  orderClassification?: string
+  limit?: number
+  offset?: number
+}
+
+export function getCargaStatusLabel(statusId: number): string {
+  return PCP_CARGA_STATUS_MAP[statusId] || (statusId ? `${statusId} - Outros` : '-')
+}
+
+export function formatDateBR(raw?: string | null): string {
+  if (!raw) return '-'
+  const s = String(raw).slice(0, 10)
+  const parts = s.split('-')
+  if (parts.length === 3 && parts[0].length === 4) {
+    return `${parts[2]}/${parts[1]}/${parts[0]}`
+  }
+  return s || '-'
+}
+
+export function formatDateTimeBR(raw?: string | null): string {
+  if (!raw) return '-'
+  const s = String(raw).trim()
+  const datePart = s.slice(0, 10)
+  const timePart = s.slice(11, 19)
+  const parts = datePart.split('-')
+  if (parts.length === 3 && parts[0].length === 4) {
+    const brDate = `${parts[2]}/${parts[1]}/${parts[0]}`
+    return timePart ? `${brDate} ${timePart}` : brDate
+  }
+  return s || '-'
+}
+
+export async function fetchPcpCargaManifest(): Promise<PcpCargaManifest | null> {
+  try {
+    const url = `${SUPABASE_URL}/storage/v1/object/public/${PCP_CARGA_BUCKET}/manifest.json?t=${Date.now()}`
+    const res = await fetch(url, { cache: 'no-store' })
+    if (!res.ok) return null
+    return (await res.json()) as PcpCargaManifest
+  } catch {
+    return null
+  }
+}
+
+export async function fetchPcpCargaChunk(file: string, cacheKey?: string): Promise<PcpCarga[]> {
+  const url = `${SUPABASE_URL}/storage/v1/object/public/${PCP_CARGA_BUCKET}/${file}?t=${encodeURIComponent(cacheKey || String(Date.now()))}`
+  const res = await fetch(url, { cache: 'no-store' })
+  if (!res.ok) return []
+  const data = await res.json()
+  return Array.isArray(data?.records) ? (data.records as PcpCarga[]) : []
+}
+
+export async function getPcpCargaSyncStatus(): Promise<PcpCargaSyncStatus> {
+  try {
+    const { data, error } = await supabase
+      .from('performance_metrics')
+      .select('value, updated_at')
+      .eq('cell_key', 'pcp_carga_sync_command')
+      .maybeSingle()
+
+    if (!error && data?.value) {
+      const parsed = JSON.parse(data.value)
+      return { ...parsed, updated_at: parsed.updated_at || data.updated_at }
+    }
+  } catch { }
+  return { status: 'idle' }
+}
+
+export async function triggerPcpCargaSync(
+  days: number = 90,
+  force: boolean = false
+): Promise<{ success: boolean; message: string }> {
+  const now = new Date().toISOString()
+  try {
+    // 1. Tenta disparar direto no backend local Express
+    try {
+      const localRes = await fetch('/api/pcp-carga/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ days, force }),
+      })
+      if (localRes.ok) {
+        return {
+          success: true,
+          message: `Sincronização de Controle de Carga (${days} dias) iniciada no servidor local!`,
+        }
+      }
+    } catch { }
+
+    // 2. Fallback via Supabase para o sentinela corporativo
+    await supabase
+      .from('performance_metrics')
+      .upsert(
+        {
+          cell_key: 'pcp_carga_sync_command',
+          value: JSON.stringify({
+            status: 'requested',
+            days,
+            force,
+            requested_at: now,
+            updated_at: now,
+            message: `Solicitação enviada (${days} dias)... Aguardando sincronizador corporativo.`,
+          }),
+          updated_at: now,
+        },
+        { onConflict: 'cell_key' }
+      )
+
+    return {
+      success: true,
+      message: `Sincronização de ${days} dias solicitada!`,
+    }
+  } catch (err: any) {
+    return { success: false, message: err?.message || 'Erro ao solicitar sincronização.' }
+  }
+}
+
+export async function resetPcpCargaSyncStatus(): Promise<void> {
+  const now = new Date().toISOString()
+  try {
+    await supabase
+      .from('performance_metrics')
+      .upsert(
+        {
+          cell_key: 'pcp_carga_sync_command',
+          value: JSON.stringify({ status: 'idle', message: '', updated_at: now }),
+          updated_at: now,
+        },
+        { onConflict: 'cell_key' }
+      )
+  } catch { }
+}
+
+export async function runPcpCargaLiveQuery(
+  filters: PcpCargaLiveFilters
+): Promise<{ success: boolean; records: PcpCarga[]; totalRecords: number; error?: string; source?: 'local' | 'sentinel' }> {
+  // 1. Tenta backend local Express
+  try {
+    const res = await fetch('/api/pcp-carga/live-query', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(filters),
+    })
+    if (res.ok) {
+      const json = await res.json()
+      if (json.success) {
+        return {
+          success: true,
+          records: json.records || [],
+          totalRecords: json.totalRecords ?? (json.records?.length || 0),
+          source: 'local',
+        }
+      }
+    }
+  } catch { }
+
+  // 2. Fallback via Supabase bridge multiusuário (pcp_carga_qreq_<id> -> pcp_carga_qres_<id>)
+  const requestId = `c_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  const reqKey = `pcp_carga_qreq_${requestId}`
+  const resKey = `pcp_carga_qres_${requestId}`
+  const now = new Date().toISOString()
+  try {
+    await supabase
+      .from('performance_metrics')
+      .upsert(
+        {
+          cell_key: reqKey,
+          value: JSON.stringify({
+            status: 'requested',
+            request_id: requestId,
+            filters,
+            requested_at: now,
+          }),
+          updated_at: now,
+        },
+        { onConflict: 'cell_key' }
+      )
+
+    const deadline = Date.now() + 35000
+    while (Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 1000))
+      const { data } = await supabase
+        .from('performance_metrics')
+        .select('value')
+        .eq('cell_key', resKey)
+        .maybeSingle()
+
+      if (data?.value) {
+        try {
+          const parsed = JSON.parse(data.value)
+          if (parsed.request_id === requestId) {
+            if (parsed.status === 'error') {
+              return { success: false, records: [], totalRecords: 0, error: parsed.error || 'Erro na consulta ao vivo.' }
+            }
+            return {
+              success: true,
+              records: parsed.records || [],
+              totalRecords: parsed.totalRecords ?? (parsed.records?.length || 0),
+              source: 'sentinel',
+            }
+          }
+        } catch { }
+      }
+    }
+
+    return {
+      success: false,
+      records: [],
+      totalRecords: 0,
+      error: 'Tempo esgotado aguardando o servidor (verifique se sync_pcp_api.py está rodando no servidor corporativo).',
+    }
+  } catch (err: any) {
+    return { success: false, records: [], totalRecords: 0, error: err?.message || 'Erro ao consultar API ao vivo.' }
+  }
+}

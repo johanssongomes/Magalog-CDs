@@ -73,6 +73,16 @@ SSO_REDIRECT_URI = "https://magalulog.magazineluiza.com.br"
 LOGISTIC_AUTH_URL = "https://logistic-auth-api-ui.magazineluiza.com.br/v1/logistic-auth-api-ui/bf/authentication-sso"
 PCP_API_BASE = f"https://pcp-api-ui.magazineluiza.com.br/api"
 STORAGE_BUCKET = "pcp-api-orders"
+CARGA_STORAGE_BUCKET = "pcp-controle-carga"
+CARGA_CACHE_DIR = BASE_DIR / ".cache" / "pcp_carga_daily"
+CARGA_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+CARGA_STATUS_MAP = {
+    2: "Aguardando Confirmação",
+    3: "Confirmada",
+    4: "Cancelada",
+    5: "Em produção",
+    6: "Fechada",
+}
 
 # Carrega .env local (procura na pasta do script, na raiz do projeto e no diretório atual)
 def load_dotenv_file():
@@ -162,20 +172,20 @@ def update_sync_status(payload: dict):
         print(f"[API PCP] Aviso ao atualizar status no Supabase: {e}", flush=True)
 
 
-def ensure_storage_bucket():
-    """Garante que o bucket público pcp-api-orders existe no Supabase Storage."""
+def ensure_storage_bucket(bucket_name: str = STORAGE_BUCKET):
+    """Garante que o bucket público existe no Supabase Storage."""
     url = f"{SUPABASE_URL}/storage/v1/bucket"
     r = requests.get(url, headers=supa_headers(None), timeout=20, verify=False)
     if r.status_code == 200:
         buckets = r.json() or []
-        if any(b.get("id") == STORAGE_BUCKET or b.get("name") == STORAGE_BUCKET for b in buckets):
+        if any(b.get("id") == bucket_name or b.get("name") == bucket_name for b in buckets):
             return True
     r2 = requests.post(
         url,
         headers=supa_headers(),
         json={
-            "id": STORAGE_BUCKET,
-            "name": STORAGE_BUCKET,
+            "id": bucket_name,
+            "name": bucket_name,
             "public": True,
             "file_size_limit": 52428800,  # 50MB
         },
@@ -183,16 +193,16 @@ def ensure_storage_bucket():
         verify=False,
     )
     if r2.status_code in (200, 201, 409):
-        print(f"[API PCP] Bucket '{STORAGE_BUCKET}' pronto.", flush=True)
+        print(f"[API PCP] Bucket '{bucket_name}' pronto.", flush=True)
         return True
-    print(f"[API PCP] Aviso ao criar bucket '{STORAGE_BUCKET}': HTTP {r2.status_code} {r2.text[:200]}", flush=True)
+    print(f"[API PCP] Aviso ao criar bucket '{bucket_name}': HTTP {r2.status_code} {r2.text[:200]}", flush=True)
     return False
 
 
-def upload_storage_json(filename: str, data_obj) -> bool:
-    """Faz upload/upsert de um arquivo JSON no bucket público pcp-api-orders (com Keep-Alive)."""
+def upload_storage_json(filename: str, data_obj, bucket_name: str = STORAGE_BUCKET) -> bool:
+    """Faz upload/upsert de um arquivo JSON em um bucket público do Supabase Storage (com Keep-Alive)."""
     raw = json.dumps(data_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    url = f"{SUPABASE_URL}/storage/v1/object/{STORAGE_BUCKET}/{filename}"
+    url = f"{SUPABASE_URL}/storage/v1/object/{bucket_name}/{filename}"
     headers = {
         "apikey": SUPABASE_KEY,
         "Authorization": f"Bearer {SUPABASE_KEY}",
@@ -205,11 +215,31 @@ def upload_storage_json(filename: str, data_obj) -> bool:
             r = SUPA_SESSION.post(url, headers=headers, data=raw, timeout=90, verify=False)
             if r.status_code in (200, 201):
                 return True
-            print(f"[API PCP] Upload '{filename}' falhou (tentativa {attempt+1}): HTTP {r.status_code} {r.text[:200]}", flush=True)
+            print(f"[API PCP] Upload '{bucket_name}/{filename}' falhou (tentativa {attempt+1}): HTTP {r.status_code} {r.text[:200]}", flush=True)
         except Exception as e:
-            print(f"[API PCP] Erro upload '{filename}' (tentativa {attempt+1}): {e}", flush=True)
+            print(f"[API PCP] Erro upload '{bucket_name}/{filename}' (tentativa {attempt+1}): {e}", flush=True)
         time.sleep(1.5)
     return False
+
+
+def update_carga_sync_status(payload: dict):
+    """Atualiza o status da sincronização de Controle de Carga em performance_metrics."""
+    try:
+        payload["updated_at"] = now_iso()
+        body = {
+            "cell_key": "pcp_carga_sync_command",
+            "value": json.dumps(payload, ensure_ascii=False),
+            "updated_at": payload["updated_at"],
+        }
+        SUPA_SESSION.post(
+            f"{SUPABASE_URL}/rest/v1/performance_metrics?on_conflict=cell_key",
+            headers={**supa_headers(), "Prefer": "resolution=merge-duplicates"},
+            json=body,
+            timeout=20,
+            verify=False,
+        )
+    except Exception as e:
+        print(f"[CARGA] Aviso ao atualizar status no Supabase: {e}", flush=True)
 
 
 class PcpApiClient:
@@ -1351,13 +1381,397 @@ def run_live_query(filters: dict, client: PcpApiClient = None) -> dict:
 
 
 # =========================================================================
+# CONTROLE DE CARGA (GET /api/reports/batches) -> BUCKET pcp-controle-carga
+# =========================================================================
+
+_BRT_TZ = timezone(timedelta(hours=-3))
+
+
+def _iso_utc_to_brt_str(raw: str) -> str:
+    """Converte ISO UTC ('2026-12-03T02:01:00.000Z') para 'YYYY-MM-DD HH:MM:SS' em America/Sao_Paulo (UTC-3)."""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    try:
+        if "T" in s and (s.endswith("Z") or "+" in s[10:] or "-" in s[10:]):
+            dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+            dt_brt = dt.astimezone(_BRT_TZ)
+            return dt_brt.strftime("%Y-%m-%d %H:%M:%S")
+        if "T" in s:
+            return s.replace("T", " ")[:19]
+        return s[:19]
+    except Exception:
+        return s.replace("T", " ")[:19]
+
+
+def normalize_carga(rec: dict) -> dict:
+    """Normaliza um registro de GET /api/reports/batches (15 colunas principais + lotes embutidos)."""
+    branch = rec.get("branch") or {}
+    shipment = rec.get("shipment") or {}
+    carrier = rec.get("carrier") or {}
+    carrier_type = carrier.get("type") or {}
+    carrier_cap = carrier.get("capacity") or {}
+    tp = rec.get("transportPlan") or {}
+    tot = rec.get("totalizers") or {}
+
+    load_time_brt = _iso_utc_to_brt_str(rec.get("loadTime") or "")
+    if not load_time_brt:
+        s_date = str(rec.get("shipmentDate") or "")[:10]
+        s_hour = str(rec.get("shipmentHour") or "")[:8]
+        load_time_brt = f"{s_date} {s_hour}".strip() if s_date else ""
+
+    created_at = _iso_utc_to_brt_str(rec.get("shipmentCreatedAt") or "")
+
+    raw_batches = rec.get("batches") or []
+    lotes = []
+    for b in raw_batches:
+        if not isinstance(b, dict):
+            continue
+        b_tot = b.get("totalizers") or {}
+        b_dest = b.get("destination") or {}
+        b_dest_branch = b_dest.get("branch") or {}
+        b_dest_cust = b_dest.get("customer") or {}
+        b_deliv = b.get("deliveryMode") or {}
+        b_line = b.get("productionLine") or {}
+        b_class = b.get("classification") or {}
+        b_user = b.get("user") or {}
+
+        lotes.append({
+            "id": str(b.get("id") or ""),
+            "consolidacao": str(b.get("consolidationType") or ""),
+            "agrupar_item": str(b.get("groupByItem") or b.get("itemClassification") or ""),
+            "data_geracao": _iso_utc_to_brt_str(b.get("batchDate") or ""),
+            "modalidade": str(b_deliv.get("description") or ""),
+            "closeness": bool(b.get("isCloseness")),
+            "tipo_pedido": str(b.get("orderClassification") or ""),
+            "linha_producao": str(b_line.get("description") or ""),
+            "classificacao": str(b_class.get("description") or ""),
+            "usuario": str(b_user.get("name") or ""),
+            "destino_filial": str(b_dest_branch.get("description") or ""),
+            "destino_cliente": str(b_dest_cust.get("description") or ""),
+            "pedidos": int(b_tot.get("orders") or 0),
+            "pecas": int(b_tot.get("parts") or 0),
+            "cubagem": round(float(b_tot.get("volume") or 0), 4),
+            "peso": round(float(b_tot.get("weight") or 0), 2),
+            "valor": round(float(b_tot.get("value") or 0), 2),
+        })
+
+    return {
+        "filial": str(branch.get("id") or BRANCH_ID),
+        "id_carga": str(shipment.get("id") or ""),
+        "status_id": int(shipment.get("status") or 0),
+        "data_criacao": created_at,
+        "data_carregamento": load_time_brt,
+        "transportador": str(carrier.get("description") or ""),
+        "tipo_veiculo": str(carrier_type.get("description") or ""),
+        "capacidade_veiculo": round(float(carrier_cap.get("volume") or 0), 2),
+        "plano_transporte": str(tp.get("description") or ""),
+        "total_lotes": int(tot.get("batches") or len(lotes)),
+        "total_pedidos": int(tot.get("orders") or 0),
+        "pecas": int(tot.get("parts") or 0),
+        "cubagem": round(float(tot.get("volume") or 0), 4),
+        "peso": round(float(tot.get("weight") or 0), 2),
+        "valor": round(float(tot.get("value") or 0), 2),
+        "lotes": lotes,
+    }
+
+
+def _fetch_cargas_window(client: PcpApiClient, d_start: str, d_end: str, date_mode: str = "created") -> list:
+    """Busca todas as cargas de um intervalo paginando com limit=500."""
+    limit = 500
+    offset = 0
+    all_records = []
+    while True:
+        params = {
+            "branchId": str(BRANCH_ID),
+            "count": "true",
+            "offset": offset,
+            "limit": limit,
+        }
+        if date_mode == "load":
+            params["startDate"] = d_start
+            params["endDate"] = d_end
+        else:
+            params["startDateCreated"] = d_start
+            params["endDateCreated"] = d_end
+
+        data = client.get_json("/reports/batches", params, timeout=45, retries=3)
+        recs = data.get("records") or []
+        meta = data.get("meta") or {}
+        total_records = int(meta.get("totalRecords") or 0)
+        if not recs:
+            break
+        all_records.extend(recs)
+        offset += len(recs)
+        if total_records > 0 and offset >= total_records:
+            break
+        if len(recs) < limit:
+            break
+    return all_records
+
+
+def _publish_cargas_to_supabase(all_cargas_by_id: dict, date_from: str, date_to: str, days: int) -> dict:
+    """Agrupa cargas por mês (YYYY-MM) e publica chunks + manifest.json no bucket pcp-controle-carga."""
+    by_month = {}
+    status_counts = {}
+    total_lotes = 0
+    for c in all_cargas_by_id.values():
+        ref_dt = c.get("data_carregamento") or c.get("data_criacao") or date_to
+        month = str(ref_dt)[:7] if len(str(ref_dt)) >= 7 else date_to[:7]
+        by_month.setdefault(month, []).append(c)
+        st_key = str(c.get("status_id") or 0)
+        status_counts[st_key] = status_counts.get(st_key, 0) + 1
+        total_lotes += int(c.get("total_lotes") or 0)
+
+    chunks_meta = []
+    for month in sorted(by_month.keys(), reverse=True):
+        rows = by_month[month]
+        rows.sort(
+            key=lambda x: (x.get("data_carregamento") or x.get("data_criacao") or "", x.get("id_carga") or ""),
+            reverse=True,
+        )
+        filename = f"chunk_{month}.json"
+        upload_storage_json(
+            filename,
+            {"month": month, "records": rows},
+            bucket_name=CARGA_STORAGE_BUCKET,
+        )
+        chunks_meta.append({"month": month, "file": filename, "count": len(rows)})
+
+    manifest = {
+        "updated_at": now_iso(),
+        "branch": BRANCH_ID,
+        "days_window": days,
+        "date_from": date_from,
+        "date_to": date_to,
+        "total_cargas": len(all_cargas_by_id),
+        "total_lotes": total_lotes,
+        "status_counts": status_counts,
+        "chunks": chunks_meta,
+    }
+    upload_storage_json("manifest.json", manifest, bucket_name=CARGA_STORAGE_BUCKET)
+    return manifest
+
+
+def sync_controle_carga(days: int = 90, force: bool = False, refresh_recent_days: int = 7) -> dict:
+    """
+    Sincroniza o relatório Controle de Carga (GET /api/reports/batches) dos últimos N dias
+    para o bucket público Supabase Storage 'pcp-controle-carga'.
+    """
+    t0 = time.time()
+    today = date.today()
+    date_to = today.isoformat()
+    date_from = (today - timedelta(days=days)).isoformat()
+    recent_cutoff = (today - timedelta(days=refresh_recent_days)).isoformat()
+
+    print(f"[CARGA] Iniciando sincronização Controle de Carga: {date_from} até {date_to} ({days} dias)...", flush=True)
+    update_carga_sync_status({
+        "status": "running",
+        "message": f"Autenticando no SSO Magalu (janela {days} dias)...",
+        "days_window": days,
+        "total_cargas": 0,
+    })
+
+    if not ensure_storage_bucket(CARGA_STORAGE_BUCKET):
+        msg = f"Não foi possível preparar o bucket {CARGA_STORAGE_BUCKET} no Supabase."
+        update_carga_sync_status({"status": "error", "message": msg})
+        return {"success": False, "error": msg}
+
+    client = PcpApiClient()
+    try:
+        if not client.jwt:
+            client.authenticate()
+    except Exception as e:
+        msg = f"Falha no login SSO Magalu: {e}"
+        print(f"[CARGA] ERRO: {msg}", flush=True)
+        update_carga_sync_status({"status": "error", "message": msg})
+        return {"success": False, "error": msg}
+
+    # Divide a janela em blocos de 5 dias (90 dias = 18 blocos -> ~18-25 requisições rápidas!)
+    windows = []
+    cur = today - timedelta(days=days)
+    while cur <= today:
+        w_end = min(cur + timedelta(days=4), today)
+        windows.append((cur.isoformat(), w_end.isoformat()))
+        cur = w_end + timedelta(days=1)
+
+    all_cargas_by_id = {}
+    windows_to_fetch = []
+
+    for w_start, w_end in windows:
+        cache_f = CARGA_CACHE_DIR / f"range_{w_start}_{w_end}.json"
+        if not force and w_end < recent_cutoff and cache_f.exists():
+            try:
+                cached = json.loads(cache_f.read_text(encoding="utf-8"))
+                for c in cached:
+                    if c.get("id_carga"):
+                        all_cargas_by_id[c["id_carga"]] = c
+                continue
+            except Exception:
+                pass
+        windows_to_fetch.append((w_start, w_end))
+
+    print(
+        f"[CARGA] {len(windows) - len(windows_to_fetch)} bloco(s) em cache | {len(windows_to_fetch)} bloco(s) para consultar na API",
+        flush=True,
+    )
+    update_carga_sync_status({
+        "status": "running",
+        "message": f"Baixando cargas ({len(windows_to_fetch)} blocos de 5 dias)...",
+        "days_window": days,
+        "total_cargas": len(all_cargas_by_id),
+    })
+
+    def _fetch_one_window(w_start: str, w_end: str):
+        raw_created = _fetch_cargas_window(client, w_start, w_end, date_mode="created")
+        w_map = {}
+        for rec in raw_created:
+            norm = normalize_carga(rec)
+            if norm["id_carga"]:
+                w_map[norm["id_carga"]] = norm
+        # Para blocos recentes, também busca por data de carregamento (pega cargas criadas antes mas carregadas agora)
+        if w_end >= recent_cutoff:
+            raw_load = _fetch_cargas_window(client, w_start, w_end, date_mode="load")
+            for rec in raw_load:
+                norm = normalize_carga(rec)
+                if norm["id_carga"]:
+                    w_map[norm["id_carga"]] = norm
+        rows_norm = list(w_map.values())
+        cache_f = CARGA_CACHE_DIR / f"range_{w_start}_{w_end}.json"
+        try:
+            cache_f.write_text(json.dumps(rows_norm, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        except Exception:
+            pass
+        return w_start, w_end, rows_norm
+
+    errors = []
+    done_count = len(windows) - len(windows_to_fetch)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = {pool.submit(_fetch_one_window, ws, we): (ws, we) for ws, we in windows_to_fetch}
+        for fut in as_completed(futs):
+            ws, we = futs[fut]
+            try:
+                _, _, rows_w = fut.result()
+                for c in rows_w:
+                    all_cargas_by_id[c["id_carga"]] = c
+                done_count += 1
+                print(
+                    f"[CARGA] Bloco {ws}..{we} OK ({len(rows_w)} cargas) | Progresso: {done_count}/{len(windows)} | Total: {len(all_cargas_by_id)}",
+                    flush=True,
+                )
+                update_carga_sync_status({
+                    "status": "running",
+                    "message": f"Sincronizando {ws}..{we} ({done_count}/{len(windows)}) — {len(all_cargas_by_id):,} cargas...".replace(",", "."),
+                    "days_window": days,
+                    "total_cargas": len(all_cargas_by_id),
+                })
+            except Exception as e:
+                errors.append(f"{ws}..{we}: {e}")
+                print(f"[CARGA] ERRO bloco {ws}..{we}: {e}", flush=True)
+
+    client._save_cached_session()
+
+    if len(all_cargas_by_id) == 0:
+        msg = "Nenhuma carga retornada pela API PCP Controle de Carga."
+        update_carga_sync_status({"status": "error", "message": msg})
+        return {"success": False, "error": msg}
+
+    manifest = _publish_cargas_to_supabase(all_cargas_by_id, date_from, date_to, days)
+    elapsed = round(time.time() - t0, 1)
+    summary_msg = (
+        f"Controle de Carga atualizado em {elapsed}s: {manifest['total_cargas']:,} cargas e {manifest['total_lotes']:,} lotes."
+    ).replace(",", ".")
+    if errors:
+        summary_msg += f" ({len(errors)} avisos)"
+
+    print(f"[CARGA] {summary_msg}", flush=True)
+    update_carga_sync_status({
+        "status": "completed",
+        "message": summary_msg,
+        "days_window": days,
+        "total_cargas": manifest["total_cargas"],
+        "total_lotes": manifest["total_lotes"],
+        "elapsed_seconds": elapsed,
+        "errors_count": len(errors),
+    })
+    return {"success": True, "manifest": manifest, "elapsed": elapsed, "errors": errors}
+
+
+def run_carga_live_query(filters: dict, client: PcpApiClient = None) -> dict:
+    """Executa consulta ao vivo em GET /api/reports/batches (Controle de Carga)."""
+    if client is None:
+        client = PcpApiClient()
+    if not client.jwt:
+        client.authenticate()
+
+    params = {
+        "branchId": str(BRANCH_ID),
+        "limit": min(int(filters.get("limit") or 500), 500),
+        "offset": int(filters.get("offset") or 0),
+        "count": "true",
+    }
+    for k in [
+        "startDate",
+        "endDate",
+        "startDateCreated",
+        "endDateCreated",
+        "status",
+        "productionLine",
+        "transportPlanId",
+        "carrierDescription",
+        "shipmentId",
+        "batchId",
+        "user",
+        "orderClassification",
+    ]:
+        val = filters.get(k)
+        if val is not None and str(val).strip() != "":
+            params[k] = str(val).strip()
+
+    # Se vierem múltiplos shipmentId ou batchId separados por vírgula/espaço/linha
+    for id_key in ("shipmentId", "batchId"):
+        if id_key in params:
+            ids = [x.strip() for x in re.split(r"[,;\s\n]+", params[id_key]) if x.strip()]
+            if len(ids) > 1:
+                seen = {}
+                for single_id in ids[:50]:
+                    p = {**params, id_key: single_id, "offset": 0, "limit": 500, "count": "false"}
+                    data = client.get_json("/reports/batches", p, timeout=30, retries=2)
+                    for rec in data.get("records") or []:
+                        norm = normalize_carga(rec)
+                        if norm["id_carga"]:
+                            seen[norm["id_carga"]] = norm
+                client._save_cached_session()
+                rows = list(seen.values())
+                return {
+                    "success": True,
+                    "totalRecords": len(rows),
+                    "records": rows,
+                    "queried_at": now_iso(),
+                }
+            elif len(ids) == 1:
+                params[id_key] = ids[0]
+
+    data = client.get_json("/reports/batches", params, timeout=40, retries=2)
+    client._save_cached_session()
+    rows = [normalize_carga(rec) for rec in (data.get("records") or [])]
+    meta = data.get("meta") or {}
+    return {
+        "success": True,
+        "totalRecords": int(meta.get("totalRecords") or len(rows)),
+        "records": rows,
+        "queried_at": now_iso(),
+    }
+
+
+# =========================================================================
 # SENTINELA MULTIUSUÁRIO PARA CONSULTAS AO VIVO + COMANDOS DO SITE
 # =========================================================================
 
 _LIVE_SENTINEL_STARTED = False
 _LIVE_SENTINEL_LOCK = threading.Lock()
 _PROCESSED_QUERY_IDS = set()
-_SYNC_ACTIVE_FLAG = {"running": False}
+_SYNC_ACTIVE_FLAG = {"running": False, "carga_running": False}
 
 
 def _upsert_metric(cell_key: str, data_obj: dict):
@@ -1391,10 +1805,10 @@ def _delete_metric(cell_key: str):
 
 
 def _cleanup_old_live_queries():
-    """Remove chaves temporárias pcp_api_qreq_* e pcp_api_qres_* com mais de 5 minutos."""
+    """Remove chaves temporárias pcp_api_qreq_*/qres_* e pcp_carga_qreq_*/qres_* com mais de 5 minutos."""
     try:
         cutoff = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
-        for prefix in ("pcp_api_qreq_", "pcp_api_qres_"):
+        for prefix in ("pcp_api_qreq_", "pcp_api_qres_", "pcp_carga_qreq_", "pcp_carga_qres_"):
             SUPA_SESSION.delete(
                 f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=like.{prefix}*&updated_at=lt.{urllib.parse.quote(cutoff, safe='')}",
                 headers=supa_headers(None),
@@ -1420,25 +1834,30 @@ def start_live_query_listener(shared_client: PcpApiClient = None):
     client = shared_client or PcpApiClient()
     query_pool = ThreadPoolExecutor(max_workers=6)
 
-    def _handle_one_query(req_key: str, cmd: dict, is_legacy: bool = False):
+    def _handle_one_query(req_key: str, cmd: dict, is_legacy: bool = False, is_carga: bool = False):
         req_id = str(cmd.get("request_id") or "").strip()
         if not req_id:
             return
-        res_key = "pcp_api_query_result" if is_legacy else f"pcp_api_qres_{req_id}"
+        if is_carga:
+            res_key = f"pcp_carga_qres_{req_id}"
+            tag = "CARGA LIVE"
+        else:
+            res_key = "pcp_api_query_result" if is_legacy else f"pcp_api_qres_{req_id}"
+            tag = "API PCP LIVE"
         t_q = time.time()
         try:
             filters = cmd.get("filters") or {}
-            print(f"[API PCP LIVE] Atendendo consulta {req_id} ({filters})...", flush=True)
-            res = run_live_query(filters, client=client)
+            print(f"[{tag}] Atendendo consulta {req_id} ({filters})...", flush=True)
+            res = run_carga_live_query(filters, client=client) if is_carga else run_live_query(filters, client=client)
             res["request_id"] = req_id
             res["status"] = "completed"
             _upsert_metric(res_key, res)
             print(
-                f"[API PCP LIVE] Consulta {req_id} OK: {len(res.get('records', []))} pedido(s) em {time.time()-t_q:.2f}s!",
+                f"[{tag}] Consulta {req_id} OK: {len(res.get('records', []))} registro(s) em {time.time()-t_q:.2f}s!",
                 flush=True,
             )
         except Exception as e:
-            print(f"[API PCP LIVE] ERRO consulta {req_id}: {e}", flush=True)
+            print(f"[{tag}] ERRO consulta {req_id}: {e}", flush=True)
             _upsert_metric(res_key, {
                 "request_id": req_id,
                 "status": "error",
@@ -1473,7 +1892,28 @@ def start_live_query_listener(shared_client: PcpApiClient = None):
                         req_id = str(cmd.get("request_id") or "")
                         if req_id and req_id not in _PROCESSED_QUERY_IDS:
                             _PROCESSED_QUERY_IDS.add(req_id)
-                            query_pool.submit(_handle_one_query, ck, cmd, False)
+                            query_pool.submit(_handle_one_query, ck, cmd, False, False)
+
+                # 1b. Busca todas as requisições pendentes de Controle de Carga (pcp_carga_qreq_*)
+                r_c = SUPA_SESSION.get(
+                    f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=like.pcp_carga_qreq_*&select=cell_key,value",
+                    headers=supa_headers(None),
+                    timeout=10,
+                    verify=False,
+                )
+                if r_c.status_code == 200:
+                    for row in (r_c.json() or []):
+                        ck = row.get("cell_key") or ""
+                        val = row.get("value")
+                        if not val:
+                            continue
+                        cmd = json.loads(val) if isinstance(val, str) else val
+                        if not isinstance(cmd, dict) or cmd.get("status") != "requested":
+                            continue
+                        req_id = str(cmd.get("request_id") or "")
+                        if req_id and req_id not in _PROCESSED_QUERY_IDS:
+                            _PROCESSED_QUERY_IDS.add(req_id)
+                            query_pool.submit(_handle_one_query, ck, cmd, False, True)
 
                 # 2. Compatibilidade com canal legado (pcp_api_query_command)
                 r_leg = SUPA_SESSION.get(
@@ -1525,6 +1965,7 @@ def run_sentinel_forever(shared_client: PcpApiClient = None):
     print("=" * 70 + "\n", flush=True)
 
     last_sync_req = ""
+    last_carga_sync_req = ""
     while True:
         try:
             r = SUPA_SESSION.get(
@@ -1554,6 +1995,34 @@ def run_sentinel_forever(shared_client: PcpApiClient = None):
                                     _SYNC_ACTIVE_FLAG["running"] = False
 
                             threading.Thread(target=_bg_sync, daemon=True).start()
+
+            # Canal Controle de Carga (pcp_carga_sync_command)
+            r_carga = SUPA_SESSION.get(
+                f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.pcp_carga_sync_command&select=value",
+                headers=supa_headers(None),
+                timeout=10,
+                verify=False,
+            )
+            if r_carga.status_code == 200:
+                rows_c = r_carga.json() or []
+                if rows_c and rows_c[0].get("value"):
+                    cmd_c = json.loads(rows_c[0]["value"]) if isinstance(rows_c[0]["value"], str) else rows_c[0]["value"]
+                    if isinstance(cmd_c, dict) and cmd_c.get("status") == "requested":
+                        req_at_c = str(cmd_c.get("requested_at") or "")
+                        if req_at_c and req_at_c != last_carga_sync_req and not _SYNC_ACTIVE_FLAG["carga_running"]:
+                            last_carga_sync_req = req_at_c
+                            days_c = int(cmd_c.get("days") or 90)
+                            force_c = bool(cmd_c.get("force"))
+                            print(f"\n[CARGA] Comando recebido do site ({req_at_c}): days={days_c}, force={force_c}", flush=True)
+
+                            def _bg_carga_sync(d=days_c, f=force_c):
+                                _SYNC_ACTIVE_FLAG["carga_running"] = True
+                                try:
+                                    sync_controle_carga(days=d, force=f)
+                                finally:
+                                    _SYNC_ACTIVE_FLAG["carga_running"] = False
+
+                            threading.Thread(target=_bg_carga_sync, daemon=True).start()
         except Exception as e:
             print(f"[API PCP SENTINELA AVISO] {e}", flush=True)
         time.sleep(2.0)
@@ -1568,12 +2037,24 @@ if __name__ == "__main__":
     parser.add_argument("--fast", action="store_true", help="Roda apenas a Fase 1 ultrarrápida (todos ativos + carteira + cache)")
     parser.add_argument("--once", action="store_true", help="Executa a sincronização uma vez e encerra (sem modo sentinela)")
     parser.add_argument("--watch", action="store_true", help="Entra direto no modo sentinela sem sincronização inicial")
-    parser.add_argument("--live-query", type=str, default="", help="JSON com filtros para consulta ao vivo")
+    parser.add_argument("--live-query", type=str, default="", help="JSON com filtros para consulta ao vivo de pedidos")
+    parser.add_argument("--cargas", action="store_true", help="Sincroniza o relatório Controle de Carga (pcp-controle-carga)")
+    parser.add_argument("--cargas-live-query", type=str, default="", help="JSON com filtros para consulta ao vivo de Controle de Carga")
     args = parser.parse_args()
 
     if args.live_query:
         res = run_live_query(json.loads(args.live_query))
         print(json.dumps(res, ensure_ascii=False))
+    elif args.cargas_live_query:
+        res = run_carga_live_query(json.loads(args.cargas_live_query))
+        print(json.dumps(res, ensure_ascii=False))
+    elif args.cargas:
+        res = sync_controle_carga(days=args.days, force=args.force)
+        if args.once:
+            if not res.get("success"):
+                sys.exit(1)
+        else:
+            run_sentinel_forever()
     elif args.watch:
         run_sentinel_forever()
     else:
