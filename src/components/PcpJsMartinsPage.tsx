@@ -1892,11 +1892,11 @@ export const PcpJsMartinsPage: React.FC = () => {
   const [copiedPedidosKey, setCopiedPedidosKey] = useState<string | null>(null)
   const [copyToast, setCopyToast] = useState<string | null>(null)
 
-  const handleCopyPedidosList = useCallback((pedidosRaw: string[], key: string) => {
+  const handleCopyPedidosList = useCallback((pedidosRaw: string[], key: string, kind: 'pedido' | 'lote' = 'pedido') => {
     const unique = Array.from(
       new Set(
         pedidosRaw
-          .map(p => String(p || '').trim())
+          .map(p => String(p || '').trim().replace(/\.0+$/, ''))
           .filter(p => p && p !== '-' && p !== '0')
       )
     )
@@ -1904,7 +1904,11 @@ export const PcpJsMartinsPage: React.FC = () => {
     const text = unique.join(',')
     const onSuccess = () => {
       setCopiedPedidosKey(key)
-      setCopyToast(`${unique.length} ${unique.length === 1 ? 'pedido copiado' : 'pedidos copiados'} separados por vírgula`)
+      const label =
+        kind === 'lote'
+          ? (unique.length === 1 ? 'lote copiado' : 'lotes copiados')
+          : (unique.length === 1 ? 'pedido copiado' : 'pedidos copiados')
+      setCopyToast(`${unique.length} ${label} separados por vírgula`)
       setTimeout(() => {
         setCopiedPedidosKey(prev => (prev === key ? null : prev))
       }, 2200)
@@ -7588,7 +7592,31 @@ export const PcpJsMartinsPage: React.FC = () => {
                                                             <th className="py-1.5 px-1 text-center w-[150px] min-w-[150px]">LINHA</th>
                                                             <th className="py-1.5 px-1 text-center w-[44px] min-w-[44px]">COD</th>
                                                             <th className="py-1.5 px-1.5 text-center w-[110px] min-w-[110px]">{isAbaFiltered ? 'DTPedido' : 'PREV. ENT.'}</th>
-                                                            <th className="py-1.5 px-0.5 text-center w-[46px] min-w-[46px]">LOTE</th>
+                                                            <th className="py-1.5 px-1 text-center w-[64px] min-w-[64px]">
+                                                              <div className="inline-flex items-center justify-center gap-1">
+                                                                <span>LOTE</span>
+                                                                {stGroup.itens.some(det => {
+                                                                  const v = String(det.numlote || '').trim().replace(/\.0+$/, '')
+                                                                  return v && v !== '-' && v !== '0'
+                                                                }) && (
+                                                                  <button
+                                                                    type="button"
+                                                                    onClick={(e) => {
+                                                                      e.stopPropagation()
+                                                                      handleCopyPedidosList(stGroup.itens.map(det => det.numlote), `${stKey}::lote`, 'lote')
+                                                                    }}
+                                                                    title="Copiar lotes únicos separados por vírgula"
+                                                                    className={`inline-flex items-center justify-center p-0.5 rounded transition-all cursor-pointer ${
+                                                                      copiedPedidosKey === `${stKey}::lote`
+                                                                        ? 'bg-emerald-500 text-white'
+                                                                        : 'bg-white/15 hover:bg-sky-400/40 text-sky-200 hover:text-white'
+                                                                    }`}
+                                                                  >
+                                                                    {copiedPedidosKey === `${stKey}::lote` ? <Check size={9} /> : <Copy size={9} />}
+                                                                  </button>
+                                                                )}
+                                                              </div>
+                                                            </th>
                                                             <th className="py-1.5 px-1 text-center w-[76px] min-w-[76px]">
                                                               <div className="inline-flex items-center justify-center gap-1">
                                                                 <span>PEDIDO</span>
