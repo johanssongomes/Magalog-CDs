@@ -889,8 +889,9 @@ def sync_pcp_api_orders(
     target_days = len(day_list)
 
     all_orders_by_id = {}
+    order_cache_day = {}  # pedido -> d_iso do arquivo de cache local
 
-    # Carrega TODOS os dias existentes no cache local dentro da janela (nunca perde histórico já baixado)
+    # 0. Carrega TODOS os dias existentes no cache local dentro da janela (nunca perde histórico já baixado)
     cached_days_set = set()
     for d_iso in day_list:
         cf = _cache_file(d_iso)
@@ -898,11 +899,84 @@ def sync_pcp_api_orders(
             try:
                 cached_rows = json.loads(cf.read_text(encoding="utf-8"))
                 for o in cached_rows:
-                    if o.get("pedido"):
-                        all_orders_by_id[o["pedido"]] = o
+                    ped = o.get("pedido")
+                    if ped:
+                        all_orders_by_id[ped] = o
+                        order_cache_day[ped] = d_iso
                 cached_days_set.add(d_iso)
             except Exception:
                 pass
+
+    # 0b. Se o Supabase Storage já tiver mais dias/pedidos (ex.: sincronizado pelo servidor), hidrata para nunca encolher a base!
+    try:
+        m_resp = SUPA_SESSION.get(
+            f"{SUPABASE_URL}/storage/v1/object/public/{STORAGE_BUCKET}/manifest.json?t={int(time.time())}",
+            timeout=15,
+            verify=False,
+        )
+        if m_resp.status_code == 200:
+            remote_manifest = m_resp.json() or {}
+            remote_total = int(remote_manifest.get("total_orders") or 0)
+            remote_days = int(remote_manifest.get("synced_days") or 0)
+            if remote_total > len(all_orders_by_id):
+                print(
+                    f"[API PCP] Hidratando base nuvem ({remote_total:,} pedidos / {remote_days} dias) para preservar histórico completo...".replace(",", "."),
+                    flush=True,
+                )
+                chunks = remote_manifest.get("chunks") or []
+                def _load_remote_chunk(ch):
+                    r_ch = SUPA_SESSION.get(
+                        f"{SUPABASE_URL}/storage/v1/object/public/{STORAGE_BUCKET}/{ch['file']}?t={int(time.time())}",
+                        timeout=45,
+                        verify=False,
+                    )
+                    if r_ch.status_code != 200:
+                        return []
+                    d = r_ch.json() or {}
+                    plans = d.get("plans") or []
+                    out = []
+                    for row in (d.get("rows") or []):
+                        ped = str(row[5] or "")
+                        if not ped:
+                            continue
+                        lib_d = str(row[13] or "")
+                        cut_d = str(row[11] or "")
+                        ref_d = lib_d or cut_d
+                        if ref_d and ref_d < date_from:
+                            continue
+                        out.append({
+                            "status_id": int(row[0] or 0),
+                            "id_carga": str(row[1] or ""),
+                            "data_carga": str(row[2] or ""),
+                            "planos": [plans[idx] for idx in (row[3] or []) if isinstance(idx, int) and idx < len(plans)],
+                            "lote": str(row[4] or ""),
+                            "pedido": ped,
+                            "closeness": str(row[6] or ""),
+                            "tipo_entrega_id": int(row[7] or 0),
+                            "modalidade": str(row[8] or ""),
+                            "cep": str(row[9] or ""),
+                            "filial_destino": str(row[10] or ""),
+                            "data_corte": cut_d,
+                            "data_entrega": str(row[12] or ""),
+                            "data_liberacao": lib_d,
+                            "cubagem": float(row[14] or 0),
+                            "valor": float(row[15] or 0),
+                            "peso": float(row[16] or 0),
+                            "pecas": int(row[17] or 0),
+                        })
+                    return out
+
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    for rows_ch in pool.map(_load_remote_chunk, chunks):
+                        for o in rows_ch:
+                            if o["pedido"] not in all_orders_by_id:
+                                all_orders_by_id[o["pedido"]] = o
+                if remote_days > len(cached_days_set):
+                    # Preserva a contagem real de dias já sincronizados no manifest
+                    for d_iso in day_list[:remote_days]:
+                        cached_days_set.add(d_iso)
+    except Exception as e:
+        print(f"[API PCP] Aviso ao hidratar base nuvem: {e}", flush=True)
 
     # ---------------- FASE 1: SINCRONIZAÇÃO ULTRARRÁPIDA (INDEXADA) ----------------
     def _phase1_progress(msg, count):
@@ -916,9 +990,77 @@ def sync_pcp_api_orders(
         })
 
     fast_orders = fetch_fast_indexed_orders(client, on_status_update=_phase1_progress)
+
+    # 1c. REVALIDAÇÃO DE STATUS ATIVOS ANTIGOS (evita que pedidos que avançaram para '4 - Em carga' fiquem presos como '2 - Carteira' no cache/ECOM!)
+    active_status_set = set(ACTIVE_INDEXED_STATUSES)
+    stale_active_ids = [
+        ped
+        for ped, old_o in all_orders_by_id.items()
+        if int(old_o.get("status_id") or 0) in active_status_set and ped not in fast_orders
+    ]
+    touched_cache_days = set()
+
+    if stale_active_ids:
+        print(
+            f"[API PCP] Revalidando {len(stale_active_ids)} pedido(s) que saíram de status ativo (ex.: Carteira -> Em carga)...",
+            flush=True,
+        )
+        update_sync_status({
+            "status": "running",
+            "message": f"Revalidando {len(stale_active_ids)} pedido(s) que mudaram de status (Carteira -> Em carga)...",
+            "days_window": days,
+            "synced_days": len(cached_days_set),
+            "target_days": target_days,
+            "total_orders": len(all_orders_by_id),
+        })
+        stale_batches = [stale_active_ids[i : i + 100] for i in range(0, len(stale_active_ids), 100)]
+
+        def _revalidate_batch(batch_ids):
+            try:
+                data = client.get_json(
+                    f"/branches/{BRANCH_ID}/orders",
+                    {"orderIds": ",".join(batch_ids), "limit": 100, "offset": 0, "count": "false"},
+                    timeout=30,
+                    retries=2,
+                )
+                return data.get("records") or []
+            except Exception as e:
+                print(f"[API PCP]   Aviso revalidação lote: {e}", flush=True)
+                return []
+
+        revalidated_count = 0
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for recs in pool.map(_revalidate_batch, stale_batches):
+                for rec in recs:
+                    norm = normalize_order(rec)
+                    ped = norm["pedido"]
+                    if ped:
+                        all_orders_by_id[ped] = norm
+                        revalidated_count += 1
+                        if ped in order_cache_day:
+                            touched_cache_days.add(order_cache_day[ped])
+        print(f"[API PCP] Revalidação concluída: {revalidated_count} pedido(s) atualizados com o status real da API!", flush=True)
+
     # Sobrescreve/adiciona com os dados mais atuais da Fase 1
     for ped, norm in fast_orders.items():
         all_orders_by_id[ped] = norm
+        if ped in order_cache_day:
+            touched_cache_days.add(order_cache_day[ped])
+
+    # Atualiza no disco os arquivos de cache diário que tiveram pedidos revalidados
+    if touched_cache_days:
+        by_cache_day = {}
+        for ped, d_iso in order_cache_day.items():
+            if d_iso in touched_cache_days and ped in all_orders_by_id:
+                by_cache_day.setdefault(d_iso, []).append(all_orders_by_id[ped])
+        for d_iso, rows_day in by_cache_day.items():
+            try:
+                _cache_file(d_iso).write_text(
+                    json.dumps(rows_day, ensure_ascii=False, separators=(",", ":")),
+                    encoding="utf-8",
+                )
+            except Exception:
+                pass
 
     # Publica IMEDIATAMENTE após a Fase 1 (~30s) para o painel já ficar 100% atualizado!
     synced_days = max(len(cached_days_set), 1)
