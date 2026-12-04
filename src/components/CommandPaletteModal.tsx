@@ -70,7 +70,7 @@ const ALL_NAVIGATION_TARGETS: NavigationTarget[] = [
   },
   {
     id: 'nav-pcp-js-martins',
-    title: "PCP J'S Martins",
+    title: "PCP Master",
     subtitle: 'Planejamento, Controle e Programação da Produção & Logística',
     category: 'Módulos Principais',
     tabId: 'pcp-js-martins',

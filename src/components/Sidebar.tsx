@@ -69,7 +69,7 @@ export const navItems: NavItem[] = [
   },
   {
     id: 'pcp-js-martins',
-    label: "PCP J'S Martins",
+    label: "PCP Master",
     description: 'Planejamento, Controle e Programação da Produção & Logística',
     icon: <Cpu size={20} />
   },
