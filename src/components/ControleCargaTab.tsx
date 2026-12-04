@@ -197,6 +197,8 @@ export const ControleCargaTab: React.FC = () => {
   const [gradeError, setGradeError] = useState<string | null>(null)
   const [gradeSheetUrl, setGradeSheetUrl] = useState(DEFAULT_GRADE_SHEET_URL)
   const [gradeLoteCol, setGradeLoteCol] = useState('M')
+  const [gradeGid, setGradeGid] = useState('')
+  const [gradeTabName, setGradeTabName] = useState('')
   const [showGradeConfig, setShowGradeConfig] = useState(false)
   const [savingGradeCfg, setSavingGradeCfg] = useState(false)
   const gradeCheckedOnceRef = useRef(false)
@@ -270,15 +272,22 @@ export const ControleCargaTab: React.FC = () => {
     }
   }, [])
 
-  const handleCheckGrade = useCallback(async (overrideUrl?: string, overrideCol?: string) => {
+  const handleCheckGrade = useCallback(async (overrideUrl?: string, overrideCol?: string, forceRediscover?: boolean) => {
     setGradeLoading(true)
     setGradeError(null)
-    const res = await fetchGradeLotes(overrideUrl ?? gradeSheetUrl, overrideCol ?? gradeLoteCol)
+    const res = await fetchGradeLotes(
+      overrideUrl ?? gradeSheetUrl,
+      overrideCol ?? gradeLoteCol,
+      forceRediscover ? '' : gradeGid,
+      forceRediscover ? '' : gradeTabName
+    )
     setGradeLoading(false)
     if (!res.success) {
       setGradeError(res.error || 'Não foi possível verificar os lotes na Grade.')
       return
     }
+    if (res.gid) setGradeGid(res.gid)
+    if (res.tabName) setGradeTabName(res.tabName)
     const nextSet = new Set(res.lotes)
     setGradeLotesSet(nextSet)
     setGradeInfo(`Grade verificada às ${res.checked_at} (${res.tabName || 'GRADE'} • ${res.count.toLocaleString('pt-BR')} lotes)`)
@@ -291,7 +300,7 @@ export const ControleCargaTab: React.FC = () => {
       }
       return cleaned
     })
-  }, [gradeSheetUrl, gradeLoteCol])
+  }, [gradeSheetUrl, gradeLoteCol, gradeGid, gradeTabName])
 
   useEffect(() => {
     loadBaseFromStorage()
@@ -321,7 +330,9 @@ export const ControleCargaTab: React.FC = () => {
       return
     }
     setShowGradeConfig(false)
-    await handleCheckGrade(gradeSheetUrl, gradeLoteCol)
+    setGradeGid('')
+    setGradeTabName('')
+    await handleCheckGrade(gradeSheetUrl, gradeLoteCol, true)
   }
 
   // Polling enquanto sincronização estiver em andamento

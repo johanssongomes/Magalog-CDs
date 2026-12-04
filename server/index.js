@@ -1368,12 +1368,26 @@ app.post('/api/pcp-api/sync', (req, res) => {
   }
 })
 
+// Cache em memória de gid descoberto por spreadsheetId (evita baixar /htmlview a cada clique)
+const GRADE_GID_CACHE = new Map()
+
 // Consulta os IDs de lote já lançados na planilha da Grade (Google Sheets) para evitar duplicidade
 app.all('/api/pcp-carga/grade-lotes', async (req, res) => {
+  const fetchWithTimeout = async (url, timeoutMs = 10000) => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      return await fetch(url, { signal: controller.signal, headers: { 'User-Agent': 'Mozilla/5.0' } })
+    } finally {
+      clearTimeout(timer)
+    }
+  }
   try {
     const DEFAULT_GRADE_URL = 'https://docs.google.com/spreadsheets/d/1ZyYr_e4ylQ0w-3daE3Ji8BGm524mXd7VzzW1nJkX0II/edit?usp=sharing'
     let sheetUrl = String(req.body?.sheetUrl || req.query?.sheetUrl || '').trim()
     let loteColumn = String(req.body?.loteColumn || req.query?.loteColumn || '').trim().toUpperCase()
+    let reqGid = String(req.body?.gid || req.query?.gid || '').trim()
+    let tabName = String(req.body?.tabName || req.query?.tabName || '').trim()
 
     if (!sheetUrl) {
       const { data: cfgRow } = await supabase
@@ -1400,29 +1414,36 @@ app.all('/api/pcp-carga/grade-lotes', async (req, res) => {
       return res.status(400).json({ success: false, error: 'URL da planilha Google Sheets inválida.' })
     }
 
-    let gid = gidMatch ? gidMatch[1] : ''
-    let tabName = ''
+    let gid = reqGid || (gidMatch ? gidMatch[1] : '')
     if (!gid) {
-      try {
-        const htmlRes = await fetch(`https://docs.google.com/spreadsheets/d/${spreadsheetId}/htmlview`)
-        if (htmlRes.ok) {
-          const html = await htmlRes.text()
-          const matches = [...html.matchAll(/name:\s*"([^"]+)",\s*pageUrl:\s*"[^"]+",\s*gid:\s*"(\d+)"/g)]
-          const gradeTab = matches.find(m => /grade/i.test(m[1])) || matches[0]
-          if (gradeTab) {
-            tabName = gradeTab[1]
-            gid = gradeTab[2]
+      const cached = GRADE_GID_CACHE.get(spreadsheetId)
+      if (cached) {
+        gid = cached.gid
+        tabName = cached.tabName
+      } else {
+        try {
+          const htmlRes = await fetchWithTimeout(`https://docs.google.com/spreadsheets/d/${spreadsheetId}/htmlview`, 6000)
+          if (htmlRes.ok) {
+            const html = await htmlRes.text()
+            const matches = [...html.matchAll(/name:\s*"([^"]+)",\s*pageUrl:\s*"[^"]+",\s*gid:\s*"(\d+)"/g)]
+            const gradeTab = matches.find(m => /grade/i.test(m[1])) || matches[0]
+            if (gradeTab) {
+              tabName = gradeTab[1]
+              gid = gradeTab[2]
+              GRADE_GID_CACHE.set(spreadsheetId, { gid, tabName })
+            }
           }
-        }
-      } catch {}
+        } catch {}
+      }
     }
 
     const tq = encodeURIComponent(`select ${loteColumn} where ${loteColumn} is not null`)
+    const cacheBuster = Date.now()
     const gvizUrl = gid
-      ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&gid=${gid}&tq=${tq}`
-      : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&tq=${tq}`
+      ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&gid=${gid}&tq=${tq}&_=${cacheBuster}`
+      : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&tq=${tq}&_=${cacheBuster}`
 
-    const gRes = await fetch(gvizUrl)
+    const gRes = await fetchWithTimeout(gvizUrl, 12000)
     if (!gRes.ok) {
       return res.status(502).json({
         success: false,
@@ -1448,13 +1469,20 @@ app.all('/api/pcp-carga/grade-lotes', async (req, res) => {
       lotes,
       count: lotes.length,
       sheetUrl,
+      gid: gid || '',
       tabName: tabName || (gid ? `gid=${gid}` : 'Padrão'),
       loteColumn,
       checked_at: checkedAt
     })
   } catch (err) {
+    const isAbort = err?.name === 'AbortError'
     console.error('Erro /api/pcp-carga/grade-lotes:', err)
-    return res.status(500).json({ success: false, error: err?.message || 'Erro ao consultar a Grade.' })
+    return res.status(isAbort ? 504 : 500).json({
+      success: false,
+      error: isAbort
+        ? 'Google Sheets demorou para responder (timeout 12s). Clique em "Verificar Grade" novamente.'
+        : (err?.message || 'Erro ao consultar a Grade.')
+    })
   }
 })
 

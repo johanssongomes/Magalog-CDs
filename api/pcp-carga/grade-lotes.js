@@ -3,6 +3,19 @@ import { createClient } from '@supabase/supabase-js'
 const DEFAULT_GRADE_URL = 'https://docs.google.com/spreadsheets/d/1ZyYr_e4ylQ0w-3daE3Ji8BGm524mXd7VzzW1nJkX0II/edit?usp=sharing'
 const DEFAULT_LOTE_COL = 'M'
 
+// Cache em memória de gid descoberto por spreadsheetId (evita baixar /htmlview a cada clique)
+const GID_CACHE = new Map()
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await fetch(url, { ...options, signal: controller.signal })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 function parseSheetUrl(url) {
   const s = String(url || '').trim()
   const idMatch = s.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/)
@@ -14,17 +27,22 @@ function parseSheetUrl(url) {
 }
 
 async function discoverGradeGid(spreadsheetId) {
+  const cached = GID_CACHE.get(spreadsheetId)
+  if (cached) return cached
   try {
-    const htmlRes = await fetch(
+    const htmlRes = await fetchWithTimeout(
       `https://docs.google.com/spreadsheets/d/${spreadsheetId}/htmlview`,
-      { headers: { 'User-Agent': 'Mozilla/5.0' } }
+      { headers: { 'User-Agent': 'Mozilla/5.0' } },
+      6000
     )
     if (!htmlRes.ok) return { gid: '', tabName: '' }
     const html = await htmlRes.text()
     const matches = [...html.matchAll(/name:\s*"([^"]+)",\s*pageUrl:\s*"[^"]+",\s*gid:\s*"(\d+)"/g)]
     if (matches.length === 0) return { gid: '', tabName: '' }
     const gradeTab = matches.find(m => /grade/i.test(m[1])) || matches[0]
-    return { gid: gradeTab[2], tabName: gradeTab[1] }
+    const info = { gid: gradeTab[2], tabName: gradeTab[1] }
+    GID_CACHE.set(spreadsheetId, info)
+    return info
   } catch {
     return { gid: '', tabName: '' }
   }
@@ -53,6 +71,8 @@ export default async function handler(req, res) {
 
     let sheetUrl = String(req.body?.sheetUrl || req.query?.sheetUrl || '').trim()
     let loteColumn = String(req.body?.loteColumn || req.query?.loteColumn || '').trim().toUpperCase()
+    let reqGid = String(req.body?.gid || req.query?.gid || '').trim()
+    let tabName = String(req.body?.tabName || req.query?.tabName || '').trim()
 
     if (!sheetUrl) {
       const { data: cfgRow } = await supabase
@@ -77,19 +97,24 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'URL da planilha Google Sheets inválida.' })
     }
 
-    let gid = urlGid
-    let tabName = ''
+    let gid = reqGid || urlGid
     if (!gid) {
       const discovered = await discoverGradeGid(spreadsheetId)
       gid = discovered.gid
-      tabName = discovered.tabName
+      tabName = discovered.tabName || tabName
     }
 
+    const tq = encodeURIComponent(`select ${loteColumn} where ${loteColumn} is not null`)
+    const cacheBuster = Date.now()
     const gvizUrl = gid
-      ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&gid=${gid}&tq=${encodeURIComponent(`select ${loteColumn} where ${loteColumn} is not null`)}`
-      : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&tq=${encodeURIComponent(`select ${loteColumn} where ${loteColumn} is not null`)}`
+      ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&gid=${gid}&tq=${tq}&_=${cacheBuster}`
+      : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&tq=${tq}&_=${cacheBuster}`
 
-    const gRes = await fetch(gvizUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } })
+    const gRes = await fetchWithTimeout(
+      gvizUrl,
+      { headers: { 'User-Agent': 'Mozilla/5.0' } },
+      12000
+    )
     if (!gRes.ok) {
       return res.status(502).json({
         success: false,
@@ -102,7 +127,6 @@ export default async function handler(req, res) {
     for (const line of csvText.split(/\r?\n/)) {
       const cleaned = line.replace(/"/g, '').trim()
       if (!cleaned) continue
-      // Extrai IDs numéricos de lote (4 a 12 dígitos)
       const tokens = cleaned.match(/\b\d{4,12}\b/g)
       if (tokens) {
         for (const t of tokens) lotesSet.add(t)
@@ -117,15 +141,19 @@ export default async function handler(req, res) {
       lotes,
       count: lotes.length,
       sheetUrl,
+      gid: gid || '',
       tabName: tabName || (gid ? `gid=${gid}` : 'Padrão'),
       loteColumn,
       checked_at: checkedAt
     })
   } catch (err) {
+    const isAbort = err?.name === 'AbortError'
     console.error('Erro /api/pcp-carga/grade-lotes:', err)
-    return res.status(500).json({
+    return res.status(isAbort ? 504 : 500).json({
       success: false,
-      error: err?.message || 'Erro interno ao consultar a planilha da Grade.'
+      error: isAbort
+        ? 'Google Sheets demorou para responder (timeout 12s). Clique em "Verificar Grade" novamente.'
+        : (err?.message || 'Erro interno ao consultar a planilha da Grade.')
     })
   }
 }
