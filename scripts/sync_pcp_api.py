@@ -1553,22 +1553,88 @@ def _publish_cargas_to_supabase(all_cargas_by_id: dict, date_from: str, date_to:
     return manifest
 
 
+def _merge_carga(existing: dict, incoming: dict) -> dict:
+    """
+    Mescla duas visões da mesma carga (ex.: lotes gerados em dias/janelas diferentes).
+    A API /reports/batches filtra batches[] e totalizers apenas para os lotes dentro da janela de data,
+    então é obrigatório unir os lotes por ID e recalcular os totalizadores da carga!
+    """
+    if not existing:
+        return incoming
+    if not incoming:
+        return existing
+
+    # Une lotes preservando todos os IDs únicos
+    lotes_by_id = {}
+    for l in (existing.get("lotes") or []):
+        lid = str(l.get("id") or "")
+        if lid:
+            lotes_by_id[lid] = l
+    for l in (incoming.get("lotes") or []):
+        lid = str(l.get("id") or "")
+        if lid:
+            lotes_by_id[lid] = l
+
+    merged_lotes = sorted(
+        lotes_by_id.values(),
+        key=lambda x: (x.get("data_geracao") or "", x.get("id") or ""),
+        reverse=True,
+    )
+
+    merged = dict(existing)
+    # Atualiza metadados com a visão mais recente (incoming)
+    for k in (
+        "filial",
+        "status_id",
+        "data_criacao",
+        "data_carregamento",
+        "transportador",
+        "tipo_veiculo",
+        "capacidade_veiculo",
+        "plano_transporte",
+    ):
+        val = incoming.get(k)
+        if val not in (None, "", 0):
+            merged[k] = val
+
+    merged["lotes"] = merged_lotes
+    if merged_lotes:
+        merged["total_lotes"] = len(merged_lotes)
+        merged["total_pedidos"] = sum(int(l.get("pedidos") or 0) for l in merged_lotes)
+        merged["pecas"] = sum(int(l.get("pecas") or 0) for l in merged_lotes)
+        merged["cubagem"] = round(sum(float(l.get("cubagem") or 0) for l in merged_lotes), 4)
+        merged["peso"] = round(sum(float(l.get("peso") or 0) for l in merged_lotes), 2)
+        merged["valor"] = round(sum(float(l.get("valor") or 0) for l in merged_lotes), 2)
+    return merged
+
+
 def sync_controle_carga(days: int = 90, force: bool = False, refresh_recent_days: int = 7) -> dict:
     """
     Sincroniza o relatório Controle de Carga (GET /api/reports/batches) dos últimos N dias
     para o bucket público Supabase Storage 'pcp-controle-carga'.
+    Quando days <= 7 (botão 'Atualizar Agora 7d'), mantém o histórico de 90 dias em cache
+    e reconsulta apenas os últimos 7 dias + D+1 para ficar ultrarrápido sem perder histórico.
     """
     t0 = time.time()
     today = date.today()
-    date_to = today.isoformat()
-    date_from = (today - timedelta(days=days)).isoformat()
-    recent_cutoff = (today - timedelta(days=refresh_recent_days)).isoformat()
+    # Inclui D+1 para cobrir lotes gerados após 21h BRT (00h UTC) e carregamentos agendados p/ amanhã
+    tomorrow = today + timedelta(days=1)
+    effective_window_days = max(days, 90) if not force else days
+    effective_recent = min(days, refresh_recent_days) if days <= 7 else refresh_recent_days
 
-    print(f"[CARGA] Iniciando sincronização Controle de Carga: {date_from} até {date_to} ({days} dias)...", flush=True)
+    date_to = today.isoformat()
+    date_from = (today - timedelta(days=effective_window_days)).isoformat()
+    recent_cutoff = (today - timedelta(days=effective_recent)).isoformat()
+
+    print(
+        f"[CARGA] Iniciando sincronização Controle de Carga: {date_from} até {date_to} "
+        f"(janela {effective_window_days}d, refresh recente {effective_recent}d)...",
+        flush=True,
+    )
     update_carga_sync_status({
         "status": "running",
-        "message": f"Autenticando no SSO Magalu (janela {days} dias)...",
-        "days_window": days,
+        "message": f"Autenticando no SSO Magalu (janela {effective_window_days} dias)...",
+        "days_window": effective_window_days,
         "total_cargas": 0,
     })
 
@@ -1587,25 +1653,22 @@ def sync_controle_carga(days: int = 90, force: bool = False, refresh_recent_days
         update_carga_sync_status({"status": "error", "message": msg})
         return {"success": False, "error": msg}
 
-    # Divide a janela em blocos de 5 dias (90 dias = 18 blocos -> ~18-25 requisições rápidas!)
+    # Divide a janela em blocos de 5 dias (até amanhã D+1 para não perder lotes noturnos / UTC)
     windows = []
-    cur = today - timedelta(days=days)
-    while cur <= today:
-        w_end = min(cur + timedelta(days=4), today)
+    cur = today - timedelta(days=effective_window_days)
+    while cur <= tomorrow:
+        w_end = min(cur + timedelta(days=4), tomorrow)
         windows.append((cur.isoformat(), w_end.isoformat()))
         cur = w_end + timedelta(days=1)
 
-    all_cargas_by_id = {}
+    window_results = {}
     windows_to_fetch = []
 
     for w_start, w_end in windows:
         cache_f = CARGA_CACHE_DIR / f"range_{w_start}_{w_end}.json"
         if not force and w_end < recent_cutoff and cache_f.exists():
             try:
-                cached = json.loads(cache_f.read_text(encoding="utf-8"))
-                for c in cached:
-                    if c.get("id_carga"):
-                        all_cargas_by_id[c["id_carga"]] = c
+                window_results[(w_start, w_end)] = json.loads(cache_f.read_text(encoding="utf-8"))
                 continue
             except Exception:
                 pass
@@ -1618,8 +1681,8 @@ def sync_controle_carga(days: int = 90, force: bool = False, refresh_recent_days
     update_carga_sync_status({
         "status": "running",
         "message": f"Baixando cargas ({len(windows_to_fetch)} blocos de 5 dias)...",
-        "days_window": days,
-        "total_cargas": len(all_cargas_by_id),
+        "days_window": effective_window_days,
+        "total_cargas": 0,
     })
 
     def _fetch_one_window(w_start: str, w_end: str):
@@ -1628,14 +1691,14 @@ def sync_controle_carga(days: int = 90, force: bool = False, refresh_recent_days
         for rec in raw_created:
             norm = normalize_carga(rec)
             if norm["id_carga"]:
-                w_map[norm["id_carga"]] = norm
+                w_map[norm["id_carga"]] = _merge_carga(w_map.get(norm["id_carga"]), norm)
         # Para blocos recentes, também busca por data de carregamento (pega cargas criadas antes mas carregadas agora)
         if w_end >= recent_cutoff:
             raw_load = _fetch_cargas_window(client, w_start, w_end, date_mode="load")
             for rec in raw_load:
                 norm = normalize_carga(rec)
                 if norm["id_carga"]:
-                    w_map[norm["id_carga"]] = norm
+                    w_map[norm["id_carga"]] = _merge_carga(w_map.get(norm["id_carga"]), norm)
         rows_norm = list(w_map.values())
         cache_f = CARGA_CACHE_DIR / f"range_{w_start}_{w_end}.json"
         try:
@@ -1652,22 +1715,30 @@ def sync_controle_carga(days: int = 90, force: bool = False, refresh_recent_days
             ws, we = futs[fut]
             try:
                 _, _, rows_w = fut.result()
-                for c in rows_w:
-                    all_cargas_by_id[c["id_carga"]] = c
+                window_results[(ws, we)] = rows_w
                 done_count += 1
                 print(
-                    f"[CARGA] Bloco {ws}..{we} OK ({len(rows_w)} cargas) | Progresso: {done_count}/{len(windows)} | Total: {len(all_cargas_by_id)}",
+                    f"[CARGA] Bloco {ws}..{we} OK ({len(rows_w)} cargas) | Progresso: {done_count}/{len(windows)}",
                     flush=True,
                 )
                 update_carga_sync_status({
                     "status": "running",
-                    "message": f"Sincronizando {ws}..{we} ({done_count}/{len(windows)}) — {len(all_cargas_by_id):,} cargas...".replace(",", "."),
-                    "days_window": days,
-                    "total_cargas": len(all_cargas_by_id),
+                    "message": f"Sincronizando {ws}..{we} ({done_count}/{len(windows)})...",
+                    "days_window": effective_window_days,
+                    "total_cargas": sum(len(v) for v in window_results.values()),
                 })
             except Exception as e:
                 errors.append(f"{ws}..{we}: {e}")
                 print(f"[CARGA] ERRO bloco {ws}..{we}: {e}", flush=True)
+
+    # Mescla TODOS os blocos em ordem cronológica (mais antigo -> mais recente)
+    # unindo todos os lotes de cada carga sem nunca sobrescrever lotes de outros dias!
+    all_cargas_by_id = {}
+    for w_key in windows:
+        for c in window_results.get(w_key, []):
+            cid = c.get("id_carga")
+            if cid:
+                all_cargas_by_id[cid] = _merge_carga(all_cargas_by_id.get(cid), c)
 
     client._save_cached_session()
 
@@ -1676,7 +1747,7 @@ def sync_controle_carga(days: int = 90, force: bool = False, refresh_recent_days
         update_carga_sync_status({"status": "error", "message": msg})
         return {"success": False, "error": msg}
 
-    manifest = _publish_cargas_to_supabase(all_cargas_by_id, date_from, date_to, days)
+    manifest = _publish_cargas_to_supabase(all_cargas_by_id, date_from, date_to, effective_window_days)
     elapsed = round(time.time() - t0, 1)
     summary_msg = (
         f"Controle de Carga atualizado em {elapsed}s: {manifest['total_cargas']:,} cargas e {manifest['total_lotes']:,} lotes."
@@ -1688,7 +1759,7 @@ def sync_controle_carga(days: int = 90, force: bool = False, refresh_recent_days
     update_carga_sync_status({
         "status": "completed",
         "message": summary_msg,
-        "days_window": days,
+        "days_window": effective_window_days,
         "total_cargas": manifest["total_cargas"],
         "total_lotes": manifest["total_lotes"],
         "elapsed_seconds": elapsed,
