@@ -223,6 +223,109 @@ export async function resetPcpCargaSyncStatus(): Promise<void> {
   } catch { }
 }
 
+export const DEFAULT_GRADE_SHEET_URL =
+  'https://docs.google.com/spreadsheets/d/1ZyYr_e4ylQ0w-3daE3Ji8BGm524mXd7VzzW1nJkX0II/edit?usp=sharing'
+
+export interface PcpCargaGradeConfig {
+  sheetUrl: string
+  loteColumn: string
+  updated_at?: string
+}
+
+export async function getPcpCargaGradeConfig(): Promise<PcpCargaGradeConfig> {
+  try {
+    const { data, error } = await supabase
+      .from('performance_metrics')
+      .select('value')
+      .eq('cell_key', 'pcp_carga_grade_config')
+      .maybeSingle()
+
+    if (!error && data?.value) {
+      const parsed = typeof data.value === 'string' ? JSON.parse(data.value) : data.value
+      return {
+        sheetUrl: String(parsed.sheetUrl || DEFAULT_GRADE_SHEET_URL),
+        loteColumn: String(parsed.loteColumn || 'M').toUpperCase(),
+        updated_at: parsed.updated_at,
+      }
+    }
+  } catch {}
+  return { sheetUrl: DEFAULT_GRADE_SHEET_URL, loteColumn: 'M' }
+}
+
+export async function savePcpCargaGradeConfig(
+  sheetUrl: string,
+  loteColumn: string = 'M'
+): Promise<{ success: boolean; error?: string }> {
+  const now = new Date().toISOString()
+  const cleanUrl = sheetUrl.trim()
+  const cleanCol = (loteColumn.trim().toUpperCase() || 'M')
+  if (!cleanUrl.includes('docs.google.com/spreadsheets/d/')) {
+    return { success: false, error: 'Informe um link válido do Google Sheets.' }
+  }
+  try {
+    const { error } = await supabase
+      .from('performance_metrics')
+      .upsert(
+        {
+          cell_key: 'pcp_carga_grade_config',
+          value: JSON.stringify({ sheetUrl: cleanUrl, loteColumn: cleanCol, updated_at: now }),
+          updated_at: now,
+        },
+        { onConflict: 'cell_key' }
+      )
+    if (error) return { success: false, error: error.message }
+    return { success: true }
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Erro ao salvar link da Grade.' }
+  }
+}
+
+export async function fetchGradeLotes(
+  sheetUrl?: string,
+  loteColumn?: string
+): Promise<{
+  success: boolean
+  lotes: string[]
+  count: number
+  tabName?: string
+  checked_at?: string
+  error?: string
+}> {
+  try {
+    const res = await fetch('/api/pcp-carga/grade-lotes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sheetUrl: sheetUrl || undefined,
+        loteColumn: loteColumn || undefined,
+      }),
+    })
+    const json = await res.json().catch(() => ({}))
+    if (!res.ok || !json.success) {
+      return {
+        success: false,
+        lotes: [],
+        count: 0,
+        error: json.error || `Erro HTTP ${res.status} ao verificar a Grade.`,
+      }
+    }
+    return {
+      success: true,
+      lotes: Array.isArray(json.lotes) ? json.lotes : [],
+      count: Number(json.count || 0),
+      tabName: json.tabName,
+      checked_at: json.checked_at,
+    }
+  } catch (err: any) {
+    return {
+      success: false,
+      lotes: [],
+      count: 0,
+      error: err?.message || 'Erro ao conectar com o verificador da Grade.',
+    }
+  }
+}
+
 export async function runPcpCargaLiveQuery(
   filters: PcpCargaLiveFilters
 ): Promise<{ success: boolean; records: PcpCarga[]; totalRecords: number; error?: string; source?: 'local' | 'sentinel' }> {

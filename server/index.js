@@ -1368,6 +1368,96 @@ app.post('/api/pcp-api/sync', (req, res) => {
   }
 })
 
+// Consulta os IDs de lote já lançados na planilha da Grade (Google Sheets) para evitar duplicidade
+app.all('/api/pcp-carga/grade-lotes', async (req, res) => {
+  try {
+    const DEFAULT_GRADE_URL = 'https://docs.google.com/spreadsheets/d/1ZyYr_e4ylQ0w-3daE3Ji8BGm524mXd7VzzW1nJkX0II/edit?usp=sharing'
+    let sheetUrl = String(req.body?.sheetUrl || req.query?.sheetUrl || '').trim()
+    let loteColumn = String(req.body?.loteColumn || req.query?.loteColumn || '').trim().toUpperCase()
+
+    if (!sheetUrl) {
+      const { data: cfgRow } = await supabase
+        .from('performance_metrics')
+        .select('value')
+        .eq('cell_key', 'pcp_carga_grade_config')
+        .maybeSingle()
+      if (cfgRow?.value) {
+        try {
+          const parsed = typeof cfgRow.value === 'string' ? JSON.parse(cfgRow.value) : cfgRow.value
+          if (parsed.sheetUrl) sheetUrl = String(parsed.sheetUrl).trim()
+          if (!loteColumn && parsed.loteColumn) loteColumn = String(parsed.loteColumn).trim().toUpperCase()
+        } catch {}
+      }
+    }
+
+    if (!sheetUrl) sheetUrl = DEFAULT_GRADE_URL
+    if (!/^[A-Z]{1,2}$/.test(loteColumn)) loteColumn = 'M'
+
+    const idMatch = sheetUrl.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/)
+    const gidMatch = sheetUrl.match(/[?#&]gid=(\d+)/)
+    const spreadsheetId = idMatch ? idMatch[1] : ''
+    if (!spreadsheetId) {
+      return res.status(400).json({ success: false, error: 'URL da planilha Google Sheets inválida.' })
+    }
+
+    let gid = gidMatch ? gidMatch[1] : ''
+    let tabName = ''
+    if (!gid) {
+      try {
+        const htmlRes = await fetch(`https://docs.google.com/spreadsheets/d/${spreadsheetId}/htmlview`)
+        if (htmlRes.ok) {
+          const html = await htmlRes.text()
+          const matches = [...html.matchAll(/name:\s*"([^"]+)",\s*pageUrl:\s*"[^"]+",\s*gid:\s*"(\d+)"/g)]
+          const gradeTab = matches.find(m => /grade/i.test(m[1])) || matches[0]
+          if (gradeTab) {
+            tabName = gradeTab[1]
+            gid = gradeTab[2]
+          }
+        }
+      } catch {}
+    }
+
+    const tq = encodeURIComponent(`select ${loteColumn} where ${loteColumn} is not null`)
+    const gvizUrl = gid
+      ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&gid=${gid}&tq=${tq}`
+      : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&tq=${tq}`
+
+    const gRes = await fetch(gvizUrl)
+    if (!gRes.ok) {
+      return res.status(502).json({
+        success: false,
+        error: `Não foi possível ler a planilha (HTTP ${gRes.status}). Verifique o compartilhamento público.`
+      })
+    }
+
+    const csvText = await gRes.text()
+    const lotesSet = new Set()
+    for (const line of csvText.split(/\r?\n/)) {
+      const cleaned = line.replace(/"/g, '').trim()
+      if (!cleaned) continue
+      const tokens = cleaned.match(/\b\d{4,12}\b/g)
+      if (tokens) {
+        for (const t of tokens) lotesSet.add(t)
+      }
+    }
+
+    const lotes = Array.from(lotesSet)
+    const checkedAt = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
+    return res.json({
+      success: true,
+      lotes,
+      count: lotes.length,
+      sheetUrl,
+      tabName: tabName || (gid ? `gid=${gid}` : 'Padrão'),
+      loteColumn,
+      checked_at: checkedAt
+    })
+  } catch (err) {
+    console.error('Erro /api/pcp-carga/grade-lotes:', err)
+    return res.status(500).json({ success: false, error: err?.message || 'Erro ao consultar a Grade.' })
+  }
+})
+
 // Consulta ao vivo no Controle de Carga (executa scripts/sync_pcp_api.py --cargas-live-query localmente)
 app.post('/api/pcp-carga/live-query', (req, res) => {
   const filters = req.body || {}

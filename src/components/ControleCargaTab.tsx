@@ -32,6 +32,10 @@ import {
   ChevronsUpDown,
   Table2,
   ClipboardCopy,
+  Sheet,
+  Link2,
+  Save,
+  Lock,
 } from 'lucide-react'
 import {
   PCP_CARGA_STATUS_MAP,
@@ -47,6 +51,10 @@ import {
   triggerPcpCargaSync,
   resetPcpCargaSyncStatus,
   runPcpCargaLiveQuery,
+  DEFAULT_GRADE_SHEET_URL,
+  getPcpCargaGradeConfig,
+  savePcpCargaGradeConfig,
+  fetchGradeLotes,
 } from '../lib/pcpCargaService'
 
 type SortKey =
@@ -182,6 +190,17 @@ export const ControleCargaTab: React.FC = () => {
   const [selectedCronogramaKeys, setSelectedCronogramaKeys] = useState<Record<string, boolean>>({})
   const [copiedCronogramaKeys, setCopiedCronogramaKeys] = useState<Record<string, boolean>>({})
 
+  // Conferência automática contra a planilha da Grade (Google Sheets) para impedir duplicidade
+  const [gradeLotesSet, setGradeLotesSet] = useState<Set<string>>(() => new Set())
+  const [gradeLoading, setGradeLoading] = useState(false)
+  const [gradeInfo, setGradeInfo] = useState<string | null>(null)
+  const [gradeError, setGradeError] = useState<string | null>(null)
+  const [gradeSheetUrl, setGradeSheetUrl] = useState(DEFAULT_GRADE_SHEET_URL)
+  const [gradeLoteCol, setGradeLoteCol] = useState('M')
+  const [showGradeConfig, setShowGradeConfig] = useState(false)
+  const [savingGradeCfg, setSavingGradeCfg] = useState(false)
+  const gradeCheckedOnceRef = useRef(false)
+
   // Expansão de linhas (lotes embutidos)
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({})
 
@@ -251,10 +270,59 @@ export const ControleCargaTab: React.FC = () => {
     }
   }, [])
 
+  const handleCheckGrade = useCallback(async (overrideUrl?: string, overrideCol?: string) => {
+    setGradeLoading(true)
+    setGradeError(null)
+    const res = await fetchGradeLotes(overrideUrl ?? gradeSheetUrl, overrideCol ?? gradeLoteCol)
+    setGradeLoading(false)
+    if (!res.success) {
+      setGradeError(res.error || 'Não foi possível verificar os lotes na Grade.')
+      return
+    }
+    const nextSet = new Set(res.lotes)
+    setGradeLotesSet(nextSet)
+    setGradeInfo(`Grade verificada às ${res.checked_at} (${res.tabName || 'GRADE'} • ${res.count.toLocaleString('pt-BR')} lotes)`)
+    // Desmarca automaticamente qualquer linha que já tenha sido lançada na Grade
+    setSelectedCronogramaKeys(prev => {
+      const cleaned: Record<string, boolean> = {}
+      for (const [k, v] of Object.entries(prev)) {
+        const loteId = k.split('::')[1] || ''
+        if (v && !nextSet.has(loteId)) cleaned[k] = true
+      }
+      return cleaned
+    })
+  }, [gradeSheetUrl, gradeLoteCol])
+
   useEffect(() => {
     loadBaseFromStorage()
     getPcpCargaSyncStatus().then(setSyncStatus)
+    getPcpCargaGradeConfig().then(cfg => {
+      setGradeSheetUrl(cfg.sheetUrl)
+      setGradeLoteCol(cfg.loteColumn)
+    })
   }, [loadBaseFromStorage])
+
+  // Verifica automaticamente a Grade na primeira vez que entrar na Visão Cronograma
+  useEffect(() => {
+    if (viewMode === 'cronograma' && !gradeCheckedOnceRef.current) {
+      gradeCheckedOnceRef.current = true
+      handleCheckGrade()
+    }
+  }, [viewMode, handleCheckGrade])
+
+  const handleSaveGradeConfig = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSavingGradeCfg(true)
+    setGradeError(null)
+    const res = await savePcpCargaGradeConfig(gradeSheetUrl, gradeLoteCol)
+    setSavingGradeCfg(false)
+    if (!res.success) {
+      setGradeError(res.error || 'Erro ao salvar configuração da Grade.')
+      return
+    }
+    setShowGradeConfig(false)
+    await handleCheckGrade(gradeSheetUrl, gradeLoteCol)
+  }
 
   // Polling enquanto sincronização estiver em andamento
   const prevSyncStateRef = useRef<string>('idle')
@@ -548,19 +616,28 @@ export const ControleCargaTab: React.FC = () => {
     return rows
   }, [sortedCargas])
 
-  // Contagem de lotes por ID Carga na Visão Cronograma (para exibir no botão de cópia rápida da carga)
-  const cronogramaCountByCarga = useMemo(() => {
+  // Contagem de lotes PENDENTES (não lançados na Grade) por ID Carga
+  const pendingCountByCarga = useMemo(() => {
     const map: Record<string, number> = {}
     for (const r of cronogramaRows) {
-      map[r.id_carga] = (map[r.id_carga] || 0) + 1
+      if (!gradeLotesSet.has(r.id_lote)) {
+        map[r.id_carga] = (map[r.id_carga] || 0) + 1
+      }
     }
     return map
-  }, [cronogramaRows])
+  }, [cronogramaRows, gradeLotesSet])
 
-  // Linhas atualmente marcadas na Visão Cronograma (interseção com linhas filtradas atuais)
+  // Separa lotes já lançados na Grade vs pendentes
+  const pendingCronogramaRows = useMemo(
+    () => cronogramaRows.filter(r => !gradeLotesSet.has(r.id_lote)),
+    [cronogramaRows, gradeLotesSet]
+  )
+  const launchedInGradeCount = cronogramaRows.length - pendingCronogramaRows.length
+
+  // Linhas atualmente marcadas na Visão Cronograma (sempre ignorando lotes já lançados na Grade)
   const selectedCronogramaRows = useMemo(
-    () => cronogramaRows.filter(r => !!selectedCronogramaKeys[r.rowKey]),
-    [cronogramaRows, selectedCronogramaKeys]
+    () => pendingCronogramaRows.filter(r => !!selectedCronogramaKeys[r.rowKey]),
+    [pendingCronogramaRows, selectedCronogramaKeys]
   )
 
   // Paginação (adaptada para Visão Cargas ou Visão Cronograma)
@@ -743,31 +820,33 @@ export const ControleCargaTab: React.FC = () => {
     })
   }
 
-  // Copiar linhas da Visão Cronograma (selecionadas, ou todas filtradas se nenhuma estiver marcada)
+  // Copiar linhas da Visão Cronograma (selecionadas, ou todas PENDENTES se nenhuma estiver marcada; bloqueia lotes já na Grade)
   const handleCopyCronogramaSheets = () => {
     if (selectedCronogramaRows.length > 0) {
       copyCronogramaRowsToSheets(
         selectedCronogramaRows,
         `${selectedCronogramaRows.length} lote(s) selecionado(s) (C→M)`
       )
-    } else {
+    } else if (pendingCronogramaRows.length > 0) {
       copyCronogramaRowsToSheets(
-        cronogramaRows,
-        `${cronogramaRows.length} linha(s) (colunas C→M) para o Google Sheets`
+        pendingCronogramaRows,
+        `${pendingCronogramaRows.length} lote(s) pendente(s) (colunas C→M) para o Google Sheets`
       )
     }
   }
 
-  // Copiar em 1 clique TODOS os lotes filtrados de um ID de Carga específico (C → M)
+  // Copiar em 1 clique TODOS os lotes PENDENTES de um ID de Carga específico (C → M)
   const handleCopySingleCargaCronograma = (idCarga: string) => {
-    const rowsOfCarga = cronogramaRows.filter(r => r.id_carga === idCarga)
+    const rowsOfCarga = pendingCronogramaRows.filter(r => r.id_carga === idCarga)
+    if (rowsOfCarga.length === 0) return
     copyCronogramaRowsToSheets(
       rowsOfCarga,
-      `Carga ${idCarga} (${rowsOfCarga.length} lote${rowsOfCarga.length > 1 ? 's' : ''}, C→M)`
+      `Carga ${idCarga} (${rowsOfCarga.length} lote${rowsOfCarga.length > 1 ? 's' : ''} pendente${rowsOfCarga.length > 1 ? 's' : ''}, C→M)`
     )
   }
 
-  const toggleCronogramaRowSelect = (rowKey: string) => {
+  const toggleCronogramaRowSelect = (rowKey: string, idLote: string) => {
+    if (gradeLotesSet.has(idLote)) return
     setSelectedCronogramaKeys(prev => {
       const next = { ...prev }
       if (next[rowKey]) delete next[rowKey]
@@ -776,16 +855,17 @@ export const ControleCargaTab: React.FC = () => {
     })
   }
 
+  const selectablePageCronograma = pagedCronograma.filter(r => !gradeLotesSet.has(r.id_lote))
   const allPageCronogramaSelected =
-    pagedCronograma.length > 0 && pagedCronograma.every(r => !!selectedCronogramaKeys[r.rowKey])
+    selectablePageCronograma.length > 0 && selectablePageCronograma.every(r => !!selectedCronogramaKeys[r.rowKey])
 
   const toggleSelectAllPageCronograma = () => {
     setSelectedCronogramaKeys(prev => {
       const next = { ...prev }
       if (allPageCronogramaSelected) {
-        for (const r of pagedCronograma) delete next[r.rowKey]
+        for (const r of selectablePageCronograma) delete next[r.rowKey]
       } else {
-        for (const r of pagedCronograma) next[r.rowKey] = true
+        for (const r of selectablePageCronograma) next[r.rowKey] = true
       }
       return next
     })
@@ -1522,14 +1602,14 @@ export const ControleCargaTab: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleCopyCronogramaSheets}
-                  disabled={cronogramaRows.length === 0}
+                  disabled={pendingCronogramaRows.length === 0}
                   className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs"
-                  title="Copia somente as linhas de dados (sem cabeçalho) das colunas C até M prontas para colar no Google Sheets"
+                  title="Copia somente os lotes pendentes (não lançados na Grade), colunas C até M, sem cabeçalho"
                 >
                   <ClipboardCopy size={12} />
                   {selectedCronogramaRows.length > 0
                     ? `Copiar Selecionados (${selectedCronogramaRows.length}) (C → M)`
-                    : 'Copiar p/ Google Sheets (C → M)'}
+                    : `Copiar Pendentes (${pendingCronogramaRows.length}) (C → M)`}
                 </button>
                 {selectedCronogramaRows.length > 0 && (
                   <button
@@ -1550,6 +1630,31 @@ export const ControleCargaTab: React.FC = () => {
                   <FileSpreadsheet size={12} />
                   Exportar XLS (Cronograma)
                 </button>
+                <button
+                  type="button"
+                  onClick={() => handleCheckGrade()}
+                  disabled={gradeLoading}
+                  className="px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  title="Reconsulta a planilha da Grade (Google Sheets) para marcar em verde os lotes já lançados"
+                >
+                  <Sheet size={12} className={gradeLoading ? 'animate-spin' : ''} />
+                  {gradeLoading ? 'Verificando Grade...' : 'Verificar Grade'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowGradeConfig(v => !v)}
+                  className="px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                  title="Alterar o link da planilha semanal da Grade"
+                >
+                  <Link2 size={12} /> Link da Grade
+                </button>
+                {cronogramaRows.length > 0 && (
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-white border border-slate-200 text-slate-700">
+                    <span className="text-emerald-700">{launchedInGradeCount} na Grade</span>
+                    {' • '}
+                    <span className="text-amber-700">{pendingCronogramaRows.length} pendente(s)</span>
+                  </span>
+                )}
               </>
             )}
           </div>
@@ -1570,6 +1675,61 @@ export const ControleCargaTab: React.FC = () => {
             </select>
           </div>
         </div>
+
+        {/* Barra de status e configuração da Grade (Google Sheets) na Visão Cronograma */}
+        {viewMode === 'cronograma' && (gradeInfo || gradeError || showGradeConfig) && (
+          <div className="px-4 py-2 border-b border-slate-200 bg-emerald-50/40 space-y-2 text-xs">
+            {(gradeInfo || gradeError) && (
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                {gradeError ? (
+                  <span className="text-rose-700 font-semibold flex items-center gap-1.5">
+                    <AlertCircle size={13} /> {gradeError}
+                  </span>
+                ) : (
+                  <span className="text-emerald-800 font-semibold flex items-center gap-1.5">
+                    <CheckCircle2 size={13} className="text-emerald-600" /> {gradeInfo} — lotes já lançados ficam em verde e bloqueados contra cópia duplicada.
+                  </span>
+                )}
+              </div>
+            )}
+
+            {showGradeConfig && (
+              <form onSubmit={handleSaveGradeConfig} className="flex items-end gap-2 flex-wrap pt-1">
+                <div className="flex-1 min-w-[260px]">
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
+                    Link da Planilha da Grade (Google Sheets)
+                  </label>
+                  <input
+                    type="url"
+                    value={gradeSheetUrl}
+                    onChange={e => setGradeSheetUrl(e.target.value)}
+                    placeholder="https://docs.google.com/spreadsheets/d/..."
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+                <div className="w-24">
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
+                    Col. Lote
+                  </label>
+                  <input
+                    type="text"
+                    value={gradeLoteCol}
+                    onChange={e => setGradeLoteCol(e.target.value.toUpperCase().slice(0, 2))}
+                    placeholder="M"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono text-center text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingGradeCfg}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Save size={12} /> {savingGradeCfg ? 'Salvando...' : 'Salvar e Verificar'}
+                </button>
+              </form>
+            )}
+          </div>
+        )}
 
         {loadingBase ? (
           <div className="py-16 text-center space-y-2">
@@ -1623,48 +1783,68 @@ export const ControleCargaTab: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {pagedCronograma.map((r, idx) => {
-                  const isSel = !!selectedCronogramaKeys[r.rowKey]
+                  const isInGrade = gradeLotesSet.has(r.id_lote)
+                  const isSel = !isInGrade && !!selectedCronogramaKeys[r.rowKey]
                   const isCopied = !!copiedCronogramaKeys[r.rowKey]
-                  const cargaLotCount = cronogramaCountByCarga[r.id_carga] || 1
+                  const pendingCargaCount = pendingCountByCarga[r.id_carga] || 0
                   return (
                     <tr
                       key={`${r.rowKey}-${idx}`}
                       className={`transition-colors ${
-                        isSel
-                          ? 'bg-emerald-50/70 hover:bg-emerald-50'
+                        isInGrade
+                          ? 'bg-emerald-100/80 hover:bg-emerald-100 border-l-4 border-l-emerald-500'
+                          : isSel
+                          ? 'bg-blue-50/70 hover:bg-blue-50'
                           : isCopied
-                          ? 'bg-blue-50/30 hover:bg-blue-50/60'
+                          ? 'bg-amber-50/40 hover:bg-amber-50/70'
                           : 'bg-white hover:bg-blue-50/40'
                       }`}
                     >
-                      <td className="px-2.5 py-2 text-slate-600 whitespace-nowrap bg-slate-50/60">{r.usuario}</td>
-                      <td className="px-2.5 py-2 text-center font-mono text-slate-600 whitespace-nowrap bg-slate-50/60">{r.data_geracao}</td>
+                      <td className={`px-2.5 py-2 whitespace-nowrap ${isInGrade ? 'text-emerald-900 font-semibold' : 'text-slate-600 bg-slate-50/60'}`}>
+                        {r.usuario}
+                      </td>
+                      <td className={`px-2.5 py-2 text-center font-mono whitespace-nowrap ${isInGrade ? 'text-emerald-900' : 'text-slate-600 bg-slate-50/60'}`}>
+                        {r.data_geracao}
+                      </td>
                       <td className="px-2.5 py-2 font-mono font-bold text-slate-900 whitespace-nowrap">
                         <div className="inline-flex items-center gap-2">
                           <input
                             type="checkbox"
                             checked={isSel}
-                            onChange={() => toggleCronogramaRowSelect(r.rowKey)}
-                            className="w-3.5 h-3.5 rounded accent-emerald-600 cursor-pointer"
-                            title="Selecionar este lote para copiar"
+                            disabled={isInGrade}
+                            onChange={() => toggleCronogramaRowSelect(r.rowKey, r.id_lote)}
+                            className="w-3.5 h-3.5 rounded accent-emerald-600 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                            title={isInGrade ? 'Lote já lançado na Grade (bloqueado contra duplicidade)' : 'Selecionar este lote para copiar'}
                           />
                           <span>{r.id_carga}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleCopySingleCargaCronograma(r.id_carga)}
-                            className="px-1.5 py-0.5 rounded-md border border-slate-200 bg-white hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-700 text-slate-500 text-[10px] font-sans font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
-                            title={`Copiar todos os ${cargaLotCount} lote(s) da carga ${r.id_carga} (colunas C → M)`}
-                          >
-                            <Copy size={10} />
-                            {cargaLotCount > 1 ? `${cargaLotCount}` : ''}
-                          </button>
-                          {isCopied && (
+                          {isInGrade ? (
                             <span
-                              className="inline-flex items-center text-emerald-600"
-                              title="Já copiado nesta sessão"
+                              className="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[9px] font-sans font-black inline-flex items-center gap-1"
+                              title="Lote já lançado na Grade — bloqueado para não duplicar"
                             >
-                              <CheckCircle2 size={12} />
+                              <Lock size={9} /> Na Grade
                             </span>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleCopySingleCargaCronograma(r.id_carga)}
+                                disabled={pendingCargaCount === 0}
+                                className="px-1.5 py-0.5 rounded-md border border-slate-200 bg-white hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-700 text-slate-500 text-[10px] font-sans font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+                                title={`Copiar todos os ${pendingCargaCount} lote(s) pendente(s) da carga ${r.id_carga} (colunas C → M)`}
+                              >
+                                <Copy size={10} />
+                                {pendingCargaCount > 1 ? `${pendingCargaCount}` : ''}
+                              </button>
+                              {isCopied && (
+                                <span
+                                  className="inline-flex items-center text-emerald-600"
+                                  title="Copiado nesta sessão (clique em Verificar Grade após colar na planilha)"
+                                >
+                                  <CheckCircle2 size={12} />
+                                </span>
+                              )}
+                            </>
                           )}
                         </div>
                       </td>
