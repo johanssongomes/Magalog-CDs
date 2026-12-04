@@ -1951,20 +1951,95 @@ def normalize_mobile_delivery(rec: dict) -> dict:
     }
 
 
+def _resolve_cd994_mobile_carriers(client: PcpApiClient) -> list:
+    """
+    Descobre os carrier.id do Mobile Entregas pertencentes ao CD 994
+    cruzando legacyId das transportadoras do Controle de Carga + transportadoras de Fortaleza.
+    Resultado fica em cache por 24h em .cache/pcp_api_session.json.
+    """
+    try:
+        if SESSION_CACHE_FILE.exists():
+            data = json.loads(SESSION_CACHE_FILE.read_text(encoding="utf-8"))
+            ts = float(data.get("mobile_cd994_carriers_ts") or 0)
+            cached = data.get("mobile_cd994_carriers")
+            if cached and (time.time() - ts) < 86400:
+                return cached
+    except Exception:
+        pass
+
+    # 1. Coleta legacyIds das transportadoras do CD 994 a partir do cache de Controle de Carga
+    cd994_legacy_ids = {2979}  # inclui Brasil Master / Fortaleza (legacyId 2979)
+    try:
+        for cf in CARGA_CACHE_DIR.glob("*.json"):
+            for c in json.loads(cf.read_text(encoding="utf-8")):
+                m = re.match(r"^(\d+)\s*-", str(c.get("transportador") or ""))
+                if m:
+                    cd994_legacy_ids.add(int(m.group(1)))
+    except Exception:
+        pass
+
+    # 2. Lista todas as transportadoras do Mobile Entregas em paralelo (páginas de 50)
+    all_carriers = []
+    offset = 0
+    while offset <= 3000:
+        offsets = [offset + i * 50 for i in range(6)]
+        batch_results = []
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            futs = [pool.submit(client.get_mobile_json, "/v1/carriers", {"limit": 50, "offset": off}, 25, 2) for off in offsets]
+            for fut in futs:
+                try:
+                    d = fut.result()
+                    recs = d.get("records") if isinstance(d, dict) else (d if isinstance(d, list) else [])
+                    batch_results.append(recs or [])
+                except Exception:
+                    batch_results.append([])
+        any_full = False
+        for recs in batch_results:
+            all_carriers.extend(recs)
+            if len(recs) >= 50:
+                any_full = True
+        if not any_full:
+            break
+        offset += 6 * 50
+
+    matched = {}
+    for cr in all_carriers:
+        cid = cr.get("id")
+        if not cid:
+            continue
+        leg = cr.get("legacyId")
+        cname = str(cr.get("companyName") or "").upper()
+        tname = str(cr.get("tradingName") or "").upper()
+        if (leg is not None and int(leg) in cd994_legacy_ids) or ("FORTALEZA" in cname) or ("FORTALEZA" in tname):
+            matched[int(cid)] = {
+                "id": int(cid),
+                "legacyId": int(leg or 0),
+                "name": str(cr.get("tradingName") or cr.get("companyName") or ""),
+            }
+
+    result = sorted(matched.values(), key=lambda x: x["id"])
+    if result:
+        client._save_cached_session({
+            "mobile_cd994_carriers": result,
+            "mobile_cd994_carriers_ts": time.time(),
+        })
+    return result
+
+
 def sync_mobile_entregas(days: int = 2, max_pages: int = 20) -> dict:
     """
-    Sincroniza um snapshot recente (até max_pages * 50 = 1.000 pedidos mais recentes)
-    de GET /v1/delivery para o bucket público 'pcp-mobile-entregas'.
+    Sincroniza todos os pedidos recentes das transportadoras do CD 994
+    em GET /v1/delivery para o bucket público 'pcp-mobile-entregas'.
     """
     t0 = time.time()
     today = date.today()
     date_to = today.isoformat()
     date_from = (today - timedelta(days=max(days - 1, 0))).isoformat()
 
-    print(f"[ENTREGAS] Iniciando sync snapshot Mobile Entregas ({date_from}..{date_to}, até {max_pages*50} pedidos)...", flush=True)
+    print(f"[ENTREGAS] Iniciando sync CD 994 Mobile Entregas ({date_from}..{date_to})...", flush=True)
     update_entregas_sync_status({
         "status": "running",
-        "message": f"Autenticando no SSO Magalu ({date_from} até {date_to})...",
+        "message": f"Autenticando no SSO Magalu e identificando transportadoras do CD 994 ({date_from}..{date_to})...",
         "total_records": 0,
     })
 
@@ -1981,29 +2056,61 @@ def sync_mobile_entregas(days: int = 2, max_pages: int = 20) -> dict:
         update_entregas_sync_status({"status": "error", "message": msg})
         return {"success": False, "error": msg}
 
-    base_params = {
-        "import.init": date_from,
-        "import.end": date_to,
-        "limit": 50,
-    }
-    first = client.get_mobile_json("/v1/delivery", {**base_params, "offset": 0}, timeout=45, retries=3)
-    meta = first.get("meta") or {}
-    total_api = int(meta.get("totalRecords") or 0)
-    recs_all = list(first.get("records") or [])
+    cd994_carriers = _resolve_cd994_mobile_carriers(client)
+    print(f"[ENTREGAS] {len(cd994_carriers)} transportadora(s) do CD 994 mapeada(s).", flush=True)
 
-    pages_needed = min(max_pages, (total_api + 49) // 50) if total_api > 0 else 1
-    if pages_needed > 1:
-        def _fetch_page(pg: int):
-            d = client.get_mobile_json("/v1/delivery", {**base_params, "offset": pg * 50}, timeout=45, retries=2)
-            return d.get("records") or []
+    recs_all = []
+    total_api = 0
+
+    if cd994_carriers:
+        update_entregas_sync_status({
+            "status": "running",
+            "message": f"Baixando entregas de {len(cd994_carriers)} transportadoras do CD 994 ({date_from}..{date_to})...",
+            "total_records": 0,
+        })
+
+        def _fetch_carrier(cr: dict):
+            cid = str(cr["id"])
+            local_recs = []
+            offset = 0
+            # Busca até 10 páginas (500 pedidos) por transportadora na janela
+            for _ in range(10):
+                d = client.get_mobile_json(
+                    "/v1/delivery",
+                    {
+                        "import.init": date_from,
+                        "import.end": date_to,
+                        "carrier.id": cid,
+                        "limit": 50,
+                        "offset": offset,
+                    },
+                    timeout=35,
+                    retries=2,
+                )
+                recs = d.get("records") or []
+                if not recs:
+                    break
+                local_recs.extend(recs)
+                tot = int((d.get("meta") or {}).get("totalRecords") or 0)
+                offset += len(recs)
+                if len(recs) < 50 or (tot > 0 and offset >= tot):
+                    break
+            return local_recs
 
         with ThreadPoolExecutor(max_workers=6) as pool:
-            futs = [pool.submit(_fetch_page, p) for p in range(1, pages_needed)]
+            futs = [pool.submit(_fetch_carrier, cr) for cr in cd994_carriers]
             for fut in as_completed(futs):
                 try:
                     recs_all.extend(fut.result())
                 except Exception as e:
-                    print(f"[ENTREGAS] Aviso página: {e}", flush=True)
+                    print(f"[ENTREGAS] Aviso transportadora: {e}", flush=True)
+        total_api = len(recs_all)
+    else:
+        # Fallback caso não encontre transportadoras mapeadas
+        base_params = {"import.init": date_from, "import.end": date_to, "limit": 50}
+        first = client.get_mobile_json("/v1/delivery", {**base_params, "offset": 0}, timeout=45, retries=3)
+        total_api = int((first.get("meta") or {}).get("totalRecords") or 0)
+        recs_all = list(first.get("records") or [])
 
     # Deduplica por id
     by_id = {}
@@ -2025,6 +2132,7 @@ def sync_mobile_entregas(days: int = 2, max_pages: int = 20) -> dict:
         "date_to": date_to,
         "total_snapshot": len(rows),
         "total_api": total_api,
+        "carriers_count": len(cd994_carriers),
         "status_counts": status_counts,
         "file": "latest.json",
     }
@@ -2032,7 +2140,9 @@ def sync_mobile_entregas(days: int = 2, max_pages: int = 20) -> dict:
     upload_storage_json("manifest.json", manifest, bucket_name=ENTREGAS_STORAGE_BUCKET)
 
     elapsed = round(time.time() - t0, 1)
-    summary = f"Mobile Entregas atualizado em {elapsed}s: {len(rows):,} pedidos recentes (total na API no período: {total_api:,}).".replace(",", ".")
+    summary = (
+        f"Mobile Entregas CD 994 atualizado em {elapsed}s: {len(rows):,} pedidos de {len(cd994_carriers)} transportadoras ({date_from}..{date_to})."
+    ).replace(",", ".")
     print(f"[ENTREGAS] {summary}", flush=True)
     update_entregas_sync_status({
         "status": "completed",

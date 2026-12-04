@@ -680,16 +680,24 @@ export const MobileEntregasTab: React.FC = () => {
       </div>
 
       {/* PAINEL DE FILTROS (ESPELHANDO mobile-entregas.magazineluiza.com.br/order) */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-3">
+      <form
+        onSubmit={e => {
+          e.preventDefault()
+          handleLiveQuery()
+        }}
+        className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-3"
+      >
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1.5 text-xs font-black text-slate-800 uppercase tracking-wide">
             <Filter size={14} className="text-blue-600" />
             Buscar Pedidos (Mobile Entregas)
+            <span className="text-[10px] font-medium normal-case text-slate-400 ml-1">
+              • Pressione Enter em qualquer campo para buscar ao vivo
+            </span>
           </div>
           <div className="flex items-center gap-2">
             <button
-              type="button"
-              onClick={handleLiveQuery}
+              type="submit"
               disabled={liveLoading}
               className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs"
               title="Consulta diretamente na API Mobile Entregas com os filtros preenchidos"
@@ -903,7 +911,7 @@ export const MobileEntregasTab: React.FC = () => {
             </div>
           </div>
         </div>
-      </div>
+      </form>
 
       {/* TABELA PRINCIPAL (10 COLUNAS OFICIAIS + DETALHES AO CLICAR) */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
@@ -939,11 +947,22 @@ export const MobileEntregasTab: React.FC = () => {
             <p className="text-sm font-bold">{loadError}</p>
           </div>
         ) : sortedOrders.length === 0 ? (
-          <div className="py-14 text-center space-y-2">
+          <div className="py-14 text-center space-y-3">
             <Navigation size={28} className="text-slate-300 mx-auto" />
             <p className="text-sm font-bold text-slate-600">
-              Nenhum pedido encontrado. Preencha algum filtro acima e clique em <strong>Buscar na API ao Vivo</strong>.
+              Nenhum pedido encontrado na base local com esses filtros.
             </p>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={handleLiveQuery}
+                disabled={liveLoading}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+              >
+                <Zap size={13} />
+                {liveLoading ? 'Consultando API...' : 'Buscar na API ao Vivo agora'}
+              </button>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">
