@@ -1368,18 +1368,29 @@ app.post('/api/pcp-api/sync', (req, res) => {
   }
 })
 
-// Cache em memória de gid descoberto por spreadsheetId (evita baixar /htmlview a cada clique)
-const GRADE_GID_CACHE = new Map()
+// Cache em memória das abas descobertas por spreadsheetId (evita baixar /htmlview a cada clique)
+const GRADE_TABS_CACHE = new Map()
 
-// Consulta os IDs de lote já lançados na planilha da Grade (Google Sheets) para evitar duplicidade
+// Consulta os IDs de lote já lançados na planilha da Grade (Google Sheets: GRADE_V1 + LOTES)
 app.all('/api/pcp-carga/grade-lotes', async (req, res) => {
-  const fetchWithTimeout = async (url, timeoutMs = 10000) => {
+  const fetchWithTimeout = async (url, timeoutMs = 12000) => {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
       return await fetch(url, { signal: controller.signal, headers: { 'User-Agent': 'Mozilla/5.0' } })
     } finally {
       clearTimeout(timer)
+    }
+  }
+  const extractLotes = (csvText, targetSet) => {
+    for (const line of csvText.split(/\r?\n/)) {
+      const cleaned = line.replace(/"/g, '').trim()
+      if (!cleaned) continue
+      const normalized = cleaned.replace(/(\d)\.(\d{3})(?=\.|\b)/g, '$1$2')
+      const tokens = normalized.match(/\b\d{4,12}\b/g)
+      if (tokens) {
+        for (const t of tokens) targetSet.add(t)
+      }
     }
   }
   try {
@@ -1414,28 +1425,28 @@ app.all('/api/pcp-carga/grade-lotes', async (req, res) => {
       return res.status(400).json({ success: false, error: 'URL da planilha Google Sheets inválida.' })
     }
 
-    let gid = reqGid || (gidMatch ? gidMatch[1] : '')
-    if (!gid) {
-      const cached = GRADE_GID_CACHE.get(spreadsheetId)
-      if (cached) {
-        gid = cached.gid
-        tabName = cached.tabName
-      } else {
-        try {
-          const htmlRes = await fetchWithTimeout(`https://docs.google.com/spreadsheets/d/${spreadsheetId}/htmlview`, 6000)
-          if (htmlRes.ok) {
-            const html = await htmlRes.text()
-            const matches = [...html.matchAll(/name:\s*"([^"]+)",\s*pageUrl:\s*"[^"]+",\s*gid:\s*"(\d+)"/g)]
-            const gradeTab = matches.find(m => /grade/i.test(m[1])) || matches[0]
-            if (gradeTab) {
-              tabName = gradeTab[1]
-              gid = gradeTab[2]
-              GRADE_GID_CACHE.set(spreadsheetId, { gid, tabName })
-            }
+    let tabs = GRADE_TABS_CACHE.get(spreadsheetId)
+    if (!tabs) {
+      tabs = { gradeGid: '', gradeTabName: '', lotesGid: '' }
+      try {
+        const htmlRes = await fetchWithTimeout(`https://docs.google.com/spreadsheets/d/${spreadsheetId}/htmlview`, 7000)
+        if (htmlRes.ok) {
+          const html = await htmlRes.text()
+          const matches = [...html.matchAll(/name:\s*"([^"]+)",\s*pageUrl:\s*"[^"]+",\s*gid:\s*"(\d+)"/g)]
+          const gradeTab = matches.find(m => /grade/i.test(m[1])) || matches[0]
+          const lotesTab = matches.find(m => /^lotes$/i.test(m[1].trim()))
+          if (gradeTab) {
+            tabs.gradeTabName = gradeTab[1]
+            tabs.gradeGid = gradeTab[2]
           }
-        } catch {}
-      }
+          if (lotesTab) tabs.lotesGid = lotesTab[2]
+          GRADE_TABS_CACHE.set(spreadsheetId, tabs)
+        }
+      } catch {}
     }
+
+    const gid = reqGid || (gidMatch ? gidMatch[1] : '') || tabs.gradeGid
+    if (!tabName) tabName = tabs.gradeTabName || (gid ? `gid=${gid}` : 'Padrão')
 
     const tq = encodeURIComponent(`select ${loteColumn} where ${loteColumn} is not null`)
     const cacheBuster = Date.now()
@@ -1443,34 +1454,47 @@ app.all('/api/pcp-carga/grade-lotes', async (req, res) => {
       ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&gid=${gid}&tq=${tq}&_=${cacheBuster}`
       : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&tq=${tq}&_=${cacheBuster}`
 
-    const gRes = await fetchWithTimeout(gvizUrl, 12000)
-    if (!gRes.ok) {
-      return res.status(502).json({
-        success: false,
-        error: `Não foi possível ler a planilha (HTTP ${gRes.status}). Verifique o compartilhamento público.`
+    const tasks = [
+      fetchWithTimeout(gvizUrl, 12000).then(async r => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`)
+        return await r.text()
       })
+    ]
+    if (tabs.lotesGid && tabs.lotesGid !== gid) {
+      const lotesUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${tabs.lotesGid}&_=${cacheBuster}`
+      tasks.push(
+        fetchWithTimeout(lotesUrl, 12000).then(async r => {
+          if (!r.ok) throw new Error(`HTTP ${r.status}`)
+          return await r.text()
+        })
+      )
     }
 
-    const csvText = await gRes.text()
+    const settled = await Promise.allSettled(tasks)
     const lotesSet = new Set()
-    for (const line of csvText.split(/\r?\n/)) {
-      const cleaned = line.replace(/"/g, '').trim()
-      if (!cleaned) continue
-      const tokens = cleaned.match(/\b\d{4,12}\b/g)
-      if (tokens) {
-        for (const t of tokens) lotesSet.add(t)
+    let okCount = 0
+    for (const s of settled) {
+      if (s.status === 'fulfilled' && s.value) {
+        okCount++
+        extractLotes(s.value, lotesSet)
       }
+    }
+    if (okCount === 0) {
+      const firstErr = settled.find(s => s.status === 'rejected')
+      throw firstErr?.reason || new Error('Não foi possível ler a planilha da Grade.')
     }
 
     const lotes = Array.from(lotesSet)
     const checkedAt = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
+    const labelTab = tabs.lotesGid && settled[1]?.status === 'fulfilled' ? `${tabName} + LOTES` : tabName
+
     return res.json({
       success: true,
       lotes,
       count: lotes.length,
       sheetUrl,
       gid: gid || '',
-      tabName: tabName || (gid ? `gid=${gid}` : 'Padrão'),
+      tabName: labelTab,
       loteColumn,
       checked_at: checkedAt
     })
