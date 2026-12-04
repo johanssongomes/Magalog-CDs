@@ -30,6 +30,8 @@ import {
   ArrowDown,
   Layers,
   ChevronsUpDown,
+  Table2,
+  ClipboardCopy,
 } from 'lucide-react'
 import {
   PCP_CARGA_STATUS_MAP,
@@ -63,6 +65,34 @@ type SortKey =
   | 'cubagem'
   | 'peso'
   | 'valor'
+
+const VENDA_MODAL_CODES = new Set([
+  'PRO', 'RD1', 'ROM', 'TRA',
+  'CDO', 'COG', 'COP', 'COU', 'CSE', 'SED',
+  'RET', 'RLE', 'LEN',
+])
+
+const ABA_MODAL_CODES = new Set([
+  'DIN', 'DIP', 'EAL', 'PRF', 'PRM', 'REG', 'RPA', 'SOA', 'SPO', 'TEL', 'TEP',
+])
+
+function resolveResumoModal(modalidade?: string | null): 'VENDA' | 'ABA' | '' {
+  const parts = String(modalidade || '')
+    .toUpperCase()
+    .split(/[,;\s/+]+/)
+    .map(s => s.trim())
+    .filter(Boolean)
+  if (parts.length === 0) return ''
+  if (parts.some(p => VENDA_MODAL_CODES.has(p))) return 'VENDA'
+  if (parts.some(p => ABA_MODAL_CODES.has(p))) return 'ABA'
+  return ''
+}
+
+function formatDecimalComma(v: number, maxDecimals: number = 4): string {
+  if (!Number.isFinite(v)) return '0'
+  const rounded = Number(v.toFixed(maxDecimals))
+  return String(rounded).replace('.', ',')
+}
 
 const ALL_STATUS_IDS = Object.keys(PCP_CARGA_STATUS_MAP).map(Number)
 
@@ -146,6 +176,9 @@ export const ControleCargaTab: React.FC = () => {
   const [userFilter, setUserFilter] = useState('')
   const [idsInput, setIdsInput] = useState('')
   const [quickSearch, setQuickSearch] = useState('')
+
+  // Alternador de visão da tabela: Cargas (15 cols + expansível) vs Cronograma (13 cols A..M por lote)
+  const [viewMode, setViewMode] = useState<'cargas' | 'cronograma'>('cargas')
 
   // Expansão de linhas (lotes embutidos)
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({})
@@ -470,13 +503,59 @@ export const ControleCargaTab: React.FC = () => {
     }
   }, [filteredCargas])
 
-  // Paginação
-  const totalPages = Math.max(1, Math.ceil(sortedCargas.length / pageSize))
+  // Linhas achatadas da Visão Cronograma (1 linha por lote filtrado — colunas A..M)
+  const cronogramaRows = useMemo(() => {
+    const rows: Array<{
+      usuario: string
+      data_geracao: string
+      id_carga: string
+      destino_filial: string
+      destino_cliente: string
+      modal: 'VENDA' | 'ABA' | ''
+      modalidade: string
+      id_lote: string
+      pedidos: number
+      pecas: number
+      cubagem: number
+      peso: number
+      valor: number
+    }> = []
+
+    for (const c of sortedCargas) {
+      for (const l of c.lotes || []) {
+        rows.push({
+          usuario: l.usuario || '-',
+          data_geracao: formatDateTimeBR(l.data_geracao),
+          id_carga: c.id_carga,
+          destino_filial: l.destino_filial || '-',
+          destino_cliente: l.destino_cliente || '-',
+          modal: resolveResumoModal(l.modalidade),
+          modalidade: l.modalidade || '-',
+          id_lote: l.id || '-',
+          pedidos: l.pedidos || 0,
+          pecas: l.pecas || 0,
+          cubagem: l.cubagem || 0,
+          peso: l.peso || 0,
+          valor: l.valor || 0,
+        })
+      }
+    }
+    return rows
+  }, [sortedCargas])
+
+  // Paginação (adaptada para Visão Cargas ou Visão Cronograma)
+  const activeTotalCount = viewMode === 'cronograma' ? cronogramaRows.length : sortedCargas.length
+  const totalPages = Math.max(1, Math.ceil(activeTotalCount / pageSize))
   const safePage = Math.min(page, totalPages)
   const pagedCargas = useMemo(() => {
     const start = (safePage - 1) * pageSize
     return sortedCargas.slice(start, start + pageSize)
   }, [sortedCargas, safePage, pageSize])
+
+  const pagedCronograma = useMemo(() => {
+    const start = (safePage - 1) * pageSize
+    return cronogramaRows.slice(start, start + pageSize)
+  }, [cronogramaRows, safePage, pageSize])
 
   useEffect(() => {
     setPage(1)
@@ -494,6 +573,7 @@ export const ControleCargaTab: React.FC = () => {
     idsInput,
     quickSearch,
     liveMode,
+    viewMode,
   ])
 
   const handleSort = (key: SortKey) => {
@@ -615,6 +695,52 @@ export const ControleCargaTab: React.FC = () => {
     setLiveInfo(
       `Consulta ao vivo retornou ${res.records.length.toLocaleString('pt-BR')} carga(s) (total API: ${res.totalRecords.toLocaleString('pt-BR')}) via ${res.source === 'local' ? 'servidor local' : 'sentinela corporativo'}.`
     )
+  }
+
+  // Copiar linhas da Visão Cronograma (colunas C até M, sem cabeçalho, separadas por TAB para Google Sheets)
+  const handleCopyCronogramaSheets = () => {
+    if (cronogramaRows.length === 0) return
+    const lines = cronogramaRows.map(r =>
+      [
+        r.id_carga,
+        r.destino_filial,
+        r.destino_cliente,
+        r.modal,
+        r.modalidade,
+        r.id_lote,
+        String(r.pedidos),
+        String(r.pecas),
+        formatDecimalComma(r.cubagem, 4),
+        formatDecimalComma(r.peso, 3),
+        r.valor.toFixed(2).replace('.', ','),
+      ].join('\t')
+    )
+    copyText(lines.join('\n'), `${cronogramaRows.length} linha(s) (colunas C→M) para o Google Sheets`)
+  }
+
+  // Exportação XLS (Cronograma — exatamente as 13 colunas A..M com Modal preenchido)
+  const handleExportCronogramaExcel = () => {
+    if (cronogramaRows.length === 0) return
+    const sheetData = cronogramaRows.map(r => ({
+      'Usuário': r.usuario,
+      'Data de geração': r.data_geracao,
+      'ID de carga': r.id_carga,
+      'Destino Filial': r.destino_filial,
+      'Destino cliente - GEO/LOC': r.destino_cliente,
+      'Modal': r.modal,
+      'Modalidade': r.modalidade,
+      'ID de lote': r.id_lote,
+      'Total de pedidos do lote': r.pedidos,
+      'Peças do lote': r.pecas,
+      'Cubagem do lote': r.cubagem,
+      'Peso do lote': r.peso,
+      'Valor do lote': r.valor,
+    }))
+    const wb = XLSX.utils.book_new()
+    const ws = XLSX.utils.json_to_sheet(sheetData)
+    XLSX.utils.book_append_sheet(wb, ws, 'Cronograma')
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[^0-9]/g, '')
+    XLSX.writeFile(wb, `Cronograma_Cargas_CD994_${stamp}.xlsx`)
   }
 
   // Exportação Excel (.xlsx) com 2 abas: Cargas + Lotes
@@ -1275,19 +1401,73 @@ export const ControleCargaTab: React.FC = () => {
       <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
         {/* Barra superior da tabela */}
         <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-3 text-xs text-slate-600">
+          <div className="flex items-center gap-2.5 text-xs text-slate-600 flex-wrap">
             <span className="font-bold text-slate-900">
-              {sortedCargas.length.toLocaleString('pt-BR')} carga(s) encontrada(s)
+              {viewMode === 'cronograma'
+                ? `${cronogramaRows.length.toLocaleString('pt-BR')} lote(s) em ${sortedCargas.length.toLocaleString('pt-BR')} carga(s)`
+                : `${sortedCargas.length.toLocaleString('pt-BR')} carga(s) encontrada(s)`}
             </span>
-            <button
-              type="button"
-              onClick={toggleExpandPage}
-              disabled={pagedCargas.length === 0}
-              className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-bold text-slate-700 flex items-center gap-1 cursor-pointer disabled:opacity-40"
-            >
-              <ChevronsUpDown size={12} />
-              {allPageExpanded ? 'Recolher lotes da página' : 'Expandir lotes da página'}
-            </button>
+
+            {/* Alternador Visão Cargas / Visão Cronograma */}
+            <div className="inline-flex items-center rounded-xl border border-slate-200 bg-white p-0.5 shadow-2xs">
+              <button
+                type="button"
+                onClick={() => setViewMode('cargas')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                  viewMode === 'cargas'
+                    ? 'bg-slate-900 text-white shadow-2xs'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <Truck size={12} /> Visão Cargas
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('cronograma')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                  viewMode === 'cronograma'
+                    ? 'bg-blue-600 text-white shadow-2xs'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <Table2 size={12} /> Visão Cronograma ({cronogramaRows.length.toLocaleString('pt-BR')})
+              </button>
+            </div>
+
+            {viewMode === 'cargas' ? (
+              <button
+                type="button"
+                onClick={toggleExpandPage}
+                disabled={pagedCargas.length === 0}
+                className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-bold text-slate-700 flex items-center gap-1 cursor-pointer disabled:opacity-40"
+              >
+                <ChevronsUpDown size={12} />
+                {allPageExpanded ? 'Recolher lotes da página' : 'Expandir lotes da página'}
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={handleCopyCronogramaSheets}
+                  disabled={cronogramaRows.length === 0}
+                  className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                  title="Copia somente as linhas de dados (sem cabeçalho) das colunas C até M prontas para colar no Google Sheets"
+                >
+                  <ClipboardCopy size={12} />
+                  Copiar p/ Google Sheets (C → M)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportCronogramaExcel}
+                  disabled={cronogramaRows.length === 0}
+                  className="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                  title="Exporta Excel (.xlsx) recortado nas 13 colunas (A → M) do Cronograma"
+                >
+                  <FileSpreadsheet size={12} />
+                  Exportar XLS (Cronograma)
+                </button>
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-2 text-xs">
@@ -1325,6 +1505,61 @@ export const ControleCargaTab: React.FC = () => {
                 ? 'Nenhuma carga sincronizada ainda. Clique em "Sincronizar 90 dias" acima.'
                 : 'Nenhuma carga encontrada com os filtros aplicados.'}
             </p>
+          </div>
+        ) : viewMode === 'cronograma' ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-900 text-white text-[10px] uppercase tracking-wider">
+                  <th className="px-2.5 py-2.5 text-left font-bold whitespace-nowrap bg-slate-800">A • Usuário</th>
+                  <th className="px-2.5 py-2.5 text-center font-bold whitespace-nowrap bg-slate-800">B • Data de geração</th>
+                  <th className="px-2.5 py-2.5 text-left font-bold whitespace-nowrap">C • ID Carga</th>
+                  <th className="px-2.5 py-2.5 text-center font-bold whitespace-nowrap">D • Filial</th>
+                  <th className="px-2.5 py-2.5 text-left font-bold whitespace-nowrap">E • Rota (GEO/LOC)</th>
+                  <th className="px-2.5 py-2.5 text-center font-bold whitespace-nowrap">F • Modal</th>
+                  <th className="px-2.5 py-2.5 text-center font-bold whitespace-nowrap">G • Modalidade</th>
+                  <th className="px-2.5 py-2.5 text-left font-bold whitespace-nowrap">H • Lote</th>
+                  <th className="px-2.5 py-2.5 text-right font-bold whitespace-nowrap">I • Pedidos</th>
+                  <th className="px-2.5 py-2.5 text-right font-bold whitespace-nowrap">J • Peças</th>
+                  <th className="px-2.5 py-2.5 text-right font-bold whitespace-nowrap">K • M³</th>
+                  <th className="px-2.5 py-2.5 text-right font-bold whitespace-nowrap">L • Peso</th>
+                  <th className="px-2.5 py-2.5 text-right font-bold whitespace-nowrap">M • Valor</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {pagedCronograma.map((r, idx) => (
+                  <tr key={`${r.id_carga}-${r.id_lote}-${idx}`} className="hover:bg-blue-50/40 bg-white">
+                    <td className="px-2.5 py-2 text-slate-600 whitespace-nowrap bg-slate-50/60">{r.usuario}</td>
+                    <td className="px-2.5 py-2 text-center font-mono text-slate-600 whitespace-nowrap bg-slate-50/60">{r.data_geracao}</td>
+                    <td className="px-2.5 py-2 font-mono font-bold text-slate-900 whitespace-nowrap">{r.id_carga}</td>
+                    <td className="px-2.5 py-2 text-center font-mono text-slate-700 whitespace-nowrap">{r.destino_filial}</td>
+                    <td className="px-2.5 py-2 text-slate-700 max-w-[220px] truncate" title={r.destino_cliente}>{r.destino_cliente}</td>
+                    <td className="px-2.5 py-2 text-center whitespace-nowrap">
+                      {r.modal ? (
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-black border ${
+                            r.modal === 'VENDA'
+                              ? 'bg-blue-50 text-blue-700 border-blue-200'
+                              : 'bg-purple-50 text-purple-700 border-purple-200'
+                          }`}
+                        >
+                          {r.modal}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">-</span>
+                      )}
+                    </td>
+                    <td className="px-2.5 py-2 text-center font-semibold text-slate-800 whitespace-nowrap">{r.modalidade}</td>
+                    <td className="px-2.5 py-2 font-mono font-bold text-indigo-700 whitespace-nowrap">{r.id_lote}</td>
+                    <td className="px-2.5 py-2 text-right font-mono font-bold text-slate-900">{r.pedidos.toLocaleString('pt-BR')}</td>
+                    <td className="px-2.5 py-2 text-right font-mono text-slate-700">{r.pecas.toLocaleString('pt-BR')}</td>
+                    <td className="px-2.5 py-2 text-right font-mono text-slate-700 whitespace-nowrap">{formatDecimalComma(r.cubagem, 4)}</td>
+                    <td className="px-2.5 py-2 text-right font-mono text-slate-700 whitespace-nowrap">{formatDecimalComma(r.peso, 3)}</td>
+                    <td className="px-2.5 py-2 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">{formatCurrencyBR(r.valor)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -1565,15 +1800,16 @@ export const ControleCargaTab: React.FC = () => {
         )}
 
         {/* PAGINAÇÃO */}
-        {sortedCargas.length > 0 && (
+        {activeTotalCount > 0 && (
           <div className="px-4 py-2.5 border-t border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2 flex-wrap text-xs">
             <span className="text-slate-600">
               Exibindo{' '}
               <strong>
                 {((safePage - 1) * pageSize + 1).toLocaleString('pt-BR')}–
-                {Math.min(safePage * pageSize, sortedCargas.length).toLocaleString('pt-BR')}
+                {Math.min(safePage * pageSize, activeTotalCount).toLocaleString('pt-BR')}
               </strong>{' '}
-              de <strong>{sortedCargas.length.toLocaleString('pt-BR')}</strong> cargas
+              de <strong>{activeTotalCount.toLocaleString('pt-BR')}</strong>{' '}
+              {viewMode === 'cronograma' ? 'lotes' : 'cargas'}
             </span>
 
             <div className="flex items-center gap-1">
