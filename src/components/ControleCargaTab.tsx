@@ -179,6 +179,8 @@ export const ControleCargaTab: React.FC = () => {
 
   // Alternador de visão da tabela: Cargas (15 cols + expansível) vs Cronograma (13 cols A..M por lote)
   const [viewMode, setViewMode] = useState<'cargas' | 'cronograma'>('cargas')
+  const [selectedCronogramaKeys, setSelectedCronogramaKeys] = useState<Record<string, boolean>>({})
+  const [copiedCronogramaKeys, setCopiedCronogramaKeys] = useState<Record<string, boolean>>({})
 
   // Expansão de linhas (lotes embutidos)
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({})
@@ -506,6 +508,7 @@ export const ControleCargaTab: React.FC = () => {
   // Linhas achatadas da Visão Cronograma (1 linha por lote filtrado — colunas A..M)
   const cronogramaRows = useMemo(() => {
     const rows: Array<{
+      rowKey: string
       usuario: string
       data_geracao: string
       id_carga: string
@@ -523,7 +526,9 @@ export const ControleCargaTab: React.FC = () => {
 
     for (const c of sortedCargas) {
       for (const l of c.lotes || []) {
+        const loteId = l.id || '-'
         rows.push({
+          rowKey: `${c.id_carga}::${loteId}`,
           usuario: l.usuario || '-',
           data_geracao: formatDateTimeBR(l.data_geracao),
           id_carga: c.id_carga,
@@ -531,7 +536,7 @@ export const ControleCargaTab: React.FC = () => {
           destino_cliente: l.destino_cliente || '-',
           modal: resolveResumoModal(l.modalidade),
           modalidade: l.modalidade || '-',
-          id_lote: l.id || '-',
+          id_lote: loteId,
           pedidos: l.pedidos || 0,
           pecas: l.pecas || 0,
           cubagem: l.cubagem || 0,
@@ -542,6 +547,21 @@ export const ControleCargaTab: React.FC = () => {
     }
     return rows
   }, [sortedCargas])
+
+  // Contagem de lotes por ID Carga na Visão Cronograma (para exibir no botão de cópia rápida da carga)
+  const cronogramaCountByCarga = useMemo(() => {
+    const map: Record<string, number> = {}
+    for (const r of cronogramaRows) {
+      map[r.id_carga] = (map[r.id_carga] || 0) + 1
+    }
+    return map
+  }, [cronogramaRows])
+
+  // Linhas atualmente marcadas na Visão Cronograma (interseção com linhas filtradas atuais)
+  const selectedCronogramaRows = useMemo(
+    () => cronogramaRows.filter(r => !!selectedCronogramaKeys[r.rowKey]),
+    [cronogramaRows, selectedCronogramaKeys]
+  )
 
   // Paginação (adaptada para Visão Cargas ou Visão Cronograma)
   const activeTotalCount = viewMode === 'cronograma' ? cronogramaRows.length : sortedCargas.length
@@ -697,10 +717,10 @@ export const ControleCargaTab: React.FC = () => {
     )
   }
 
-  // Copiar linhas da Visão Cronograma (colunas C até M, sem cabeçalho, separadas por TAB para Google Sheets)
-  const handleCopyCronogramaSheets = () => {
-    if (cronogramaRows.length === 0) return
-    const lines = cronogramaRows.map(r =>
+  // Formata um array de linhas da Visão Cronograma para colar no Google Sheets (C → M, sem cabeçalho)
+  const copyCronogramaRowsToSheets = (rowsToCopy: typeof cronogramaRows, label: string) => {
+    if (rowsToCopy.length === 0) return
+    const lines = rowsToCopy.map(r =>
       [
         r.id_carga,
         r.destino_filial,
@@ -715,7 +735,60 @@ export const ControleCargaTab: React.FC = () => {
         r.valor.toFixed(2).replace('.', ','),
       ].join('\t')
     )
-    copyText(lines.join('\n'), `${cronogramaRows.length} linha(s) (colunas C→M) para o Google Sheets`)
+    copyText(lines.join('\n'), label)
+    setCopiedCronogramaKeys(prev => {
+      const next = { ...prev }
+      for (const r of rowsToCopy) next[r.rowKey] = true
+      return next
+    })
+  }
+
+  // Copiar linhas da Visão Cronograma (selecionadas, ou todas filtradas se nenhuma estiver marcada)
+  const handleCopyCronogramaSheets = () => {
+    if (selectedCronogramaRows.length > 0) {
+      copyCronogramaRowsToSheets(
+        selectedCronogramaRows,
+        `${selectedCronogramaRows.length} lote(s) selecionado(s) (C→M)`
+      )
+    } else {
+      copyCronogramaRowsToSheets(
+        cronogramaRows,
+        `${cronogramaRows.length} linha(s) (colunas C→M) para o Google Sheets`
+      )
+    }
+  }
+
+  // Copiar em 1 clique TODOS os lotes filtrados de um ID de Carga específico (C → M)
+  const handleCopySingleCargaCronograma = (idCarga: string) => {
+    const rowsOfCarga = cronogramaRows.filter(r => r.id_carga === idCarga)
+    copyCronogramaRowsToSheets(
+      rowsOfCarga,
+      `Carga ${idCarga} (${rowsOfCarga.length} lote${rowsOfCarga.length > 1 ? 's' : ''}, C→M)`
+    )
+  }
+
+  const toggleCronogramaRowSelect = (rowKey: string) => {
+    setSelectedCronogramaKeys(prev => {
+      const next = { ...prev }
+      if (next[rowKey]) delete next[rowKey]
+      else next[rowKey] = true
+      return next
+    })
+  }
+
+  const allPageCronogramaSelected =
+    pagedCronograma.length > 0 && pagedCronograma.every(r => !!selectedCronogramaKeys[r.rowKey])
+
+  const toggleSelectAllPageCronograma = () => {
+    setSelectedCronogramaKeys(prev => {
+      const next = { ...prev }
+      if (allPageCronogramaSelected) {
+        for (const r of pagedCronograma) delete next[r.rowKey]
+      } else {
+        for (const r of pagedCronograma) next[r.rowKey] = true
+      }
+      return next
+    })
   }
 
   // Exportação XLS (Cronograma — exatamente as 13 colunas A..M com Modal preenchido)
@@ -1454,8 +1527,19 @@ export const ControleCargaTab: React.FC = () => {
                   title="Copia somente as linhas de dados (sem cabeçalho) das colunas C até M prontas para colar no Google Sheets"
                 >
                   <ClipboardCopy size={12} />
-                  Copiar p/ Google Sheets (C → M)
+                  {selectedCronogramaRows.length > 0
+                    ? `Copiar Selecionados (${selectedCronogramaRows.length}) (C → M)`
+                    : 'Copiar p/ Google Sheets (C → M)'}
                 </button>
+                {selectedCronogramaRows.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCronogramaKeys({})}
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <X size={11} /> Limpar seleção
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleExportCronogramaExcel}
@@ -1513,7 +1597,18 @@ export const ControleCargaTab: React.FC = () => {
                 <tr className="bg-slate-900 text-white text-[10px] uppercase tracking-wider">
                   <th className="px-2.5 py-2.5 text-left font-bold whitespace-nowrap bg-slate-800">A • Usuário</th>
                   <th className="px-2.5 py-2.5 text-center font-bold whitespace-nowrap bg-slate-800">B • Data de geração</th>
-                  <th className="px-2.5 py-2.5 text-left font-bold whitespace-nowrap">C • ID Carga</th>
+                  <th className="px-2.5 py-2.5 text-left font-bold whitespace-nowrap">
+                    <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={allPageCronogramaSelected}
+                        onChange={toggleSelectAllPageCronograma}
+                        className="w-3.5 h-3.5 rounded accent-emerald-500 cursor-pointer"
+                        title="Marcar ou desmarcar todos os lotes desta página"
+                      />
+                      <span>C • ID Carga</span>
+                    </label>
+                  </th>
                   <th className="px-2.5 py-2.5 text-center font-bold whitespace-nowrap">D • Filial</th>
                   <th className="px-2.5 py-2.5 text-left font-bold whitespace-nowrap">E • Rota (GEO/LOC)</th>
                   <th className="px-2.5 py-2.5 text-center font-bold whitespace-nowrap">F • Modal</th>
@@ -1527,37 +1622,79 @@ export const ControleCargaTab: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {pagedCronograma.map((r, idx) => (
-                  <tr key={`${r.id_carga}-${r.id_lote}-${idx}`} className="hover:bg-blue-50/40 bg-white">
-                    <td className="px-2.5 py-2 text-slate-600 whitespace-nowrap bg-slate-50/60">{r.usuario}</td>
-                    <td className="px-2.5 py-2 text-center font-mono text-slate-600 whitespace-nowrap bg-slate-50/60">{r.data_geracao}</td>
-                    <td className="px-2.5 py-2 font-mono font-bold text-slate-900 whitespace-nowrap">{r.id_carga}</td>
-                    <td className="px-2.5 py-2 text-center font-mono text-slate-700 whitespace-nowrap">{r.destino_filial}</td>
-                    <td className="px-2.5 py-2 text-slate-700 max-w-[220px] truncate" title={r.destino_cliente}>{r.destino_cliente}</td>
-                    <td className="px-2.5 py-2 text-center whitespace-nowrap">
-                      {r.modal ? (
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-black border ${
-                            r.modal === 'VENDA'
-                              ? 'bg-blue-50 text-blue-700 border-blue-200'
-                              : 'bg-purple-50 text-purple-700 border-purple-200'
-                          }`}
-                        >
-                          {r.modal}
-                        </span>
-                      ) : (
-                        <span className="text-slate-400">-</span>
-                      )}
-                    </td>
-                    <td className="px-2.5 py-2 text-center font-semibold text-slate-800 whitespace-nowrap">{r.modalidade}</td>
-                    <td className="px-2.5 py-2 font-mono font-bold text-indigo-700 whitespace-nowrap">{r.id_lote}</td>
-                    <td className="px-2.5 py-2 text-right font-mono font-bold text-slate-900">{r.pedidos.toLocaleString('pt-BR')}</td>
-                    <td className="px-2.5 py-2 text-right font-mono text-slate-700">{r.pecas.toLocaleString('pt-BR')}</td>
-                    <td className="px-2.5 py-2 text-right font-mono text-slate-700 whitespace-nowrap">{formatDecimalComma(r.cubagem, 4)}</td>
-                    <td className="px-2.5 py-2 text-right font-mono text-slate-700 whitespace-nowrap">{formatDecimalComma(r.peso, 3)}</td>
-                    <td className="px-2.5 py-2 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">{formatCurrencyBR(r.valor)}</td>
-                  </tr>
-                ))}
+                {pagedCronograma.map((r, idx) => {
+                  const isSel = !!selectedCronogramaKeys[r.rowKey]
+                  const isCopied = !!copiedCronogramaKeys[r.rowKey]
+                  const cargaLotCount = cronogramaCountByCarga[r.id_carga] || 1
+                  return (
+                    <tr
+                      key={`${r.rowKey}-${idx}`}
+                      className={`transition-colors ${
+                        isSel
+                          ? 'bg-emerald-50/70 hover:bg-emerald-50'
+                          : isCopied
+                          ? 'bg-blue-50/30 hover:bg-blue-50/60'
+                          : 'bg-white hover:bg-blue-50/40'
+                      }`}
+                    >
+                      <td className="px-2.5 py-2 text-slate-600 whitespace-nowrap bg-slate-50/60">{r.usuario}</td>
+                      <td className="px-2.5 py-2 text-center font-mono text-slate-600 whitespace-nowrap bg-slate-50/60">{r.data_geracao}</td>
+                      <td className="px-2.5 py-2 font-mono font-bold text-slate-900 whitespace-nowrap">
+                        <div className="inline-flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={isSel}
+                            onChange={() => toggleCronogramaRowSelect(r.rowKey)}
+                            className="w-3.5 h-3.5 rounded accent-emerald-600 cursor-pointer"
+                            title="Selecionar este lote para copiar"
+                          />
+                          <span>{r.id_carga}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopySingleCargaCronograma(r.id_carga)}
+                            className="px-1.5 py-0.5 rounded-md border border-slate-200 bg-white hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-700 text-slate-500 text-[10px] font-sans font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                            title={`Copiar todos os ${cargaLotCount} lote(s) da carga ${r.id_carga} (colunas C → M)`}
+                          >
+                            <Copy size={10} />
+                            {cargaLotCount > 1 ? `${cargaLotCount}` : ''}
+                          </button>
+                          {isCopied && (
+                            <span
+                              className="inline-flex items-center text-emerald-600"
+                              title="Já copiado nesta sessão"
+                            >
+                              <CheckCircle2 size={12} />
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-2.5 py-2 text-center font-mono text-slate-700 whitespace-nowrap">{r.destino_filial}</td>
+                      <td className="px-2.5 py-2 text-slate-700 max-w-[220px] truncate" title={r.destino_cliente}>{r.destino_cliente}</td>
+                      <td className="px-2.5 py-2 text-center whitespace-nowrap">
+                        {r.modal ? (
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-black border ${
+                              r.modal === 'VENDA'
+                                ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                : 'bg-purple-50 text-purple-700 border-purple-200'
+                            }`}
+                          >
+                            {r.modal}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">-</span>
+                        )}
+                      </td>
+                      <td className="px-2.5 py-2 text-center font-semibold text-slate-800 whitespace-nowrap">{r.modalidade}</td>
+                      <td className="px-2.5 py-2 font-mono font-bold text-indigo-700 whitespace-nowrap">{r.id_lote}</td>
+                      <td className="px-2.5 py-2 text-right font-mono font-bold text-slate-900">{r.pedidos.toLocaleString('pt-BR')}</td>
+                      <td className="px-2.5 py-2 text-right font-mono text-slate-700">{r.pecas.toLocaleString('pt-BR')}</td>
+                      <td className="px-2.5 py-2 text-right font-mono text-slate-700 whitespace-nowrap">{formatDecimalComma(r.cubagem, 4)}</td>
+                      <td className="px-2.5 py-2 text-right font-mono text-slate-700 whitespace-nowrap">{formatDecimalComma(r.peso, 3)}</td>
+                      <td className="px-2.5 py-2 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">{formatCurrencyBR(r.valor)}</td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
