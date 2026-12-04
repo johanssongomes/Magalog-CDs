@@ -299,79 +299,117 @@ export const ControleCargaTab: React.FC = () => {
       .filter(Boolean)
   }, [idsInput])
 
-  // Filtragem local
+  // Filtragem local (respeitando filtros no nível da carga E no nível dos lotes embutidos)
   const filteredCargas = useMemo(() => {
     const idSet = parsedIds.length > 0 ? new Set(parsedIds) : null
     const q = quickSearch.trim().toLowerCase()
     const uq = userFilter.trim().toLowerCase()
+    const hasExplicitBatchFilter =
+      !!batchDateStart ||
+      !!batchDateEnd ||
+      !!selectedLine ||
+      !!selectedOrderClass ||
+      !!uq
 
-    return activeSource.filter(c => {
-      if (selectedStatuses.length > 0 && !selectedStatuses.includes(c.status_id)) return false
+    const result: PcpCarga[] = []
+
+    for (const c of activeSource) {
+      // 1. Filtros no nível da carga
+      if (selectedStatuses.length > 0 && !selectedStatuses.includes(c.status_id)) continue
 
       if (loadDateStart || loadDateEnd) {
         const dLoad = (c.data_carregamento || '').slice(0, 10)
-        if (!dLoad) return false
-        if (loadDateStart && dLoad < loadDateStart) return false
-        if (loadDateEnd && dLoad > loadDateEnd) return false
+        if (!dLoad) continue
+        if (loadDateStart && dLoad < loadDateStart) continue
+        if (loadDateEnd && dLoad > loadDateEnd) continue
       }
 
-      if (batchDateStart || batchDateEnd) {
-        const lotes = c.lotes || []
-        const hasMatchBatchDate = lotes.some(l => {
+      if (selectedPlan && c.plano_transporte !== selectedPlan) continue
+      if (selectedCarrier && c.transportador !== selectedCarrier) continue
+
+      const cargaMatchesId = idSet ? idSet.has(c.id_carga) : true
+      const hayCarga = q
+        ? `${c.id_carga} ${c.transportador} ${c.plano_transporte} ${c.tipo_veiculo} ${getCargaStatusLabel(c.status_id)}`.toLowerCase()
+        : ''
+      const cargaMatchesQuick = q ? hayCarga.includes(q) : true
+
+      // 2. Filtros no nível dos lotes (filtra os lotes da carga e recalcula os totais!)
+      const needFilterLotes =
+        hasExplicitBatchFilter ||
+        (!!idSet && !cargaMatchesId) ||
+        (!!q && !cargaMatchesQuick)
+
+      if (!needFilterLotes) {
+        result.push(c)
+        continue
+      }
+
+      const origLotes = c.lotes || []
+      if (origLotes.length === 0) {
+        // Fallback raro quando a carga não trouxe lista de lotes
+        if (idSet && !cargaMatchesId) continue
+        if (q && !cargaMatchesQuick) continue
+        if (selectedLine || selectedOrderClass || uq) continue
+        if (batchDateStart || batchDateEnd) {
+          const dCre = (c.data_criacao || '').slice(0, 10)
+          if (!dCre) continue
+          if (batchDateStart && dCre < batchDateStart) continue
+          if (batchDateEnd && dCre > batchDateEnd) continue
+        }
+        result.push(c)
+        continue
+      }
+
+      const matchedLotes = origLotes.filter(l => {
+        if (batchDateStart || batchDateEnd) {
           const dGen = (l.data_geracao || '').slice(0, 10)
           if (!dGen) return false
           if (batchDateStart && dGen < batchDateStart) return false
           if (batchDateEnd && dGen > batchDateEnd) return false
-          return true
+        }
+        if (selectedLine && l.linha_producao !== selectedLine) return false
+        if (selectedOrderClass && l.tipo_pedido !== selectedOrderClass) return false
+        if (uq && !(l.usuario || '').toLowerCase().includes(uq)) return false
+        if (idSet && !cargaMatchesId && !idSet.has(l.id)) return false
+        if (q && !cargaMatchesQuick) {
+          const hayLote = `${l.id} ${l.destino_filial} ${l.destino_cliente} ${l.usuario} ${l.modalidade} ${l.linha_producao} ${l.tipo_pedido}`.toLowerCase()
+          if (!hayLote.includes(q)) return false
+        }
+        return true
+      })
+
+      if (matchedLotes.length === 0) continue
+
+      if (matchedLotes.length === origLotes.length) {
+        result.push(c)
+      } else {
+        // Recalcula os totalizadores da carga para refletir APENAS os lotes filtrados
+        let pedidos = 0
+        let pecas = 0
+        let cubagem = 0
+        let peso = 0
+        let valor = 0
+        for (const l of matchedLotes) {
+          pedidos += l.pedidos || 0
+          pecas += l.pecas || 0
+          cubagem += l.cubagem || 0
+          peso += l.peso || 0
+          valor += l.valor || 0
+        }
+        result.push({
+          ...c,
+          lotes: matchedLotes,
+          total_lotes: matchedLotes.length,
+          total_pedidos: pedidos,
+          pecas,
+          cubagem: Math.round(cubagem * 10000) / 10000,
+          peso: Math.round(peso * 100) / 100,
+          valor: Math.round(valor * 100) / 100,
         })
-        if (!hasMatchBatchDate) {
-          // Fallback: se não houver lotes carregados, compara data_criacao
-          if (lotes.length > 0) return false
-          const dCre = (c.data_criacao || '').slice(0, 10)
-          if (!dCre) return false
-          if (batchDateStart && dCre < batchDateStart) return false
-          if (batchDateEnd && dCre > batchDateEnd) return false
-        }
       }
+    }
 
-      if (selectedPlan && c.plano_transporte !== selectedPlan) return false
-      if (selectedCarrier && c.transportador !== selectedCarrier) return false
-
-      if (selectedLine) {
-        const ok = (c.lotes || []).some(l => l.linha_producao === selectedLine)
-        if (!ok) return false
-      }
-
-      if (selectedOrderClass) {
-        const ok = (c.lotes || []).some(l => l.tipo_pedido === selectedOrderClass)
-        if (!ok) return false
-      }
-
-      if (uq) {
-        const ok = (c.lotes || []).some(l => (l.usuario || '').toLowerCase().includes(uq))
-        if (!ok) return false
-      }
-
-      if (idSet) {
-        const matchCarga = idSet.has(c.id_carga)
-        const matchLote = (c.lotes || []).some(l => idSet.has(l.id))
-        if (!matchCarga && !matchLote) return false
-      }
-
-      if (q) {
-        const hayCarga = `${c.id_carga} ${c.transportador} ${c.plano_transporte} ${c.tipo_veiculo} ${getCargaStatusLabel(c.status_id)}`.toLowerCase()
-        if (!hayCarga.includes(q)) {
-          const matchLote = (c.lotes || []).some(l =>
-            `${l.id} ${l.destino_filial} ${l.destino_cliente} ${l.usuario} ${l.modalidade} ${l.linha_producao} ${l.tipo_pedido}`
-              .toLowerCase()
-              .includes(q)
-          )
-          if (!matchLote) return false
-        }
-      }
-
-      return true
-    })
+    return result
   }, [
     activeSource,
     selectedStatuses,
