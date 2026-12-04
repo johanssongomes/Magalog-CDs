@@ -1571,6 +1571,48 @@ app.post('/api/pcp-carga/sync', (req, res) => {
   }
 })
 
+// Consulta ao vivo no Mobile Entregas (executa scripts/sync_pcp_api.py --entregas-live-query localmente)
+app.post('/api/pcp-entregas/live-query', (req, res) => {
+  const filters = req.body || {}
+  const scriptPath = path.join(__dirname, '../scripts/sync_pcp_api.py')
+  execFile(
+    'python',
+    [scriptPath, '--entregas-live-query', JSON.stringify(filters)],
+    { cwd: path.join(__dirname, '..'), maxBuffer: 25 * 1024 * 1024, timeout: 90000 },
+    (err, stdout, stderr) => {
+      if (err) {
+        console.error('Erro /api/pcp-entregas/live-query:', stderr || err.message)
+        return res.status(500).json({ success: false, error: stderr || err.message })
+      }
+      try {
+        const parsed = JSON.parse(stdout.trim())
+        return res.json(parsed)
+      } catch (e) {
+        return res.status(500).json({ success: false, error: 'Resposta inválida do script Python', raw: stdout.slice(0, 500) })
+      }
+    }
+  )
+})
+
+// Dispara sincronização em segundo plano do Mobile Entregas -> Supabase Storage
+app.post('/api/pcp-entregas/sync', (req, res) => {
+  const days = Number(req.body?.days || 2)
+  const scriptPath = path.join(__dirname, '../scripts/sync_pcp_api.py')
+  const args = [scriptPath, '--entregas', '--days', String(days), '--once']
+  try {
+    const child = spawn('python', args, {
+      cwd: path.join(__dirname, '..'),
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore'
+    })
+    child.unref()
+    return res.json({ success: true, message: `Sincronização Mobile Entregas (${days}d) iniciada em segundo plano.` })
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err?.message || 'Erro ao iniciar sincronização.' })
+  }
+})
+
 app.listen(PORT, () => {
   console.log(`Backend API rodando com Supabase em http://localhost:${PORT}`)
 })

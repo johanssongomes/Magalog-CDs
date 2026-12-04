@@ -72,8 +72,10 @@ SSO_TOKEN_URL = "https://sso-corp.luizalabs.com/realms/corp/protocol/openid-conn
 SSO_REDIRECT_URI = "https://magalulog.magazineluiza.com.br"
 LOGISTIC_AUTH_URL = "https://logistic-auth-api-ui.magazineluiza.com.br/v1/logistic-auth-api-ui/bf/authentication-sso"
 PCP_API_BASE = f"https://pcp-api-ui.magazineluiza.com.br/api"
+MOBILE_ENTREGAS_API_BASE = "https://mobile-entregas-api.magazineluiza.com.br"
 STORAGE_BUCKET = "pcp-api-orders"
 CARGA_STORAGE_BUCKET = "pcp-controle-carga"
+ENTREGAS_STORAGE_BUCKET = "pcp-mobile-entregas"
 CARGA_CACHE_DIR = BASE_DIR / ".cache" / "pcp_carga_daily"
 CARGA_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 CARGA_STATUS_MAP = {
@@ -249,6 +251,7 @@ class PcpApiClient:
         self.username = username or os.environ.get("MAGALU_SSO_USER", "")
         self.password = password or os.environ.get("MAGALU_SSO_PASS", "")
         self.jwt = None
+        self.user_data_jwt = None
         self._lock = threading.Lock()
         self.http = _make_pooled_session(32)
         self._load_cached_jwt()
@@ -261,6 +264,8 @@ class PcpApiClient:
                 # Reutiliza JWT por até 45 minutos (sliding refresh renova a cada chamada)
                 if data.get("jwt") and (time.time() - saved_at) < 2700:
                     self.jwt = data["jwt"]
+                if data.get("user_data_jwt") and (time.time() - saved_at) < 2700:
+                    self.user_data_jwt = data["user_data_jwt"]
         except Exception:
             pass
 
@@ -275,6 +280,8 @@ class PcpApiClient:
             if self.jwt:
                 cur["jwt"] = self.jwt
                 cur["jwt_saved_at"] = time.time()
+            if self.user_data_jwt:
+                cur["user_data_jwt"] = self.user_data_jwt
             if extra:
                 cur.update(extra)
             SESSION_CACHE_FILE.write_text(json.dumps(cur, ensure_ascii=False), encoding="utf-8")
@@ -407,9 +414,54 @@ class PcpApiClient:
             if not jwt_token:
                 raise RuntimeError("logistic-auth-api-ui não retornou header authorization.")
 
+            try:
+                body_r4 = r4.json() or {}
+                recs_r4 = body_r4.get("records") or []
+                if recs_r4 and isinstance(recs_r4[0], dict) and recs_r4[0].get("userData"):
+                    self.user_data_jwt = str(recs_r4[0]["userData"])
+            except Exception:
+                pass
+
             self.jwt = jwt_token
             self._save_cached_session()
             return self.jwt
+
+    def _get_mobile_token(self) -> str:
+        if not self.user_data_jwt:
+            self.authenticate()
+        return self.user_data_jwt or self.jwt
+
+    def get_mobile_json(self, path: str, params=None, timeout: int = 45, retries: int = 3):
+        """Chamada autenticada para mobile-entregas-api.magazineluiza.com.br usando cookie auth_userData (records[0].userData)."""
+        url = f"{MOBILE_ENTREGAS_API_BASE}{path}"
+        last_err = None
+        for attempt in range(retries):
+            token = self._get_mobile_token()
+            try:
+                r = self.http.get(
+                    url,
+                    params=params,
+                    headers={
+                        "authorization": token,
+                        "accept": "application/json, text/plain, */*",
+                        "origin": "https://mobile-entregas.magazineluiza.com.br",
+                        "referer": "https://mobile-entregas.magazineluiza.com.br/",
+                    },
+                    verify=False,
+                    timeout=timeout,
+                )
+                if r.status_code == 401:
+                    self.user_data_jwt = None
+                    self.authenticate()
+                    continue
+                if r.status_code == 404:
+                    return {"records": [], "meta": {"totalRecords": 0, "recordCount": 0}}
+                r.raise_for_status()
+                return r.json()
+            except Exception as e:
+                last_err = e
+                time.sleep(1.0 * (attempt + 1))
+        raise RuntimeError(f"Erro na requisição Mobile Entregas {path}: {last_err}")
 
     def _get_token(self) -> str:
         if not self.jwt:
@@ -1847,13 +1899,285 @@ def run_carga_live_query(filters: dict, client: PcpApiClient = None) -> dict:
 
 
 # =========================================================================
+# MOBILE ENTREGAS (GET /v1/delivery) -> BUCKET pcp-mobile-entregas
+# =========================================================================
+
+def update_entregas_sync_status(payload: dict):
+    """Atualiza o status da sincronização de Mobile Entregas em performance_metrics."""
+    try:
+        payload["updated_at"] = now_iso()
+        body = {
+            "cell_key": "pcp_entregas_sync_command",
+            "value": json.dumps(payload, ensure_ascii=False),
+            "updated_at": payload["updated_at"],
+        }
+        SUPA_SESSION.post(
+            f"{SUPABASE_URL}/rest/v1/performance_metrics?on_conflict=cell_key",
+            headers={**supa_headers(), "Prefer": "resolution=merge-duplicates"},
+            json=body,
+            timeout=20,
+            verify=False,
+        )
+    except Exception as e:
+        print(f"[ENTREGAS] Aviso ao atualizar status no Supabase: {e}", flush=True)
+
+
+def normalize_mobile_delivery(rec: dict) -> dict:
+    """Normaliza um registro de GET /v1/delivery (10 colunas oficiais + motorista/previsão)."""
+    carrier = rec.get("carrier") or {}
+    deliveryman = carrier.get("deliveryman") or {}
+    event = rec.get("event") or {}
+    status = event.get("status") or {}
+    load_obj = rec.get("load") or {}
+    id_carga = rec.get("loadId") or (load_obj.get("id") if isinstance(load_obj, dict) else "")
+
+    return {
+        "id": int(rec.get("id") or 0),
+        "uuid": str(rec.get("orderUuid") or ""),
+        "pedido_gemco": str(rec.get("backofficeId") or ""),
+        "pedido_cliente": str(rec.get("orderCustomerId") or ""),
+        "romaneio": str(rec.get("packingList") or "") if rec.get("packingList") is not None else "",
+        "id_carga": str(id_carga or ""),
+        "modalidade": str(rec.get("modality") or ""),
+        "transportadora_id": int(carrier.get("id") or 0),
+        "transportadora": str(carrier.get("tradingName") or carrier.get("companyName") or ""),
+        "motorista": str(deliveryman.get("name") or ""),
+        "status_id": int(status.get("id") or 0),
+        "status_nome": str(status.get("name") or ""),
+        "finalizado": bool(status.get("isFinish")),
+        "data_importacao": _iso_utc_to_brt_str(rec.get("createdAt") or ""),
+        "data_status": _iso_utc_to_brt_str(event.get("eventDate") or ""),
+        "previsao_entrega": _iso_utc_to_brt_str(rec.get("estimatedDate") or ""),
+    }
+
+
+def sync_mobile_entregas(days: int = 2, max_pages: int = 20) -> dict:
+    """
+    Sincroniza um snapshot recente (até max_pages * 50 = 1.000 pedidos mais recentes)
+    de GET /v1/delivery para o bucket público 'pcp-mobile-entregas'.
+    """
+    t0 = time.time()
+    today = date.today()
+    date_to = today.isoformat()
+    date_from = (today - timedelta(days=max(days - 1, 0))).isoformat()
+
+    print(f"[ENTREGAS] Iniciando sync snapshot Mobile Entregas ({date_from}..{date_to}, até {max_pages*50} pedidos)...", flush=True)
+    update_entregas_sync_status({
+        "status": "running",
+        "message": f"Autenticando no SSO Magalu ({date_from} até {date_to})...",
+        "total_records": 0,
+    })
+
+    if not ensure_storage_bucket(ENTREGAS_STORAGE_BUCKET):
+        msg = f"Não foi possível preparar o bucket {ENTREGAS_STORAGE_BUCKET}."
+        update_entregas_sync_status({"status": "error", "message": msg})
+        return {"success": False, "error": msg}
+
+    client = PcpApiClient()
+    try:
+        client._get_mobile_token()
+    except Exception as e:
+        msg = f"Falha no login SSO Magalu: {e}"
+        update_entregas_sync_status({"status": "error", "message": msg})
+        return {"success": False, "error": msg}
+
+    base_params = {
+        "import.init": date_from,
+        "import.end": date_to,
+        "limit": 50,
+    }
+    first = client.get_mobile_json("/v1/delivery", {**base_params, "offset": 0}, timeout=45, retries=3)
+    meta = first.get("meta") or {}
+    total_api = int(meta.get("totalRecords") or 0)
+    recs_all = list(first.get("records") or [])
+
+    pages_needed = min(max_pages, (total_api + 49) // 50) if total_api > 0 else 1
+    if pages_needed > 1:
+        def _fetch_page(pg: int):
+            d = client.get_mobile_json("/v1/delivery", {**base_params, "offset": pg * 50}, timeout=45, retries=2)
+            return d.get("records") or []
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            futs = [pool.submit(_fetch_page, p) for p in range(1, pages_needed)]
+            for fut in as_completed(futs):
+                try:
+                    recs_all.extend(fut.result())
+                except Exception as e:
+                    print(f"[ENTREGAS] Aviso página: {e}", flush=True)
+
+    # Deduplica por id
+    by_id = {}
+    status_counts = {}
+    for rec in recs_all:
+        norm = normalize_mobile_delivery(rec)
+        key = str(norm["id"] or norm["uuid"] or norm["pedido_gemco"])
+        if key:
+            by_id[key] = norm
+
+    rows = sorted(by_id.values(), key=lambda x: (x.get("data_importacao") or "", x.get("id") or 0), reverse=True)
+    for r in rows:
+        sk = str(r.get("status_id") or 0)
+        status_counts[sk] = status_counts.get(sk, 0) + 1
+
+    manifest = {
+        "updated_at": now_iso(),
+        "date_from": date_from,
+        "date_to": date_to,
+        "total_snapshot": len(rows),
+        "total_api": total_api,
+        "status_counts": status_counts,
+        "file": "latest.json",
+    }
+    upload_storage_json("latest.json", {"records": rows}, bucket_name=ENTREGAS_STORAGE_BUCKET)
+    upload_storage_json("manifest.json", manifest, bucket_name=ENTREGAS_STORAGE_BUCKET)
+
+    elapsed = round(time.time() - t0, 1)
+    summary = f"Mobile Entregas atualizado em {elapsed}s: {len(rows):,} pedidos recentes (total na API no período: {total_api:,}).".replace(",", ".")
+    print(f"[ENTREGAS] {summary}", flush=True)
+    update_entregas_sync_status({
+        "status": "completed",
+        "message": summary,
+        "total_records": len(rows),
+        "total_api": total_api,
+        "elapsed_seconds": elapsed,
+    })
+    return {"success": True, "manifest": manifest, "elapsed": elapsed}
+
+
+def run_mobile_entregas_live_query(filters: dict, client: PcpApiClient = None) -> dict:
+    """
+    Executa consulta ao vivo na API Mobile Entregas:
+    - filters.detailId -> GET /v1/delivery/{id} (detalhes completos + endereço + NF + eventos)
+    - filters.carrierSearch -> GET /v1/carriers?companyName=...
+    - filtros normais -> GET /v1/delivery (suporta múltiplos UUID / Pedido Gemco / Pedido Cliente + paginação até 500)
+    """
+    if client is None:
+        client = PcpApiClient()
+    client._get_mobile_token()
+
+    # 1. Detalhe completo de um pedido
+    if filters.get("detailId"):
+        detail_id = str(filters["detailId"]).strip()
+        data = client.get_mobile_json(f"/v1/delivery/{detail_id}", timeout=30, retries=2)
+        return {"success": True, "detail": data, "records": [], "totalRecords": 1, "queried_at": now_iso()}
+
+    # 2. Autocomplete de transportadoras
+    if filters.get("carrierSearch"):
+        q = str(filters["carrierSearch"]).strip()
+        data = client.get_mobile_json("/v1/carriers", {"companyName": q}, timeout=20, retries=2)
+        recs = data.get("records") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+        return {"success": True, "carriers": recs or [], "records": [], "totalRecords": len(recs or []), "queried_at": now_iso()}
+
+    # 3. Consulta na lista de pedidos (GET /v1/delivery)
+    base_tuples = []
+    single_keys = [
+        "packing.list",
+        "load.id",
+        "carrier.id",
+        "import.init",
+        "import.end",
+        "delivery.init",
+        "delivery.end",
+    ]
+    for k in single_keys:
+        val = filters.get(k)
+        if val is not None and str(val).strip() != "":
+            base_tuples.append((k, str(val).strip()))
+
+    # Repeated params: modality & status.id
+    for rep_key in ("modality", "status.id"):
+        val = filters.get(rep_key)
+        if isinstance(val, list):
+            for item in val:
+                if str(item).strip():
+                    base_tuples.append((rep_key, str(item).strip()))
+        elif val is not None and str(val).strip() != "":
+            for item in re.split(r"[,;\s]+", str(val).strip()):
+                if item.strip():
+                    base_tuples.append((rep_key, item.strip()))
+
+    # Multi-ID fields (order.uuid, backoffice.id, order.customer.id)
+    multi_keys = ["order.uuid", "backoffice.id", "order.customer.id"]
+    multi_target = None
+    multi_ids = []
+    for mk in multi_keys:
+        val = filters.get(mk)
+        if val is not None and str(val).strip() != "":
+            ids = [x.strip() for x in re.split(r"[;,\s\n]+", str(val).strip()) if x.strip()]
+            if ids:
+                multi_target = mk
+                multi_ids = ids[:50]
+                break
+
+    if multi_target and len(multi_ids) > 1:
+        seen = {}
+        def _fetch_one_id(one_id: str):
+            p = list(base_tuples) + [(multi_target, one_id), ("limit", "50"), ("offset", "0")]
+            d = client.get_mobile_json("/v1/delivery", p, timeout=30, retries=2)
+            return d.get("records") or []
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            for recs in pool.map(_fetch_one_id, multi_ids):
+                for rec in recs:
+                    norm = normalize_mobile_delivery(rec)
+                    k = str(norm["id"] or norm["uuid"] or norm["pedido_gemco"])
+                    if k:
+                        seen[k] = norm
+        rows = sorted(seen.values(), key=lambda x: (x.get("data_importacao") or "", x.get("id") or 0), reverse=True)
+        return {"success": True, "totalRecords": len(rows), "records": rows, "queried_at": now_iso()}
+
+    if multi_target and len(multi_ids) == 1:
+        base_tuples.append((multi_target, multi_ids[0]))
+
+    # Se nenhum filtro foi enviado, busca importações de hoje para evitar HTTP 400 (errorCode 20042)
+    if not base_tuples:
+        today_str = date.today().isoformat()
+        base_tuples.extend([("import.init", today_str), ("import.end", today_str)])
+
+    limit = min(int(filters.get("limit") or 50), 50)
+    offset = int(filters.get("offset") or 0)
+    max_pages = min(int(filters.get("maxPages") or 4), 10)  # padrão até 200 registros (4x50)
+
+    first_params = list(base_tuples) + [("limit", str(limit)), ("offset", str(offset))]
+    data = client.get_mobile_json("/v1/delivery", first_params, timeout=40, retries=2)
+    meta = data.get("meta") or {}
+    total_records = int(meta.get("totalRecords") or 0)
+    recs_all = list(data.get("records") or [])
+
+    if offset == 0 and max_pages > 1 and total_records > limit:
+        extra_pages = min(max_pages, (total_records + limit - 1) // limit)
+        def _fetch_extra(pg: int):
+            p = list(base_tuples) + [("limit", str(limit)), ("offset", str(pg * limit))]
+            d = client.get_mobile_json("/v1/delivery", p, timeout=35, retries=2)
+            return d.get("records") or []
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for recs in pool.map(_fetch_extra, range(1, extra_pages)):
+                recs_all.extend(recs)
+
+    seen = {}
+    for rec in recs_all:
+        norm = normalize_mobile_delivery(rec)
+        k = str(norm["id"] or norm["uuid"] or norm["pedido_gemco"])
+        if k:
+            seen[k] = norm
+    rows = list(seen.values())
+    return {
+        "success": True,
+        "totalRecords": total_records or len(rows),
+        "records": rows,
+        "queried_at": now_iso(),
+    }
+
+
+# =========================================================================
 # SENTINELA MULTIUSUÁRIO PARA CONSULTAS AO VIVO + COMANDOS DO SITE
 # =========================================================================
 
 _LIVE_SENTINEL_STARTED = False
 _LIVE_SENTINEL_LOCK = threading.Lock()
 _PROCESSED_QUERY_IDS = set()
-_SYNC_ACTIVE_FLAG = {"running": False, "carga_running": False}
+_SYNC_ACTIVE_FLAG = {"running": False, "carga_running": False, "entregas_running": False}
 
 
 def _upsert_metric(cell_key: str, data_obj: dict):
@@ -1887,10 +2211,14 @@ def _delete_metric(cell_key: str):
 
 
 def _cleanup_old_live_queries():
-    """Remove chaves temporárias pcp_api_qreq_*/qres_* e pcp_carga_qreq_*/qres_* com mais de 5 minutos."""
+    """Remove chaves temporárias pcp_api_qreq_*/qres_*, pcp_carga_qreq_*/qres_* e pcp_entregas_qreq_*/qres_* com mais de 5 minutos."""
     try:
         cutoff = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
-        for prefix in ("pcp_api_qreq_", "pcp_api_qres_", "pcp_carga_qreq_", "pcp_carga_qres_"):
+        for prefix in (
+            "pcp_api_qreq_", "pcp_api_qres_",
+            "pcp_carga_qreq_", "pcp_carga_qres_",
+            "pcp_entregas_qreq_", "pcp_entregas_qres_",
+        ):
             SUPA_SESSION.delete(
                 f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=like.{prefix}*&updated_at=lt.{urllib.parse.quote(cutoff, safe='')}",
                 headers=supa_headers(None),
@@ -1916,13 +2244,16 @@ def start_live_query_listener(shared_client: PcpApiClient = None):
     client = shared_client or PcpApiClient()
     query_pool = ThreadPoolExecutor(max_workers=6)
 
-    def _handle_one_query(req_key: str, cmd: dict, is_legacy: bool = False, is_carga: bool = False):
+    def _handle_one_query(req_key: str, cmd: dict, is_legacy: bool = False, mode: str = "orders"):
         req_id = str(cmd.get("request_id") or "").strip()
         if not req_id:
             return
-        if is_carga:
+        if mode == "carga":
             res_key = f"pcp_carga_qres_{req_id}"
             tag = "CARGA LIVE"
+        elif mode == "entregas":
+            res_key = f"pcp_entregas_qres_{req_id}"
+            tag = "ENTREGAS LIVE"
         else:
             res_key = "pcp_api_query_result" if is_legacy else f"pcp_api_qres_{req_id}"
             tag = "API PCP LIVE"
@@ -1930,7 +2261,12 @@ def start_live_query_listener(shared_client: PcpApiClient = None):
         try:
             filters = cmd.get("filters") or {}
             print(f"[{tag}] Atendendo consulta {req_id} ({filters})...", flush=True)
-            res = run_carga_live_query(filters, client=client) if is_carga else run_live_query(filters, client=client)
+            if mode == "carga":
+                res = run_carga_live_query(filters, client=client)
+            elif mode == "entregas":
+                res = run_mobile_entregas_live_query(filters, client=client)
+            else:
+                res = run_live_query(filters, client=client)
             res["request_id"] = req_id
             res["status"] = "completed"
             _upsert_metric(res_key, res)
@@ -1974,7 +2310,7 @@ def start_live_query_listener(shared_client: PcpApiClient = None):
                         req_id = str(cmd.get("request_id") or "")
                         if req_id and req_id not in _PROCESSED_QUERY_IDS:
                             _PROCESSED_QUERY_IDS.add(req_id)
-                            query_pool.submit(_handle_one_query, ck, cmd, False, False)
+                            query_pool.submit(_handle_one_query, ck, cmd, False, "orders")
 
                 # 1b. Busca todas as requisições pendentes de Controle de Carga (pcp_carga_qreq_*)
                 r_c = SUPA_SESSION.get(
@@ -1995,7 +2331,28 @@ def start_live_query_listener(shared_client: PcpApiClient = None):
                         req_id = str(cmd.get("request_id") or "")
                         if req_id and req_id not in _PROCESSED_QUERY_IDS:
                             _PROCESSED_QUERY_IDS.add(req_id)
-                            query_pool.submit(_handle_one_query, ck, cmd, False, True)
+                            query_pool.submit(_handle_one_query, ck, cmd, False, "carga")
+
+                # 1c. Busca todas as requisições pendentes de Mobile Entregas (pcp_entregas_qreq_*)
+                r_e = SUPA_SESSION.get(
+                    f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=like.pcp_entregas_qreq_*&select=cell_key,value",
+                    headers=supa_headers(None),
+                    timeout=10,
+                    verify=False,
+                )
+                if r_e.status_code == 200:
+                    for row in (r_e.json() or []):
+                        ck = row.get("cell_key") or ""
+                        val = row.get("value")
+                        if not val:
+                            continue
+                        cmd = json.loads(val) if isinstance(val, str) else val
+                        if not isinstance(cmd, dict) or cmd.get("status") != "requested":
+                            continue
+                        req_id = str(cmd.get("request_id") or "")
+                        if req_id and req_id not in _PROCESSED_QUERY_IDS:
+                            _PROCESSED_QUERY_IDS.add(req_id)
+                            query_pool.submit(_handle_one_query, ck, cmd, False, "entregas")
 
                 # 2. Compatibilidade com canal legado (pcp_api_query_command)
                 r_leg = SUPA_SESSION.get(
@@ -2048,6 +2405,7 @@ def run_sentinel_forever(shared_client: PcpApiClient = None):
 
     last_sync_req = ""
     last_carga_sync_req = ""
+    last_entregas_sync_req = ""
     while True:
         try:
             r = SUPA_SESSION.get(
@@ -2105,6 +2463,33 @@ def run_sentinel_forever(shared_client: PcpApiClient = None):
                                     _SYNC_ACTIVE_FLAG["carga_running"] = False
 
                             threading.Thread(target=_bg_carga_sync, daemon=True).start()
+
+            # Canal Mobile Entregas (pcp_entregas_sync_command)
+            r_ent = SUPA_SESSION.get(
+                f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.pcp_entregas_sync_command&select=value",
+                headers=supa_headers(None),
+                timeout=10,
+                verify=False,
+            )
+            if r_ent.status_code == 200:
+                rows_e = r_ent.json() or []
+                if rows_e and rows_e[0].get("value"):
+                    cmd_e = json.loads(rows_e[0]["value"]) if isinstance(rows_e[0]["value"], str) else rows_e[0]["value"]
+                    if isinstance(cmd_e, dict) and cmd_e.get("status") == "requested":
+                        req_at_e = str(cmd_e.get("requested_at") or "")
+                        if req_at_e and req_at_e != last_entregas_sync_req and not _SYNC_ACTIVE_FLAG["entregas_running"]:
+                            last_entregas_sync_req = req_at_e
+                            days_e = int(cmd_e.get("days") or 2)
+                            print(f"\n[ENTREGAS] Comando recebido do site ({req_at_e}): days={days_e}", flush=True)
+
+                            def _bg_entregas_sync(d=days_e):
+                                _SYNC_ACTIVE_FLAG["entregas_running"] = True
+                                try:
+                                    sync_mobile_entregas(days=d)
+                                finally:
+                                    _SYNC_ACTIVE_FLAG["entregas_running"] = False
+
+                            threading.Thread(target=_bg_entregas_sync, daemon=True).start()
         except Exception as e:
             print(f"[API PCP SENTINELA AVISO] {e}", flush=True)
         time.sleep(2.0)
@@ -2122,6 +2507,8 @@ if __name__ == "__main__":
     parser.add_argument("--live-query", type=str, default="", help="JSON com filtros para consulta ao vivo de pedidos")
     parser.add_argument("--cargas", action="store_true", help="Sincroniza o relatório Controle de Carga (pcp-controle-carga)")
     parser.add_argument("--cargas-live-query", type=str, default="", help="JSON com filtros para consulta ao vivo de Controle de Carga")
+    parser.add_argument("--entregas", action="store_true", help="Sincroniza snapshot recente do Mobile Entregas (pcp-mobile-entregas)")
+    parser.add_argument("--entregas-live-query", type=str, default="", help="JSON com filtros para consulta ao vivo do Mobile Entregas")
     args = parser.parse_args()
 
     if args.live_query:
@@ -2130,8 +2517,18 @@ if __name__ == "__main__":
     elif args.cargas_live_query:
         res = run_carga_live_query(json.loads(args.cargas_live_query))
         print(json.dumps(res, ensure_ascii=False))
+    elif args.entregas_live_query:
+        res = run_mobile_entregas_live_query(json.loads(args.entregas_live_query))
+        print(json.dumps(res, ensure_ascii=False))
     elif args.cargas:
         res = sync_controle_carga(days=args.days, force=args.force)
+        if args.once:
+            if not res.get("success"):
+                sys.exit(1)
+        else:
+            run_sentinel_forever()
+    elif args.entregas:
+        res = sync_mobile_entregas(days=min(args.days, 7))
         if args.once:
             if not res.get("success"):
                 sys.exit(1)

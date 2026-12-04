@@ -98,6 +98,7 @@ import {
 } from '../data/pcp_cep_ranges_params'
 import { ApiPcpTab } from './ApiPcpTab'
 import { ControleCargaTab } from './ControleCargaTab'
+import { MobileEntregasTab } from './MobileEntregasTab'
 
 // Mapeamento oficial da coluna STATUS para a descrição da Operação
 export const STATUS_PEDIDO_MAP: Record<string, string> = {
@@ -682,10 +683,10 @@ const MultiSelectDropdown: React.FC<MultiSelectDropdownProps> = ({
 }
 
 export const PcpJsMartinsPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'planejamento' | 'programacao' | 'controle' | 'cadastros' | 'api_pcp' | 'controle_carga'>(() => {
+  const [activeTab, setActiveTab] = useState<'planejamento' | 'programacao' | 'controle' | 'cadastros' | 'api_pcp' | 'controle_carga' | 'mobile_entregas'>(() => {
     try {
       const saved = localStorage.getItem('magalog_pcp_active_tab')
-      if (saved && ['planejamento', 'programacao', 'controle', 'cadastros', 'api_pcp', 'controle_carga'].includes(saved)) {
+      if (saved && ['planejamento', 'programacao', 'controle', 'cadastros', 'api_pcp', 'controle_carga', 'mobile_entregas'].includes(saved)) {
         return saved as any
       }
     } catch { }
@@ -2852,6 +2853,12 @@ export const PcpJsMartinsPage: React.FC = () => {
       label: 'Controle de Carga',
       subtitle: 'Planos de Cargas e Lotes (15 Colunas · Últimos 90 dias + Consulta ao Vivo)',
       icon: <Truck size={15} />
+    },
+    {
+      id: 'mobile_entregas',
+      label: 'Mobile Entregas',
+      subtitle: 'Lista de Pedidos & Rastreamento (10 Colunas + Consulta ao Vivo + Detalhes)',
+      icon: <MapPin size={15} />
     }
   ] as const
 
@@ -11350,6 +11357,13 @@ export const PcpJsMartinsPage: React.FC = () => {
       {/* ------------------------------------------------------------------ */}
       {activeTab === 'controle_carga' && (
         <ControleCargaTab />
+      )}
+
+      {/* ------------------------------------------------------------------ */}
+      {/* ABA 7: MOBILE ENTREGAS (10 COLUNAS + CONSULTA AO VIVO + DETALHES)  */}
+      {/* ------------------------------------------------------------------ */}
+      {activeTab === 'mobile_entregas' && (
+        <MobileEntregasTab />
       )}
 
       {/* ------------------------------------------------------------------ */}
