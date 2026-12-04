@@ -533,10 +533,14 @@ export const ControleCargaTab: React.FC = () => {
     setLiveInfo(null)
 
     const filters: Record<string, any> = { limit: 500 }
-    if (loadDateStart) filters.startDate = loadDateStart
-    if (loadDateEnd) filters.endDate = loadDateEnd
-    if (batchDateStart) filters.startDateCreated = batchDateStart
-    if (batchDateEnd) filters.endDateCreated = batchDateEnd
+    if (loadDateStart || loadDateEnd) {
+      filters.startDate = loadDateStart || loadDateEnd
+      filters.endDate = loadDateEnd || loadDateStart
+    }
+    if (batchDateStart || batchDateEnd) {
+      filters.startDateCreated = batchDateStart || batchDateEnd
+      filters.endDateCreated = batchDateEnd || batchDateStart
+    }
     if (selectedStatuses.length > 0) filters.status = selectedStatuses.join(',')
     if (selectedLine) {
       const up = selectedLine.toUpperCase()

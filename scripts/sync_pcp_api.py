@@ -1728,6 +1728,17 @@ def run_carga_live_query(filters: dict, client: PcpApiClient = None) -> dict:
         if val is not None and str(val).strip() != "":
             params[k] = str(val).strip()
 
+    # A API /reports/batches exige o par (início + fim) sempre que uma data for enviada (senão retorna HTTP 400)
+    if "startDateCreated" in params and "endDateCreated" not in params:
+        params["endDateCreated"] = params["startDateCreated"]
+    elif "endDateCreated" in params and "startDateCreated" not in params:
+        params["startDateCreated"] = params["endDateCreated"]
+
+    if "startDate" in params and "endDate" not in params:
+        params["endDate"] = params["startDate"]
+    elif "endDate" in params and "startDate" not in params:
+        params["startDate"] = params["endDate"]
+
     # Se vierem múltiplos shipmentId ou batchId separados por vírgula/espaço/linha
     for id_key in ("shipmentId", "batchId"):
         if id_key in params:
