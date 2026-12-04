@@ -1,5 +1,13 @@
 import { createClient } from '@supabase/supabase-js'
 
+export const config = {
+  api: {
+    bodyParser: {
+      sizeLimit: '15mb'
+    }
+  }
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
@@ -25,17 +33,19 @@ export default async function handler(req, res) {
     })
 
     const {
-      text: rawText,
+      text: rawText = '',
       title: rawTitle = '',
       sender = 'Central Operacional',
-      webhookUrl: reqWebhookUrl = ''
+      webhookUrl: reqWebhookUrl = '',
+      imageBase64 = '',
+      imageUrl: reqImageUrl = ''
     } = req.body || {}
 
     const text = String(rawText || '').trim()
     const title = String(rawTitle || '').trim()
 
-    if (!text) {
-      return res.status(400).json({ error: 'A mensagem não pode estar vazia.' })
+    if (!text && !imageBase64 && !String(reqImageUrl || '').trim()) {
+      return res.status(400).json({ error: 'Informe uma mensagem ou anexe uma imagem/gráfico.' })
     }
 
     let webhookUrl = String(reqWebhookUrl || '').trim()
@@ -65,12 +75,93 @@ export default async function handler(req, res) {
       })
     }
 
-    const formattedText = title ? `*${title}*\n${text}` : text
+    // Se vier imagem em base64, sobe para o bucket público pcp-gchat-prints
+    let publicImageUrl = String(reqImageUrl || '').trim()
+    if (!publicImageUrl && imageBase64) {
+      const mimeMatch = String(imageBase64).match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/)
+      const contentType = mimeMatch ? mimeMatch[1] : 'image/png'
+      const ext = contentType.includes('jpeg') || contentType.includes('jpg')
+        ? 'jpg'
+        : contentType.includes('webp')
+        ? 'webp'
+        : 'png'
+      const cleaned = String(imageBase64).replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '')
+      const buffer = Buffer.from(cleaned, 'base64')
+      const fileName = `muse_gchat_${Date.now()}.${ext}`
+
+      const { error: uploadError } = await supabase.storage
+        .from('pcp-gchat-prints')
+        .upload(fileName, buffer, {
+          contentType,
+          upsert: true
+        })
+
+      if (uploadError) {
+        return res.status(500).json({
+          error: `Falha ao salvar imagem no Supabase Storage: ${uploadError.message}`
+        })
+      }
+
+      publicImageUrl = `${supabaseUrl}/storage/v1/object/public/pcp-gchat-prints/${fileName}`
+    }
+
+    const nowBR = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
+    let payload
+
+    if (publicImageUrl) {
+      const widgets = []
+      if (text) {
+        widgets.push({
+          textParagraph: {
+            text
+          }
+        })
+      }
+      widgets.push({
+        image: {
+          imageUrl: publicImageUrl,
+          altText: title || 'Relatório / Gráfico CD 994',
+          onClick: {
+            openLink: { url: publicImageUrl }
+          }
+        }
+      })
+      widgets.push({
+        buttonList: {
+          buttons: [
+            {
+              text: 'Ampliar Imagem (Alta Resolução)',
+              onClick: {
+                openLink: { url: publicImageUrl }
+              }
+            }
+          ]
+        }
+      })
+
+      payload = {
+        cardsV2: [
+          {
+            cardId: `muse-gchat-${Date.now()}`,
+            card: {
+              header: {
+                title: title || `Relatório — ${groupName}`,
+                subtitle: `${nowBR} • ${sender}`
+              },
+              sections: [{ widgets }]
+            }
+          }
+        ]
+      }
+    } else {
+      const formattedText = title ? `*${title}*\n${text}` : text
+      payload = { text: formattedText }
+    }
 
     const gchatRes = await fetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json; charset=UTF-8' },
-      body: JSON.stringify({ text: formattedText })
+      body: JSON.stringify(payload)
     })
 
     if (!gchatRes.ok) {
@@ -78,13 +169,13 @@ export default async function handler(req, res) {
       return res.status(502).json({ error: `Google Chat retornou ${gchatRes.status}: ${errTxt}` })
     }
 
-    const nowBR = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
     const entry = {
       id: `msg_${Date.now()}`,
       sent_at: nowBR,
       sent_iso: new Date().toISOString(),
       title,
       text: text.slice(0, 600),
+      imageUrl: publicImageUrl || '',
       sender: String(sender || 'Central Operacional'),
       groupName
     }
@@ -114,6 +205,7 @@ export default async function handler(req, res) {
       success: true,
       sent_at: nowBR,
       groupName,
+      imageUrl: publicImageUrl || '',
       entry,
       history
     })

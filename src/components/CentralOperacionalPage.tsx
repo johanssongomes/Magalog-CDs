@@ -17,6 +17,10 @@ import {
   Eye,
   EyeOff,
   Bot,
+  Image as ImageIcon,
+  Upload,
+  X,
+  ExternalLink,
 } from 'lucide-react'
 
 import { useAuth } from '../lib/authContext'
@@ -43,6 +47,7 @@ interface MuseGchatHistoryEntry {
   sent_iso: string
   title?: string
   text: string
+  imageUrl?: string
   sender: string
   groupName: string
 }
@@ -118,12 +123,51 @@ export const CentralOperacionalPage: React.FC = () => {
   const [editWebhookUrl, setEditWebhookUrl] = useState('')
   const [savingCfg, setSavingCfg] = useState(false)
 
-  // Formulário de envio de mensagem
+  // Formulário de envio de mensagem / relatório / gráfico
   const [msgTitle, setMsgTitle] = useState('')
   const [msgText, setMsgText] = useState('')
+  const [imageBase64, setImageBase64] = useState('')
+  const [imageName, setImageName] = useState('')
+  const [imageUrlInput, setImageUrlInput] = useState('')
   const [sending, setSending] = useState(false)
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const [history, setHistory] = useState<MuseGchatHistoryEntry[]>([])
+
+  const readFileAsDataUrl = (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      setFeedback({ type: 'error', text: 'Selecione apenas arquivos de imagem (PNG, JPG, WEBP).' })
+      return
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setFeedback({ type: 'error', text: 'A imagem deve ter no máximo 10 MB.' })
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setImageBase64(reader.result)
+        setImageName(file.name || 'grafico.png')
+        setImageUrlInput('')
+        setFeedback(null)
+      }
+    }
+    reader.readAsDataURL(file)
+  }
+
+  const handlePasteImage = (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items
+    if (!items) return
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type.startsWith('image/')) {
+        const file = items[i].getAsFile()
+        if (file) {
+          e.preventDefault()
+          readFileAsDataUrl(file)
+          break
+        }
+      }
+    }
+  }
 
   const loadMuseGchatData = useCallback(async () => {
     setLoadingCfg(true)
@@ -202,8 +246,9 @@ export const CentralOperacionalPage: React.FC = () => {
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault()
     const cleanText = msgText.trim()
-    if (!cleanText) {
-      setFeedback({ type: 'error', text: 'Digite a mensagem antes de enviar.' })
+    const cleanImgUrl = imageUrlInput.trim()
+    if (!cleanText && !imageBase64 && !cleanImgUrl) {
+      setFeedback({ type: 'error', text: 'Digite uma mensagem ou anexe uma imagem/gráfico antes de enviar.' })
       return
     }
     setSending(true)
@@ -215,6 +260,8 @@ export const CentralOperacionalPage: React.FC = () => {
         body: JSON.stringify({
           title: msgTitle.trim(),
           text: cleanText,
+          imageBase64: imageBase64 || undefined,
+          imageUrl: cleanImgUrl || undefined,
           sender: user?.name || user?.email || 'Central Operacional',
         }),
       })
@@ -224,6 +271,9 @@ export const CentralOperacionalPage: React.FC = () => {
       }
       setMsgText('')
       setMsgTitle('')
+      setImageBase64('')
+      setImageName('')
+      setImageUrlInput('')
       if (Array.isArray(json.history)) {
         setHistory(json.history)
       } else {
@@ -231,7 +281,7 @@ export const CentralOperacionalPage: React.FC = () => {
       }
       setFeedback({
         type: 'success',
-        text: `Mensagem enviada para o grupo "${json.groupName || gchatConfig.groupName}" em ${json.sent_at}!`,
+        text: `Enviado para o grupo "${json.groupName || gchatConfig.groupName}" em ${json.sent_at}!`,
       })
     } catch (err: any) {
       setFeedback({ type: 'error', text: err?.message || 'Falha ao enviar mensagem para o Google Chat.' })
@@ -518,26 +568,94 @@ export const CentralOperacionalPage: React.FC = () => {
 
                 <div>
                   <label htmlFor="muse-gchat-message" className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
-                    Mensagem para o Google Chat
+                    Mensagem / Relatório para o Google Chat
                   </label>
                   <textarea
                     id="muse-gchat-message"
-                    rows={6}
+                    rows={5}
                     value={msgText}
                     onChange={e => setMsgText(e.target.value)}
-                    placeholder="Digite ou cole aqui a mensagem que será enviada para o grupo Gestão & PCP 994..."
+                    onPaste={handlePasteImage}
+                    placeholder="Digite ou cole aqui a mensagem (ou pressione Ctrl+V para colar um gráfico/print)..."
                     className="w-full px-3 py-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-y"
                   />
                 </div>
 
+                {/* Anexo de Gráfico / Imagem (Upload, Ctrl+V ou URL) */}
+                <div className="p-3.5 rounded-xl border border-dashed border-slate-300 bg-white space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[11px] font-bold text-slate-700 uppercase flex items-center gap-1.5">
+                      <ImageIcon size={13} className="text-blue-600" />
+                      Imagem / Gráfico (opcional)
+                    </span>
+                    <label
+                      htmlFor="muse-gchat-image-file"
+                      className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Upload size={12} /> Selecionar PNG/JPG
+                    </label>
+                    <input
+                      id="muse-gchat-image-file"
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={e => {
+                        const file = e.target.files?.[0]
+                        if (file) readFileAsDataUrl(file)
+                        e.target.value = ''
+                      }}
+                    />
+                  </div>
+
+                  {imageBase64 || imageUrlInput.trim() ? (
+                    <div className="relative rounded-lg border border-slate-200 bg-slate-50 p-2 flex items-center gap-3">
+                      <img
+                        src={imageBase64 || imageUrlInput.trim()}
+                        alt="Prévia do gráfico"
+                        className="w-24 h-16 object-cover rounded border border-slate-200 bg-white shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-slate-800 truncate">
+                          {imageName || 'Imagem por URL'}
+                        </p>
+                        <p className="text-[10px] text-slate-500">
+                          Será enviada em Card com alta resolução + botão Ampliar Imagem
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setImageBase64('')
+                          setImageName('')
+                          setImageUrlInput('')
+                        }}
+                        className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-rose-600 hover:border-rose-200 cursor-pointer"
+                        title="Remover imagem"
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  ) : (
+                    <input
+                      id="muse-gchat-image-url"
+                      type="url"
+                      value={imageUrlInput}
+                      onChange={e => setImageUrlInput(e.target.value)}
+                      onPaste={handlePasteImage}
+                      placeholder="Cole Ctrl+V de um print/gráfico ou informe uma URL pública de imagem (https://...)"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50/70 text-[11px] text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  )}
+                </div>
+
                 <div className="flex items-center justify-between gap-2 pt-1">
                   <span className="text-[11px] text-slate-500">
-                    {msgText.length} caractere(s)
+                    {msgText.length} caractere(s){imageBase64 || imageUrlInput.trim() ? ' • Com imagem anexada' : ''}
                   </span>
                   <button
                     id="muse-gchat-send-btn"
                     type="submit"
-                    disabled={sending || !msgText.trim() || !isWebhookConfigured}
+                    disabled={sending || (!msgText.trim() && !imageBase64 && !imageUrlInput.trim()) || !isWebhookConfigured}
                     className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-black flex items-center gap-2 shadow-sm cursor-pointer transition-colors"
                   >
                     <Send size={14} className={sending ? 'animate-pulse' : ''} />
@@ -570,9 +688,21 @@ export const CentralOperacionalPage: React.FC = () => {
                         {item.title && (
                           <div className="text-xs font-bold text-slate-900">{item.title}</div>
                         )}
-                        <p className="text-xs text-slate-600 whitespace-pre-wrap break-words line-clamp-4">
-                          {item.text}
-                        </p>
+                        {item.text && (
+                          <p className="text-xs text-slate-600 whitespace-pre-wrap break-words line-clamp-4">
+                            {item.text}
+                          </p>
+                        )}
+                        {item.imageUrl && (
+                          <a
+                            href={item.imageUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 text-[11px] font-bold text-blue-600 hover:underline pt-1"
+                          >
+                            <ImageIcon size={12} /> Ver gráfico/imagem enviada <ExternalLink size={10} />
+                          </a>
+                        )}
                       </div>
                     ))}
                   </div>
