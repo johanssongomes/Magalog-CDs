@@ -1,0 +1,124 @@
+import { createClient } from '@supabase/supabase-js'
+
+export default async function handler(req, res) {
+  res.setHeader('Access-Control-Allow-Origin', '*')
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+
+  if (req.method === 'OPTIONS') {
+    return res.status(200).end()
+  }
+
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method not allowed' })
+  }
+
+  try {
+    const supabaseUrl = process.env.VITE_SUPABASE_URL || 'https://alwkfgqylejckbgienju.supabase.co'
+    const supabaseKey =
+      process.env.SUPABASE_SERVICE_ROLE_KEY ||
+      process.env.VITE_SUPABASE_ANON_KEY ||
+      'sb_publishable_dG6fHMjcet0Iek_PiS52IA_1xiveTKh'
+
+    const supabase = createClient(supabaseUrl, supabaseKey, {
+      auth: { persistSession: false }
+    })
+
+    const {
+      text: rawText,
+      title: rawTitle = '',
+      sender = 'Central Operacional',
+      webhookUrl: reqWebhookUrl = ''
+    } = req.body || {}
+
+    const text = String(rawText || '').trim()
+    const title = String(rawTitle || '').trim()
+
+    if (!text) {
+      return res.status(400).json({ error: 'A mensagem não pode estar vazia.' })
+    }
+
+    let webhookUrl = String(reqWebhookUrl || '').trim()
+    let groupName = 'Gestão & PCP 994'
+
+    const { data: cfgRow } = await supabase
+      .from('performance_metrics')
+      .select('value')
+      .eq('cell_key', 'muse_gchat_config')
+      .maybeSingle()
+
+    if (cfgRow?.value) {
+      try {
+        const parsed = typeof cfgRow.value === 'string' ? JSON.parse(cfgRow.value) : cfgRow.value
+        if (!webhookUrl) {
+          webhookUrl = String(parsed.webhookUrl || '').trim()
+        }
+        if (parsed.groupName) {
+          groupName = String(parsed.groupName).trim()
+        }
+      } catch {}
+    }
+
+    if (!webhookUrl || !webhookUrl.startsWith('https://chat.googleapis.com/')) {
+      return res.status(400).json({
+        error: 'Webhook do Google Chat (Muse AI) não configurado ou inválido. Configure na Central Operacional.'
+      })
+    }
+
+    const formattedText = title ? `*${title}*\n${text}` : text
+
+    const gchatRes = await fetch(webhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+      body: JSON.stringify({ text: formattedText })
+    })
+
+    if (!gchatRes.ok) {
+      const errTxt = await gchatRes.text()
+      return res.status(502).json({ error: `Google Chat retornou ${gchatRes.status}: ${errTxt}` })
+    }
+
+    const nowBR = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
+    const entry = {
+      id: `msg_${Date.now()}`,
+      sent_at: nowBR,
+      sent_iso: new Date().toISOString(),
+      title,
+      text: text.slice(0, 600),
+      sender: String(sender || 'Central Operacional'),
+      groupName
+    }
+
+    let history = [entry]
+    try {
+      const { data: histRow } = await supabase
+        .from('performance_metrics')
+        .select('value')
+        .eq('cell_key', 'muse_gchat_history')
+        .maybeSingle()
+      if (histRow?.value) {
+        const prev = typeof histRow.value === 'string' ? JSON.parse(histRow.value) : histRow.value
+        if (Array.isArray(prev)) {
+          history = [entry, ...prev].slice(0, 20)
+        }
+      }
+      await supabase
+        .from('performance_metrics')
+        .upsert(
+          { cell_key: 'muse_gchat_history', value: JSON.stringify(history), updated_at: new Date().toISOString() },
+          { onConflict: 'cell_key' }
+        )
+    } catch {}
+
+    return res.json({
+      success: true,
+      sent_at: nowBR,
+      groupName,
+      entry,
+      history
+    })
+  } catch (err) {
+    console.error('Erro /api/gchat/muse:', err)
+    return res.status(500).json({ error: err?.message || 'Erro interno ao enviar mensagem para o Google Chat.' })
+  }
+}

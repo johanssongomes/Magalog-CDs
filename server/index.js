@@ -1145,6 +1145,108 @@ app.post('/api/gchat/send', async (req, res) => {
   }
 })
 
+// Envio de mensagem de texto para o Google Chat (Canal exclusivo Muse AI / Central Operacional -> muse_gchat_config)
+app.post('/api/gchat/muse', async (req, res) => {
+  try {
+    const {
+      text: rawText,
+      title: rawTitle = '',
+      sender = 'Central Operacional',
+      webhookUrl: reqWebhookUrl = ''
+    } = req.body || {}
+
+    const text = String(rawText || '').trim()
+    const title = String(rawTitle || '').trim()
+
+    if (!text) {
+      return res.status(400).json({ error: 'A mensagem não pode estar vazia.' })
+    }
+
+    let webhookUrl = String(reqWebhookUrl || '').trim()
+    let groupName = 'Gestão & PCP 994'
+
+    const { data: cfgRow } = await supabase
+      .from('performance_metrics')
+      .select('value')
+      .eq('cell_key', 'muse_gchat_config')
+      .maybeSingle()
+
+    if (cfgRow?.value) {
+      try {
+        const parsed = typeof cfgRow.value === 'string' ? JSON.parse(cfgRow.value) : cfgRow.value
+        if (!webhookUrl) {
+          webhookUrl = String(parsed.webhookUrl || '').trim()
+        }
+        if (parsed.groupName) {
+          groupName = String(parsed.groupName).trim()
+        }
+      } catch {}
+    }
+
+    if (!webhookUrl || !webhookUrl.startsWith('https://chat.googleapis.com/')) {
+      return res.status(400).json({
+        error: 'Webhook do Google Chat (Muse AI) não configurado ou inválido. Configure na Central Operacional.'
+      })
+    }
+
+    const formattedText = title ? `*${title}*\n${text}` : text
+
+    const gchatRes = await fetch(webhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+      body: JSON.stringify({ text: formattedText })
+    })
+
+    if (!gchatRes.ok) {
+      const errTxt = await gchatRes.text()
+      return res.status(502).json({ error: `Google Chat retornou ${gchatRes.status}: ${errTxt}` })
+    }
+
+    const nowBR = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
+    const entry = {
+      id: `msg_${Date.now()}`,
+      sent_at: nowBR,
+      sent_iso: new Date().toISOString(),
+      title,
+      text: text.slice(0, 600),
+      sender: String(sender || 'Central Operacional'),
+      groupName
+    }
+
+    let history = [entry]
+    try {
+      const { data: histRow } = await supabase
+        .from('performance_metrics')
+        .select('value')
+        .eq('cell_key', 'muse_gchat_history')
+        .maybeSingle()
+      if (histRow?.value) {
+        const prev = typeof histRow.value === 'string' ? JSON.parse(histRow.value) : histRow.value
+        if (Array.isArray(prev)) {
+          history = [entry, ...prev].slice(0, 20)
+        }
+      }
+      await supabase
+        .from('performance_metrics')
+        .upsert(
+          { cell_key: 'muse_gchat_history', value: JSON.stringify(history), updated_at: new Date().toISOString() },
+          { onConflict: 'cell_key' }
+        )
+    } catch {}
+
+    return res.json({
+      success: true,
+      sent_at: nowBR,
+      groupName,
+      entry,
+      history
+    })
+  } catch (err) {
+    console.error('Erro /api/gchat/muse:', err)
+    return res.status(500).json({ error: err?.message || 'Erro interno ao enviar mensagem para o Google Chat.' })
+  }
+})
+
 // Consulta ao vivo na API PCP Magalu (executa scripts/sync_pcp_api.py --live-query localmente)
 app.post('/api/pcp-api/live-query', (req, res) => {
   const filters = req.body || {}
