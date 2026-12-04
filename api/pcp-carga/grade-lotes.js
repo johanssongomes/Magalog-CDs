@@ -1,12 +1,15 @@
 import { createClient } from '@supabase/supabase-js'
 
+export const maxDuration = 60
+
 const DEFAULT_GRADE_URL = 'https://docs.google.com/spreadsheets/d/1ZyYr_e4ylQ0w-3daE3Ji8BGm524mXd7VzzW1nJkX0II/edit?usp=sharing'
 const DEFAULT_LOTE_COL = 'M'
+const DEFAULT_GRADE_GID = '429711062'
+const DEFAULT_LOTES_GID = '636666666'
 
-// Cache em memória das abas descobertas por spreadsheetId (evita baixar /htmlview a cada clique)
 const TABS_CACHE = new Map()
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = 35000) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
@@ -27,13 +30,21 @@ function parseSheetUrl(url) {
 }
 
 async function discoverSheetTabs(spreadsheetId) {
+  // Atalho imediato para a planilha padrão (evita baixar /htmlview em cold start)
+  if (spreadsheetId === '1ZyYr_e4ylQ0w-3daE3Ji8BGm524mXd7VzzW1nJkX0II') {
+    return {
+      gradeGid: DEFAULT_GRADE_GID,
+      gradeTabName: 'GRADE_V1',
+      lotesGid: DEFAULT_LOTES_GID
+    }
+  }
   const cached = TABS_CACHE.get(spreadsheetId)
   if (cached) return cached
   try {
     const htmlRes = await fetchWithTimeout(
       `https://docs.google.com/spreadsheets/d/${spreadsheetId}/htmlview`,
       { headers: { 'User-Agent': 'Mozilla/5.0' } },
-      7000
+      10000
     )
     if (!htmlRes.ok) return { gradeGid: '', gradeTabName: '', lotesGid: '' }
     const html = await htmlRes.text()
@@ -57,7 +68,6 @@ function extractLotesFromText(csvText, targetSet) {
   for (const line of csvText.split(/\r?\n/)) {
     const cleaned = line.replace(/"/g, '').trim()
     if (!cleaned) continue
-    // Normaliza separador de milhar eventual (ex: 1.004.500 -> 1004500)
     const normalized = cleaned.replace(/(\d)\.(\d{3})(?=\.|\b)/g, '$1$2')
     const tokens = normalized.match(/\b\d{4,12}\b/g)
     if (tokens) {
@@ -92,20 +102,28 @@ export default async function handler(req, res) {
     let reqGid = String(req.body?.gid || req.query?.gid || '').trim()
     let tabName = String(req.body?.tabName || req.query?.tabName || '').trim()
 
-    if (!sheetUrl) {
-      const { data: cfgRow } = await supabase
+    // Carrega config e cache anterior em 1 única consulta ao Supabase
+    let prevCacheLotes = []
+    let prevCacheSpreadsheetId = ''
+    try {
+      const { data: rows } = await supabase
         .from('performance_metrics')
-        .select('value')
-        .eq('cell_key', 'pcp_carga_grade_config')
-        .maybeSingle()
-      if (cfgRow?.value) {
-        try {
-          const parsed = typeof cfgRow.value === 'string' ? JSON.parse(cfgRow.value) : cfgRow.value
-          if (parsed.sheetUrl) sheetUrl = String(parsed.sheetUrl).trim()
+        .select('cell_key, value')
+        .in('cell_key', ['pcp_carga_grade_config', 'pcp_carga_grade_cache'])
+
+      for (const row of rows || []) {
+        if (row.cell_key === 'pcp_carga_grade_config' && row.value) {
+          const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value
+          if (!sheetUrl && parsed.sheetUrl) sheetUrl = String(parsed.sheetUrl).trim()
           if (!loteColumn && parsed.loteColumn) loteColumn = String(parsed.loteColumn).trim().toUpperCase()
-        } catch {}
+        }
+        if (row.cell_key === 'pcp_carga_grade_cache' && row.value) {
+          const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value
+          if (Array.isArray(parsed.lotes)) prevCacheLotes = parsed.lotes
+          if (parsed.spreadsheetId) prevCacheSpreadsheetId = String(parsed.spreadsheetId)
+        }
       }
-    }
+    } catch {}
 
     if (!sheetUrl) sheetUrl = DEFAULT_GRADE_URL
     if (!/^[A-Z]{1,2}$/.test(loteColumn)) loteColumn = DEFAULT_LOTE_COL
@@ -125,9 +143,9 @@ export default async function handler(req, res) {
       ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&gid=${gid}&tq=${tq}&_=${cacheBuster}`
       : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&tq=${tq}&_=${cacheBuster}`
 
-    // Consulta em paralelo a aba GRADE_V1 (gviz) e a aba LOTES (CSV completo sem perda de tipo texto/número)
+    // Consulta em paralelo GRADE_V1 (até 35s) e aba LOTES (até 25s)
     const tasks = [
-      fetchWithTimeout(gvizUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 12000).then(async r => {
+      fetchWithTimeout(gvizUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 35000).then(async r => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`)
         return await r.text()
       })
@@ -135,7 +153,7 @@ export default async function handler(req, res) {
     if (tabs.lotesGid && tabs.lotesGid !== gid) {
       const lotesUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${tabs.lotesGid}&_=${cacheBuster}`
       tasks.push(
-        fetchWithTimeout(lotesUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 12000).then(async r => {
+        fetchWithTimeout(lotesUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 25000).then(async r => {
           if (!r.ok) throw new Error(`HTTP ${r.status}`)
           return await r.text()
         })
@@ -152,6 +170,11 @@ export default async function handler(req, res) {
       }
     }
 
+    // Se a aba LOTES deu timeout no horário de pico, mescla com os lotes históricos do cache da mesma planilha
+    if (okCount > 0 && tabs.lotesGid && settled[1]?.status !== 'fulfilled' && prevCacheSpreadsheetId === spreadsheetId) {
+      for (const l of prevCacheLotes) lotesSet.add(l)
+    }
+
     if (okCount === 0) {
       const firstErr = settled.find(s => s.status === 'rejected')
       throw firstErr?.reason || new Error('Não foi possível ler a planilha da Grade.')
@@ -160,6 +183,26 @@ export default async function handler(req, res) {
     const lotes = Array.from(lotesSet)
     const checkedAt = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
     const labelTab = tabs.lotesGid && settled[1]?.status === 'fulfilled' ? `${tabName} + LOTES` : tabName
+
+    // Atualiza cache no Supabase para carregamento instantâneo na próxima abertura
+    try {
+      await supabase
+        .from('performance_metrics')
+        .upsert(
+          {
+            cell_key: 'pcp_carga_grade_cache',
+            value: JSON.stringify({
+              spreadsheetId,
+              lotes,
+              count: lotes.length,
+              tabName: labelTab,
+              checked_at: checkedAt
+            }),
+            updated_at: new Date().toISOString()
+          },
+          { onConflict: 'cell_key' }
+        )
+    } catch {}
 
     return res.json({
       success: true,
@@ -177,7 +220,7 @@ export default async function handler(req, res) {
     return res.status(isAbort ? 504 : 500).json({
       success: false,
       error: isAbort
-        ? 'Google Sheets demorou para responder (timeout 12s). Clique em "Verificar Grade" novamente.'
+        ? 'Google Sheets demorou mais de 35s para responder (planilha recalculando fórmulas). Tente novamente em alguns segundos.'
         : (err?.message || 'Erro interno ao consultar a planilha da Grade.')
     })
   }

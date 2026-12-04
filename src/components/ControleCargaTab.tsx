@@ -54,6 +54,7 @@ import {
   DEFAULT_GRADE_SHEET_URL,
   getPcpCargaGradeConfig,
   savePcpCargaGradeConfig,
+  getGradeLotesCache,
   fetchGradeLotes,
 } from '../lib/pcpCargaService'
 
@@ -308,6 +309,13 @@ export const ControleCargaTab: React.FC = () => {
     getPcpCargaGradeConfig().then(cfg => {
       setGradeSheetUrl(cfg.sheetUrl)
       setGradeLoteCol(cfg.loteColumn)
+    })
+    // Carrega cache instantâneo da Grade (<0.2s) para já pintar os lotes lançados imediatamente
+    getGradeLotesCache().then(cached => {
+      if (cached && cached.lotes.length > 0) {
+        setGradeLotesSet(new Set(cached.lotes))
+        setGradeInfo(`Cache da Grade (${cached.checked_at || 'recente'} • ${cached.tabName || 'GRADE'} • ${cached.count.toLocaleString('pt-BR')} lotes)`)
+      }
     })
   }, [loadBaseFromStorage])
 

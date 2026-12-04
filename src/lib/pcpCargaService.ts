@@ -280,6 +280,33 @@ export async function savePcpCargaGradeConfig(
   }
 }
 
+export async function getGradeLotesCache(): Promise<{
+  lotes: string[]
+  count: number
+  tabName?: string
+  checked_at?: string
+} | null> {
+  try {
+    const { data, error } = await supabase
+      .from('performance_metrics')
+      .select('value')
+      .eq('cell_key', 'pcp_carga_grade_cache')
+      .maybeSingle()
+    if (!error && data?.value) {
+      const parsed = typeof data.value === 'string' ? JSON.parse(data.value) : data.value
+      if (Array.isArray(parsed.lotes) && parsed.lotes.length > 0) {
+        return {
+          lotes: parsed.lotes,
+          count: Number(parsed.count || parsed.lotes.length),
+          tabName: parsed.tabName,
+          checked_at: parsed.checked_at,
+        }
+      }
+    }
+  } catch {}
+  return null
+}
+
 export async function fetchGradeLotes(
   sheetUrl?: string,
   loteColumn?: string,
@@ -295,7 +322,7 @@ export async function fetchGradeLotes(
   error?: string
 }> {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 15000)
+  const timer = setTimeout(() => controller.abort(), 40000)
   try {
     const res = await fetch('/api/pcp-carga/grade-lotes', {
       method: 'POST',
@@ -332,7 +359,7 @@ export async function fetchGradeLotes(
       count: 0,
       error:
         err?.name === 'AbortError'
-          ? 'Tempo esgotado (15s) aguardando o Google Sheets. Clique em "Verificar Grade" novamente.'
+          ? 'Tempo esgotado (40s) aguardando o Google Sheets. Clique em "Verificar Grade" novamente.'
           : err?.message || 'Erro ao conectar com o verificador da Grade.',
     }
   } finally {

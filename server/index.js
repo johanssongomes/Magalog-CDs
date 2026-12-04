@@ -1427,22 +1427,26 @@ app.all('/api/pcp-carga/grade-lotes', async (req, res) => {
 
     let tabs = GRADE_TABS_CACHE.get(spreadsheetId)
     if (!tabs) {
-      tabs = { gradeGid: '', gradeTabName: '', lotesGid: '' }
-      try {
-        const htmlRes = await fetchWithTimeout(`https://docs.google.com/spreadsheets/d/${spreadsheetId}/htmlview`, 7000)
-        if (htmlRes.ok) {
-          const html = await htmlRes.text()
-          const matches = [...html.matchAll(/name:\s*"([^"]+)",\s*pageUrl:\s*"[^"]+",\s*gid:\s*"(\d+)"/g)]
-          const gradeTab = matches.find(m => /grade/i.test(m[1])) || matches[0]
-          const lotesTab = matches.find(m => /^lotes$/i.test(m[1].trim()))
-          if (gradeTab) {
-            tabs.gradeTabName = gradeTab[1]
-            tabs.gradeGid = gradeTab[2]
+      if (spreadsheetId === '1ZyYr_e4ylQ0w-3daE3Ji8BGm524mXd7VzzW1nJkX0II') {
+        tabs = { gradeGid: '429711062', gradeTabName: 'GRADE_V1', lotesGid: '636666666' }
+      } else {
+        tabs = { gradeGid: '', gradeTabName: '', lotesGid: '' }
+        try {
+          const htmlRes = await fetchWithTimeout(`https://docs.google.com/spreadsheets/d/${spreadsheetId}/htmlview`, 10000)
+          if (htmlRes.ok) {
+            const html = await htmlRes.text()
+            const matches = [...html.matchAll(/name:\s*"([^"]+)",\s*pageUrl:\s*"[^"]+",\s*gid:\s*"(\d+)"/g)]
+            const gradeTab = matches.find(m => /grade/i.test(m[1])) || matches[0]
+            const lotesTab = matches.find(m => /^lotes$/i.test(m[1].trim()))
+            if (gradeTab) {
+              tabs.gradeTabName = gradeTab[1]
+              tabs.gradeGid = gradeTab[2]
+            }
+            if (lotesTab) tabs.lotesGid = lotesTab[2]
+            GRADE_TABS_CACHE.set(spreadsheetId, tabs)
           }
-          if (lotesTab) tabs.lotesGid = lotesTab[2]
-          GRADE_TABS_CACHE.set(spreadsheetId, tabs)
-        }
-      } catch {}
+        } catch {}
+      }
     }
 
     const gid = reqGid || (gidMatch ? gidMatch[1] : '') || tabs.gradeGid
@@ -1455,7 +1459,7 @@ app.all('/api/pcp-carga/grade-lotes', async (req, res) => {
       : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&tq=${tq}&_=${cacheBuster}`
 
     const tasks = [
-      fetchWithTimeout(gvizUrl, 12000).then(async r => {
+      fetchWithTimeout(gvizUrl, 35000).then(async r => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`)
         return await r.text()
       })
@@ -1463,7 +1467,7 @@ app.all('/api/pcp-carga/grade-lotes', async (req, res) => {
     if (tabs.lotesGid && tabs.lotesGid !== gid) {
       const lotesUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${tabs.lotesGid}&_=${cacheBuster}`
       tasks.push(
-        fetchWithTimeout(lotesUrl, 12000).then(async r => {
+        fetchWithTimeout(lotesUrl, 25000).then(async r => {
           if (!r.ok) throw new Error(`HTTP ${r.status}`)
           return await r.text()
         })
@@ -1487,6 +1491,19 @@ app.all('/api/pcp-carga/grade-lotes', async (req, res) => {
     const lotes = Array.from(lotesSet)
     const checkedAt = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
     const labelTab = tabs.lotesGid && settled[1]?.status === 'fulfilled' ? `${tabName} + LOTES` : tabName
+
+    try {
+      await supabase
+        .from('performance_metrics')
+        .upsert(
+          {
+            cell_key: 'pcp_carga_grade_cache',
+            value: JSON.stringify({ spreadsheetId, lotes, count: lotes.length, tabName: labelTab, checked_at: checkedAt }),
+            updated_at: new Date().toISOString()
+          },
+          { onConflict: 'cell_key' }
+        )
+    } catch {}
 
     return res.json({
       success: true,
