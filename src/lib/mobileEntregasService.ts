@@ -58,6 +58,7 @@ export interface MobileDeliveryOrder {
   data_importacao: string
   data_status: string
   previsao_entrega: string
+  filial_origem?: string
 }
 
 export interface MobileEntregasManifest {

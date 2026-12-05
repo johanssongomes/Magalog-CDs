@@ -1954,6 +1954,9 @@ def normalize_mobile_delivery(rec: dict) -> dict:
     status = event.get("status") or {}
     load_obj = rec.get("load") or {}
     id_carga = rec.get("loadId") or (load_obj.get("id") if isinstance(load_obj, dict) else "")
+    origin_branch = rec.get("originBranchId") or rec.get("branchId") or (
+        (rec.get("originBranch") or {}).get("id") if isinstance(rec.get("originBranch"), dict) else ""
+    )
 
     return {
         "id": int(rec.get("id") or 0),
@@ -1972,6 +1975,7 @@ def normalize_mobile_delivery(rec: dict) -> dict:
         "data_importacao": _iso_utc_to_brt_str(rec.get("createdAt") or ""),
         "data_status": _iso_utc_to_brt_str(event.get("eventDate") or ""),
         "previsao_entrega": _iso_utc_to_brt_str(rec.get("estimatedDate") or ""),
+        "filial_origem": str(origin_branch or ""),
     }
 
 

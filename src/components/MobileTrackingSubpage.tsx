@@ -191,11 +191,13 @@ export const MobileTrackingSubpage: React.FC<MobileTrackingSubpageProps> = ({
   const [selectedModality, setSelectedModality] = useState('')
   const [stateFilter, setStateFilter] = useState<DeliveryStateFilter>('all')
   const [ufFilter, setUfFilter] = useState('')
+  const [filialOrigemFilter, setFilialOrigemFilter] = useState('')
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({})
   const [expandedDrivers, setExpandedDrivers] = useState<Record<string, boolean>>({})
 
-  // Cruzamento de UF (CE e demais estados) via cep_entrega / descricaorota na tabela pcp_js_martins
+  // Cruzamento de UF (CE e demais estados) e Filial Origem (filorig) via tabela pcp_js_martins
   const [orderUfMap, setOrderUfMap] = useState<Record<string, string>>({})
+  const [orderFilialOrigemMap, setOrderFilialOrigemMap] = useState<Record<string, string>>({})
   const [loadingUfs, setLoadingUfs] = useState(false)
 
   useEffect(() => {
@@ -208,6 +210,7 @@ export const MobileTrackingSubpage: React.FC<MobileTrackingSubpageProps> = ({
     const loadUfs = async () => {
       setLoadingUfs(true)
       const nextMap: Record<string, string> = {}
+      const nextFilialMap: Record<string, string> = {}
       const batchSize = 200
       const limitedIds = gemcoIds.slice(0, 1600)
       try {
@@ -216,15 +219,22 @@ export const MobileTrackingSubpage: React.FC<MobileTrackingSubpageProps> = ({
           const slice = limitedIds.slice(i, i + batchSize)
           const { data } = await supabase
             .from('pcp_js_martins')
-            .select('numpedven, cep_entrega, descricaorota')
+            .select('numpedven, cep_entrega, descricaorota, filorig')
             .in('numpedven', slice)
           for (const row of data || []) {
             const ped = String((row as any).numpedven || '').trim()
             if (!ped) continue
             nextMap[ped] = cepToUF((row as any).cep_entrega, (row as any).descricaorota)
+            const fo = (row as any).filorig
+            if (fo !== null && fo !== undefined && String(fo).trim() !== '') {
+              nextFilialMap[ped] = String(fo).trim()
+            }
           }
         }
-        if (!cancelled) setOrderUfMap(nextMap)
+        if (!cancelled) {
+          setOrderUfMap(nextMap)
+          setOrderFilialOrigemMap(nextFilialMap)
+        }
       } catch {} finally {
         if (!cancelled) setLoadingUfs(false)
       }
@@ -242,19 +252,31 @@ export const MobileTrackingSubpage: React.FC<MobileTrackingSubpageProps> = ({
     const carriers = new Set<string>()
     const modalities = new Set<string>()
     const ufs = new Set<string>(['CE'])
+    const filiaisOrigem = new Set<string>()
     for (const o of orders) {
       if (o.transportadora) carriers.add(o.transportadora)
       if (o.modalidade) modalities.add(o.modalidade)
       const uf = orderUfMap[o.pedido_gemco]
       if (uf && uf !== 'NÃO MAPEADA') ufs.add(uf)
+      const fo = String(o.filial_origem || orderFilialOrigemMap[o.pedido_gemco] || '').trim()
+      if (fo) filiaisOrigem.add(fo)
     }
     const ufList = Array.from(ufs).sort((a, b) => (a === 'CE' ? -1 : b === 'CE' ? 1 : a.localeCompare(b)))
+    const filialList = Array.from(filiaisOrigem).sort((a, b) => {
+      if (a === '994') return -1
+      if (b === '994') return 1
+      const na = Number(a)
+      const nb = Number(b)
+      if (!Number.isNaN(na) && !Number.isNaN(nb)) return na - nb
+      return a.localeCompare(b, 'pt-BR')
+    })
     return {
       carriers: Array.from(carriers).sort((a, b) => a.localeCompare(b, 'pt-BR')),
       modalities: Array.from(modalities).sort((a, b) => a.localeCompare(b, 'pt-BR')),
       ufs: ufList,
+      filiaisOrigem: filialList,
     }
-  }, [orders, orderUfMap])
+  }, [orders, orderUfMap, orderFilialOrigemMap])
 
   // Filtragem principal
   const filtered = useMemo(() => {
@@ -292,9 +314,14 @@ export const MobileTrackingSubpage: React.FC<MobileTrackingSubpageProps> = ({
         if (uf !== ufFilter) return false
       }
 
+      if (filialOrigemFilter) {
+        const fo = String(o.filial_origem || orderFilialOrigemMap[o.pedido_gemco] || '').trim() || 'NÃO MAPEADA'
+        if (fo !== filialOrigemFilter) return false
+      }
+
       return true
     })
-  }, [orders, selectedCarrier, selectedModality, dateField, dateStart, dateEnd, stateFilter, ufFilter, orderUfMap, todayIso])
+  }, [orders, selectedCarrier, selectedModality, dateField, dateStart, dateEnd, stateFilter, ufFilter, filialOrigemFilter, orderUfMap, orderFilialOrigemMap, todayIso])
 
   // KPIs gerais
   const kpis = useMemo(() => {
@@ -430,7 +457,7 @@ export const MobileTrackingSubpage: React.FC<MobileTrackingSubpageProps> = ({
     setExpandedDrivers(prev => ({ ...prev, [k]: !prev[k] }))
   }
 
-  const hasFilters = !!(dateStart || dateEnd || selectedCarrier || selectedModality || stateFilter !== 'all' || ufFilter)
+  const hasFilters = !!(dateStart || dateEnd || selectedCarrier || selectedModality || stateFilter !== 'all' || ufFilter || filialOrigemFilter)
   const clearFilters = () => {
     setDateStart('')
     setDateEnd('')
@@ -438,6 +465,7 @@ export const MobileTrackingSubpage: React.FC<MobileTrackingSubpageProps> = ({
     setSelectedModality('')
     setStateFilter('all')
     setUfFilter('')
+    setFilialOrigemFilter('')
   }
 
   const handleExportExcel = () => {
@@ -646,7 +674,7 @@ export const MobileTrackingSubpage: React.FC<MobileTrackingSubpageProps> = ({
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5">
           <div>
             <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Base de Data</label>
             <select
@@ -722,6 +750,22 @@ export const MobileTrackingSubpage: React.FC<MobileTrackingSubpageProps> = ({
               <option value="">Todas as UFs</option>
               {filterOptions.ufs.map(u => (
                 <option key={u} value={u}>{u === 'CE' ? 'CE — Ceará' : u}</option>
+              ))}
+              <option value="NÃO MAPEADA">NÃO MAPEADA</option>
+            </select>
+          </div>
+
+          {/* Filial Origem */}
+          <div>
+            <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Filial Origem</label>
+            <select
+              value={filialOrigemFilter}
+              onChange={e => setFilialOrigemFilter(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white text-slate-800"
+            >
+              <option value="">Todas ({filterOptions.filiaisOrigem.length})</option>
+              {filterOptions.filiaisOrigem.map(f => (
+                <option key={f} value={f}>{f === '994' ? '994 — CD Fortaleza' : `Filial ${f}`}</option>
               ))}
               <option value="NÃO MAPEADA">NÃO MAPEADA</option>
             </select>
@@ -871,6 +915,7 @@ export const MobileTrackingSubpage: React.FC<MobileTrackingSubpageProps> = ({
                                           <th className="px-2.5 py-1.5 text-left font-bold">Pedido Cliente</th>
                                           <th className="px-2.5 py-1.5 text-left font-bold">Romaneio</th>
                                           <th className="px-2.5 py-1.5 text-center font-bold">Modalidade</th>
+                                          <th className="px-2.5 py-1.5 text-center font-bold">Filial Orig.</th>
                                           <th className="px-2.5 py-1.5 text-center font-bold">UF</th>
                                           <th className="px-2.5 py-1.5 text-left font-bold">Status</th>
                                           <th className="px-2.5 py-1.5 text-center font-bold">Importação</th>
@@ -884,6 +929,7 @@ export const MobileTrackingSubpage: React.FC<MobileTrackingSubpageProps> = ({
                                           const oState = classifyOrderState(ord)
                                           const oDelayed = isOrderDelayed(ord, todayIso)
                                           const oUf = orderUfMap[ord.pedido_gemco] || '-'
+                                          const oFilialOrig = String(ord.filial_origem || orderFilialOrigemMap[ord.pedido_gemco] || '').trim() || '-'
                                           return (
                                             <tr key={`${ord.id}-${oIdx}`} className="hover:bg-blue-50/40">
                                               <td className="px-2.5 py-1.5 font-mono font-bold text-slate-900 whitespace-nowrap">
@@ -905,6 +951,9 @@ export const MobileTrackingSubpage: React.FC<MobileTrackingSubpageProps> = ({
                                                 <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-bold text-[10px]">
                                                   {ord.modalidade || '-'}
                                                 </span>
+                                              </td>
+                                              <td className="px-2.5 py-1.5 text-center font-mono font-bold text-indigo-700 whitespace-nowrap">
+                                                {oFilialOrig}
                                               </td>
                                               <td className="px-2.5 py-1.5 text-center font-mono font-bold text-slate-700 whitespace-nowrap">
                                                 {oUf}
