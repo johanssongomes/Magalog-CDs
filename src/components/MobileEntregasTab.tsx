@@ -426,7 +426,9 @@ export const MobileEntregasTab: React.FC = () => {
       setDetailError(res.error || 'Não foi possível carregar os detalhes completos deste pedido.')
       return
     }
-    setDetailData(res.detail)
+    const raw = res.detail
+    const unwrapped = Array.isArray(raw?.records) && raw.records.length > 0 ? raw.records[0] : raw
+    setDetailData(unwrapped)
   }
 
   const handleExportExcel = () => {
@@ -1163,72 +1165,133 @@ export const MobileEntregasTab: React.FC = () => {
                   <AlertCircle size={16} /> {detailError}
                 </div>
               ) : detailData ? (
-                <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-1">
-                      <div className="text-[10px] font-bold text-slate-500 uppercase flex items-center gap-1">
-                        <User size={11} className="text-blue-600" /> Cliente & Origem
-                      </div>
-                      <p className="font-bold text-slate-900">{detailData.customer?.name || '-'}</p>
-                      <p className="text-slate-600">
-                        Filial Origem: <strong>{detailData.originBranchId || '-'}</strong> • Filial: <strong>{detailData.branchId || '-'}</strong>
-                      </p>
-                      {detailData.invoice?.number && (
-                        <p className="text-slate-600 flex items-center gap-1">
-                          <FileText size={11} /> NF-e: <strong>{detailData.invoice.number}</strong> (Série {detailData.invoice.serie})
-                        </p>
-                      )}
-                    </div>
+                (() => {
+                  const eventsList: any[] = Array.isArray(detailData.events) ? detailData.events : []
+                  const latestEvent = eventsList[0] || null
+                  const addr = detailData.address || null
+                  const formattedAddr = addr
+                    ? [
+                        addr.street,
+                        addr.number,
+                        addr.complement,
+                        addr.neighborhood,
+                        addr.city ? `${addr.city}${addr.state ? ` - ${addr.state}` : ''}` : addr.state,
+                        addr.zipcode ? `/ ${addr.zipcode}` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(', ')
+                        .replace(', / ', ' / ')
+                    : '-'
 
-                    <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-1">
-                      <div className="text-[10px] font-bold text-slate-500 uppercase flex items-center gap-1">
-                        <MapPin size={11} className="text-emerald-600" /> Endereço de Entrega
-                      </div>
-                      {detailData.address ? (
-                        <>
-                          <p className="font-semibold text-slate-800">
-                            {detailData.address.street}, {detailData.address.number}
-                            {detailData.address.complement ? ` — ${detailData.address.complement}` : ''}
-                          </p>
-                          <p className="text-slate-600">
-                            {detailData.address.neighborhood} • {detailData.address.city}/{detailData.address.state}
-                          </p>
-                          <p className="font-mono text-slate-500">CEP: {detailData.address.zipcode || '-'}</p>
-                        </>
-                      ) : (
-                        <p className="text-slate-400">Endereço não informado</p>
-                      )}
-                    </div>
-                  </div>
+                  const cargaStr = detailData.load?.id || detailOrder.id_carga || '-'
+                  const tipoCargaStr = detailData.load?.type || detailData.load?.typeDescription || '-'
+                  const romaneioStr = detailData.packingList || detailOrder.romaneio || '-'
+                  const nfStr = detailData.invoice?.number
+                    ? `${detailData.invoice.number} / ${detailData.invoice.serie ?? '-'}`
+                    : '-'
+                  const statusStr = latestEvent?.status?.name || detailOrder.status_nome || '-'
+                  const dataCapturaStr = latestEvent?.eventDate
+                    ? formatDateTimeBR(String(latestEvent.eventDate).replace('T', ' ').slice(0, 19))
+                    : formatDateTimeBR(detailOrder.data_status)
+                  const dataProcStr = latestEvent?.createdAt
+                    ? formatDateTimeBR(String(latestEvent.createdAt).replace('T', ' ').slice(0, 19))
+                    : formatDateTimeBR(detailOrder.data_importacao)
+                  const transportadorStr =
+                    latestEvent?.deliveryman?.carrier?.companyName ||
+                    latestEvent?.deliveryman?.carrier?.tradingName ||
+                    detailOrder.transportadora ||
+                    '-'
+                  const entregadorStr = latestEvent?.deliveryman?.name || detailOrder.motorista || '-'
+                  const obsStr =
+                    latestEvent?.observation ||
+                    latestEvent?.observations ||
+                    detailData.observation ||
+                    detailData.observations ||
+                    '-'
 
-                  {/* Linha do tempo de eventos */}
-                  <div>
-                    <h4 className="text-[11px] font-black text-slate-700 uppercase mb-2 flex items-center gap-1.5">
-                      <Clock size={13} className="text-indigo-600" />
-                      Histórico de Eventos ({(detailData.events || []).length})
-                    </h4>
-                    <div className="space-y-2">
-                      {(detailData.events || []).map((ev: any, idx: number) => (
-                        <div key={ev.id || idx} className="p-3 rounded-xl border border-slate-200 bg-white flex items-start justify-between gap-3">
-                          <div className="space-y-0.5">
-                            <div className="font-bold text-slate-900">
-                              {ev.status?.name || `Status ${ev.status?.id}`}
-                            </div>
-                            {ev.deliveryman?.name && (
-                              <div className="text-[11px] text-slate-600">
-                                Motorista: <strong>{ev.deliveryman.name}</strong>
-                                {ev.deliveryman.carrier?.companyName ? ` (${ev.deliveryman.carrier.companyName})` : ''}
-                              </div>
-                            )}
+                  const summaryFields: Array<{ label: string; value: string; mono?: boolean }> = [
+                    { label: 'Pedido', value: detailData.backofficeId || detailOrder.pedido_gemco || '-', mono: true },
+                    { label: 'Seller', value: detailData.seller?.name || '-' },
+                    { label: 'Nota Fiscal', value: nfStr, mono: true },
+                    { label: 'Carga / Tipo / Romaneio', value: `${cargaStr} / ${tipoCargaStr} / ${romaneioStr}`, mono: true },
+                    { label: 'Status do Pedido', value: statusStr },
+                    { label: 'Data de Captura', value: dataCapturaStr, mono: true },
+                    { label: 'Data de Processamento', value: dataProcStr, mono: true },
+                    { label: 'Transportador', value: transportadorStr },
+                    { label: 'Entregador', value: entregadorStr },
+                    { label: 'Observações', value: String(obsStr) },
+                    { label: 'Endereço', value: formattedAddr },
+                  ]
+
+                  return (
+                    <>
+                      {/* Ficha completa espelhando o detalhamento oficial */}
+                      <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100 overflow-hidden">
+                        {summaryFields.map(f => (
+                          <div key={f.label} className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 hover:bg-slate-50/70">
+                            <span className="text-[11px] font-bold text-slate-500">{f.label}</span>
+                            <span className={`text-xs font-semibold text-slate-900 sm:text-right ${f.mono ? 'font-mono' : ''}`}>
+                              {f.value}
+                            </span>
                           </div>
-                          <span className="font-mono text-[11px] text-slate-500 shrink-0">
-                            {formatDateTimeBR((ev.eventDate || '').replace('T', ' ').slice(0, 19))}
-                          </span>
+                        ))}
+                      </div>
+
+                      {/* Cliente & Filial Origem */}
+                      {(detailData.customer?.name || detailData.originBranchId || detailData.branchId) && (
+                        <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <User size={13} className="text-blue-600" />
+                            <span className="text-[11px] font-bold text-slate-500 uppercase">Cliente:</span>
+                            <span className="text-xs font-bold text-slate-900">{detailData.customer?.name || '-'}</span>
+                          </div>
+                          <div className="flex items-center gap-3 text-[11px] text-slate-600">
+                            <span>Filial Origem: <strong className="text-slate-900">{detailData.originBranchId || '-'}</strong></span>
+                            <span>•</span>
+                            <span>Filial: <strong className="text-slate-900">{detailData.branchId || '-'}</strong></span>
+                          </div>
                         </div>
-                      ))}
-                    </div>
-                  </div>
-                </>
+                      )}
+
+                      {/* Linha do tempo de eventos */}
+                      <div>
+                        <h4 className="text-[11px] font-black text-slate-700 uppercase mb-2 flex items-center gap-1.5">
+                          <Clock size={13} className="text-indigo-600" />
+                          Histórico de Eventos ({eventsList.length})
+                        </h4>
+                        {eventsList.length === 0 ? (
+                          <p className="text-xs text-slate-400 italic">Nenhum evento retornado pela API.</p>
+                        ) : (
+                          <div className="space-y-2">
+                            {eventsList.map((ev: any, idx: number) => (
+                              <div key={ev.id || idx} className="p-3 rounded-xl border border-slate-200 bg-white flex items-start justify-between gap-3">
+                                <div className="space-y-0.5">
+                                  <div className="font-bold text-slate-900">
+                                    {ev.status?.name || `Status ${ev.status?.id}`}
+                                  </div>
+                                  {ev.deliveryman?.name && (
+                                    <div className="text-[11px] text-slate-600">
+                                      Entregador: <strong>{ev.deliveryman.name}</strong>
+                                      {ev.deliveryman.carrier?.companyName ? ` (${ev.deliveryman.carrier.companyName})` : ''}
+                                    </div>
+                                  )}
+                                  {(ev.observation || ev.observations) && (
+                                    <div className="text-[11px] text-slate-500">
+                                      Obs.: {ev.observation || ev.observations}
+                                    </div>
+                                  )}
+                                </div>
+                                <span className="font-mono text-[11px] text-slate-500 shrink-0">
+                                  {formatDateTimeBR(String(ev.eventDate || '').replace('T', ' ').slice(0, 19))}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )
+                })()
               ) : null}
             </div>
           </div>

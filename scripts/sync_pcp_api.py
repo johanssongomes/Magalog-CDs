@@ -2169,7 +2169,12 @@ def run_mobile_entregas_live_query(filters: dict, client: PcpApiClient = None) -
     if filters.get("detailId"):
         detail_id = str(filters["detailId"]).strip()
         data = client.get_mobile_json(f"/v1/delivery/{detail_id}", timeout=30, retries=2)
-        return {"success": True, "detail": data, "records": [], "totalRecords": 1, "queried_at": now_iso()}
+        detail_obj = (
+            data["records"][0]
+            if isinstance(data, dict) and isinstance(data.get("records"), list) and len(data["records"]) > 0
+            else data
+        )
+        return {"success": True, "detail": detail_obj, "records": [], "totalRecords": 1, "queried_at": now_iso()}
 
     # 2. Autocomplete de transportadoras
     if filters.get("carrierSearch"):
