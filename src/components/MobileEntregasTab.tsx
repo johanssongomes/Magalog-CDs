@@ -552,6 +552,8 @@ export const MobileEntregasTab: React.FC = () => {
           liveMode={liveMode}
           onRefreshSnapshot={handleTriggerSync}
           isSyncRunning={isSyncRunning}
+          onInspectOrder={handleOpenDetail}
+          onCopyText={copyText}
         />
       ) : (
         <>
@@ -1183,7 +1185,10 @@ export const MobileEntregasTab: React.FC = () => {
         )}
       </div>
 
-      {/* MODAL DE DETALHES COMPLETOS DO PEDIDO */}
+      {/* MODAL DE DETALHES COMPLETOS DO PEDIDO (compartilhado entre Lista de Pedidos e Mobile Tracking) */}
+        </>
+      )}
+
       {detailOrder && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden">
@@ -1348,8 +1353,6 @@ export const MobileEntregasTab: React.FC = () => {
             </div>
           </div>
         </div>
-      )}
-        </>
       )}
     </div>
   )
