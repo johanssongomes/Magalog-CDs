@@ -252,6 +252,8 @@ class PcpApiClient:
         self.password = password or os.environ.get("MAGALU_SSO_PASS", "")
         self.jwt = None
         self.user_data_jwt = None
+        self._auth_cooldown_until = 0.0
+        self._last_auth_error = ""
         self._lock = threading.Lock()
         self.http = _make_pooled_session(32)
         self._load_cached_jwt()
@@ -331,6 +333,14 @@ class PcpApiClient:
                 f"Credenciais SSO não configuradas. Crie o arquivo .env em '{BASE_DIR / '.env'}' com MAGALU_SSO_USER e MAGALU_SSO_PASS (ou execute sync_pcp_api.py no terminal para configurar)."
             )
         with self._lock:
+            # Proteção anti-bloqueio: evita martelar o Keycloak em loop quando a conta está bloqueada/senha incorreta
+            now_t = time.time()
+            if self._auth_cooldown_until > now_t:
+                rem = int(self._auth_cooldown_until - now_t)
+                raise RuntimeError(
+                    f"Aguardando {rem}s antes de tentar novo login SSO (proteção anti-bloqueio). Último motivo: {self._last_auth_error}"
+                )
+
             code_verifier = secrets.token_urlsafe(64)
             digest = hashlib.sha256(code_verifier.encode("ascii")).digest()
             code_challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
@@ -381,7 +391,21 @@ class PcpApiClient:
                 hops += 1
 
             if "code=" not in loc:
-                raise RuntimeError(f"Falha no login SSO Corporativo (HTTP {r2.status_code}). Verifique usuário/senha.")
+                # Extrai mensagem exata do Keycloak para diagnóstico claro
+                kc_msg = ""
+                body_clean = re.sub(r"<script.*?</script>|<style.*?</style>", " ", r2.text or "", flags=re.S)
+                visible = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body_clean)).strip()
+                if "temporarily disabled" in visible.lower():
+                    kc_msg = "Conta temporariamente bloqueada no SSO Magalu (Account is temporarily disabled). Aguarde ~15 min ou contate o suporte."
+                    self._auth_cooldown_until = time.time() + 300
+                elif "invalid username or password" in visible.lower() or "usuário ou senha" in visible.lower():
+                    kc_msg = "Usuário ou senha inválidos no SSO Magalu. Atualize MAGALU_SSO_PASS no arquivo .env."
+                    self._auth_cooldown_until = time.time() + 300
+                else:
+                    kc_msg = f"Falha no login SSO Corporativo (HTTP {r2.status_code}). Verifique usuário/senha."
+                    self._auth_cooldown_until = time.time() + 60
+                self._last_auth_error = kc_msg
+                raise RuntimeError(kc_msg)
 
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(loc).query)
             auth_code = qs["code"][0]
@@ -2626,42 +2650,66 @@ if __name__ == "__main__":
     parser.add_argument("--entregas-live-query", type=str, default="", help="JSON com filtros para consulta ao vivo do Mobile Entregas")
     args = parser.parse_args()
 
-    if args.live_query:
-        res = run_live_query(json.loads(args.live_query))
-        print(json.dumps(res, ensure_ascii=False))
-    elif args.cargas_live_query:
-        res = run_carga_live_query(json.loads(args.cargas_live_query))
-        print(json.dumps(res, ensure_ascii=False))
-    elif args.entregas_live_query:
-        res = run_mobile_entregas_live_query(json.loads(args.entregas_live_query))
-        print(json.dumps(res, ensure_ascii=False))
-    elif args.cargas:
-        res = sync_controle_carga(days=args.days, force=args.force)
-        if args.once:
-            if not res.get("success"):
-                sys.exit(1)
-        else:
+    try:
+        if args.live_query:
+            res = run_live_query(json.loads(args.live_query))
+            print(json.dumps(res, ensure_ascii=False))
+        elif args.cargas_live_query:
+            res = run_carga_live_query(json.loads(args.cargas_live_query))
+            print(json.dumps(res, ensure_ascii=False))
+        elif args.entregas_live_query:
+            res = run_mobile_entregas_live_query(json.loads(args.entregas_live_query))
+            print(json.dumps(res, ensure_ascii=False))
+        elif args.cargas:
+            res = sync_controle_carga(days=args.days, force=args.force)
+            if args.once:
+                if not res.get("success"):
+                    sys.exit(1)
+            else:
+                run_sentinel_forever()
+        elif args.entregas:
+            res = sync_mobile_entregas(days=min(args.days, 7))
+            if args.once:
+                if not res.get("success"):
+                    sys.exit(1)
+            else:
+                run_sentinel_forever()
+        elif args.watch:
             run_sentinel_forever()
-    elif args.entregas:
-        res = sync_mobile_entregas(days=min(args.days, 7))
-        if args.once:
-            if not res.get("success"):
-                sys.exit(1)
         else:
-            run_sentinel_forever()
-    elif args.watch:
-        run_sentinel_forever()
-    else:
-        res = sync_pcp_api_orders(
-            days=args.days,
-            force=args.force,
-            refresh_recent_days=args.recent,
-            max_day_workers=args.workers,
-            fast_only=args.fast,
-        )
-        if args.once:
-            if not res.get("success"):
-                sys.exit(1)
-        else:
-            # No servidor (duplo clique), após sincronizar mantém o sentinela ativo para atender 'Buscar na API ao Vivo'
-            run_sentinel_forever()
+            res = sync_pcp_api_orders(
+                days=args.days,
+                force=args.force,
+                refresh_recent_days=args.recent,
+                max_day_workers=args.workers,
+                fast_only=args.fast,
+            )
+            if args.once:
+                if not res.get("success"):
+                    sys.exit(1)
+            else:
+                # No servidor (duplo clique), após sincronizar mantém o sentinela ativo para atender 'Buscar na API ao Vivo'
+                run_sentinel_forever()
+    except KeyboardInterrupt:
+        print("\n[API PCP] Encerrado pelo usuário.", flush=True)
+    except Exception as exc:
+        print(f"\n[ERRO CRÍTICO API PCP] {exc}", flush=True)
+        is_cli_mode = bool(args.once or args.live_query or args.cargas_live_query or args.entregas_live_query)
+        if not is_cli_mode and sys.stdin and sys.stdin.isatty():
+            if "inválid" in str(exc).lower() or "credenciais" in str(exc).lower():
+                try:
+                    resp = input("\nDeseja atualizar usuário/senha no .env agora? (s/N): ").strip().lower()
+                    if resp == "s":
+                        import getpass
+                        u = input("Usuário SSO Magalu [joh_gomes]: ").strip() or "joh_gomes"
+                        p = getpass.getpass("Nova senha SSO Magalu (não aparece ao digitar): ").strip()
+                        if u and p:
+                            saved = save_sso_credentials_to_local_env(u, p)
+                            print(f"[API PCP] Credenciais atualizadas em: {saved}. Abra o script novamente.", flush=True)
+                except Exception:
+                    pass
+            try:
+                input("\nPressione ENTER para fechar esta janela...")
+            except Exception:
+                pass
+        sys.exit(1)
