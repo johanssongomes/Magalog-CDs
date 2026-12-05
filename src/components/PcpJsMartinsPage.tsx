@@ -2816,49 +2816,63 @@ export const PcpJsMartinsPage: React.FC = () => {
     }
   }
 
-  // 4 ABAS DA PÁGINA PCP J'S MARTINS
+  // ABAS DA PÁGINA PCP MASTER
   const tabs = [
     {
       id: 'planejamento',
       label: 'Planejamento',
+      shortLabel: 'Planejamento',
+      isApi: false,
       subtitle: 'Previsão de Demanda, Capacidade e S&OP (Consumo da Base)',
-      icon: <Layers size={15} />
+      icon: <Layers size={14} />
     },
     {
       id: 'programacao',
       label: 'Programação',
+      shortLabel: 'Programação',
+      isApi: false,
       subtitle: 'Agendamentos Diários, Linhas e Sequenciamento',
-      icon: <CalendarDays size={15} />
+      icon: <CalendarDays size={14} />
     },
     {
       id: 'controle',
       label: 'Controle & Acompanhamento',
+      shortLabel: 'Controle',
+      isApi: false,
       subtitle: 'Banco de Dados Operacional (53 Colunas + Coluna Auxiliar)',
-      icon: <Database size={15} />
+      icon: <Database size={14} />
     },
     {
       id: 'cadastros',
       label: 'Cadastros Auxiliares',
+      shortLabel: 'Cadastros',
+      isApi: false,
       subtitle: 'Parâmetros de De-Para (Modalidade, Linhas e Regras de Negócio)',
-      icon: <Settings2 size={15} />
+      icon: <Settings2 size={14} />
     },
     {
       id: 'api_pcp',
       label: 'API PCP',
+      shortLabel: 'API PCP',
+      isApi: true,
       subtitle: 'Revisão de Pedidos (18 Colunas · Últimos 90 dias + Consulta ao Vivo)',
-      icon: <Zap size={15} />
+      icon: <Zap size={14} />
     },
     {
       id: 'controle_carga',
       label: 'Controle de Carga',
+      shortLabel: 'Cargas',
+      isApi: true,
       subtitle: 'Planos de Cargas e Lotes (15 Colunas · Últimos 90 dias + Consulta ao Vivo)',
-      icon: <Truck size={15} />
+      icon: <Truck size={14} />
     },
     {
       id: 'mobile_entregas',
       label: 'Mobile Entregas',
+      shortLabel: 'Entregas',
+      isApi: true,
       subtitle: 'Lista de Pedidos & Rastreamento (10 Colunas + Consulta ao Vivo + Detalhes)',
-      icon: <MapPin size={15} />
+      icon: <MapPin size={14} />
     }
   ] as const
 
@@ -2990,142 +3004,138 @@ export const PcpJsMartinsPage: React.FC = () => {
       {/* BARRA SUPERIOR DE NAVEGAÇÃO FUTURISTA - MAGALOG (COM ABAS & IA)    */}
       {/* ------------------------------------------------------------------ */}
       {!isMenuAutoHide ? (
-        <div className="bg-gradient-to-r from-[#03091e] via-[#07173b] to-[#030a24] border border-blue-500/30 rounded-2xl p-2 px-3 sm:px-4 shadow-[0_4px_25px_rgba(0,102,255,0.18)] flex items-center justify-between gap-3 text-white backdrop-blur-md">
+        <div className="bg-gradient-to-r from-[#061226] via-[#0a1c3a] to-[#07142b] border border-sky-400/20 rounded-2xl px-3.5 py-2 shadow-[0_8px_28px_-8px_rgba(2,10,28,0.65)] flex items-center justify-between gap-2.5 text-white backdrop-blur-md">
           {/* Logo e Marca Magalog */}
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-cyan-400 via-blue-500 to-indigo-600 p-[1.5px] shadow-[0_0_12px_rgba(6,182,212,0.6)] flex items-center justify-center">
-              <div className="w-full h-full bg-[#040e26] rounded-[10px] flex items-center justify-center">
-                <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5 text-cyan-400 drop-shadow-[0_0_6px_rgba(34,211,238,0.8)]" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M3 19V5l9 8 9-8v14" />
-                </svg>
-              </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="w-8 h-8 rounded-full bg-sky-500/15 border border-sky-400/45 shadow-[0_0_12px_rgba(56,189,248,0.35)] flex items-center justify-center">
+              <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4 text-sky-300 drop-shadow-[0_0_6px_rgba(56,189,248,0.8)]" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 19V5l9 8 9-8v14" />
+              </svg>
             </div>
-            <div className="flex flex-col">
-              <span className="text-base font-black tracking-wide text-white leading-tight">
-                Magalog
-              </span>
-              <span className="text-[9px] font-bold text-cyan-300 tracking-wider uppercase leading-none">
-                Serviços Logísticos
-              </span>
+            <div className="hidden xl:flex flex-col leading-none">
+              <span className="text-sm font-black tracking-tight text-white">Magalog</span>
+              <span className="text-[9px] font-bold text-sky-300/80 tracking-widest uppercase mt-0.5">PCP Master</span>
             </div>
           </div>
 
-          {/* Menus / Abas Principais em Pílulas Futuristas */}
-          <div className="flex items-center gap-1 p-1 bg-[#020716]/60 rounded-xl border border-blue-500/20 shadow-inner flex-wrap sm:flex-nowrap">
+          {/* Menus / Abas Principais — Barra Única Compacta (Glass Pills sem quebra de linha) */}
+          <div className="flex items-center gap-1 p-1 bg-white/5 rounded-xl border border-white/10 overflow-x-auto min-w-0">
             {tabs.map(tab => {
               const isActive = activeTab === tab.id
               return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${isActive
-                    ? 'bg-gradient-to-r from-blue-600 to-sky-500 text-white shadow-[0_0_15px_rgba(37,99,235,0.5)] border border-blue-400/40'
-                    : 'text-slate-300 hover:text-white hover:bg-white/10'
-                    }`}
-                >
-                  {tab.id === 'planejamento' ? (
-                    <BarChart3 size={15} className={isActive ? 'text-cyan-200' : 'text-slate-400'} />
-                  ) : tab.id === 'controle' ? (
-                    <CheckCircle2 size={14} className={isActive ? 'text-cyan-200' : 'text-slate-400'} />
-                  ) : tab.id === 'cadastros' ? (
-                    <Sliders size={14} className={isActive ? 'text-cyan-200' : 'text-slate-400'} />
-                  ) : (
-                    tab.icon
+                <React.Fragment key={tab.id}>
+                  {tab.id === 'api_pcp' && (
+                    <div className="h-4 w-px bg-white/15 mx-0.5 shrink-0" />
                   )}
-                  <span>{tab.label}</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    title={`${tab.label} — ${tab.subtitle}`}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                      isActive
+                        ? 'bg-gradient-to-r from-sky-500 to-blue-600 text-white font-bold shadow-[0_4px_14px_rgba(14,165,233,0.45)] border border-sky-300/35'
+                        : tab.isApi
+                        ? 'text-sky-200/90 hover:text-white hover:bg-white/10 font-semibold'
+                        : 'text-slate-300 hover:text-white hover:bg-white/10 font-semibold'
+                    }`}
+                  >
+                    {tab.id === 'planejamento' ? (
+                      <BarChart3 size={14} className={isActive ? 'text-white' : 'text-slate-400'} />
+                    ) : tab.id === 'controle' ? (
+                      <CheckCircle2 size={14} className={isActive ? 'text-white' : 'text-slate-400'} />
+                    ) : tab.id === 'cadastros' ? (
+                      <Sliders size={14} className={isActive ? 'text-white' : 'text-slate-400'} />
+                    ) : (
+                      <span className={isActive ? 'text-white' : tab.isApi ? 'text-sky-300' : 'text-slate-400'}>
+                        {tab.icon}
+                      </span>
+                    )}
+                    <span>{tab.shortLabel}</span>
+                  </button>
+                </React.Fragment>
               )
             })}
           </div>
 
-          {/* Informações e Ações Rápidas do Planejamento no Menu Superior */}
-          {activeTab === 'planejamento' && (
-            <div className="flex items-center gap-2 flex-wrap">
-              {/* Badge da Última Atualização Central da Carteira */}
-              <div
-                className={`flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs border shadow-2xs transition-all ${isSyncingOracle
-                  ? 'bg-blue-900/60 text-cyan-300 border-cyan-400/50 animate-pulse'
-                  : 'bg-[#020716]/60 text-slate-300 border-blue-500/20'
+          {/* Ações Rápidas Compactas à Direita (sempre em 1 única linha) */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {activeTab === 'planejamento' && (
+              <>
+                {/* Pílula unificada: Hora da atualização + Itens ativos + Recarregar */}
+                <div
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs border whitespace-nowrap transition-all ${
+                    isSyncingOracle
+                      ? 'bg-blue-900/60 text-sky-200 border-sky-400/50 animate-pulse'
+                      : 'bg-white/5 text-slate-300 border-white/10'
                   }`}
-                title={lastSyncDateStr ? `Sincronizado no Supabase: ${lastSyncDateStr} (Clique no botão para recarregar da nuvem)` : 'Sincronização da Carteira'}
-              >
-                <Clock size={12} className={isSyncingOracle ? 'animate-spin text-cyan-400' : 'text-cyan-400'} />
-                <span className="text-slate-400 font-medium hidden 2xl:inline">Última atualização:</span>
-                <strong className="font-mono font-bold text-cyan-200">
-                  {isSyncingOracle
-                    ? 'Sincronizando...'
-                    : (lastSyncDateStr ? formatDateTimeBR(lastSyncDateStr) : '20/11/2026 às 12:22')}
-                </strong>
+                  title={lastSyncDateStr ? `Sincronizado no Supabase: ${lastSyncDateStr}` : 'Sincronização da Carteira'}
+                >
+                  <Clock size={12} className={isSyncingOracle ? 'animate-spin text-sky-400' : 'text-sky-400'} />
+                  <strong className="font-mono font-bold text-slate-100">
+                    {isSyncingOracle
+                      ? 'Sync...'
+                      : (lastSyncDateStr ? formatDateTimeBR(lastSyncDateStr).replace(/^\d{2}\/\d{2}\/\d{4}\s+às\s+/i, '') : '08:02')}
+                  </strong>
+                  {activePlanningCount > 0 && (
+                    <>
+                      <span className="text-white/25">•</span>
+                      <span className="font-bold text-sky-300" title={`${activePlanningCount.toLocaleString('pt-BR')} itens ativos`}>
+                        {activePlanningCount.toLocaleString('pt-BR')}
+                      </span>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await forceClearAllPcpCaches()
+                      await loadPlanningData(true)
+                      await refreshLastSyncTimestamp()
+                    }}
+                    disabled={isLoadingPlanning}
+                    title="Limpar cache local e recarregar da nuvem"
+                    className="ml-0.5 p-0.5 rounded text-slate-400 hover:text-sky-300 hover:bg-white/10 transition-colors cursor-pointer"
+                  >
+                    <RefreshCw size={11} className={isLoadingPlanning ? 'animate-spin text-sky-400' : ''} />
+                  </button>
+                </div>
+
+                {/* Botão Limpar Segmentações */}
                 <button
                   type="button"
-                  onClick={async () => {
-                    await forceClearAllPcpCaches()
-                    await loadPlanningData(true)
-                    await refreshLastSyncTimestamp()
-                  }}
-                  disabled={isLoadingPlanning}
-                  title="Limpar cache local e forçar recarregamento completo da nuvem"
-                  className="ml-0.5 p-0.5 rounded text-slate-400 hover:text-cyan-300 hover:bg-white/10 transition-colors cursor-pointer"
+                  onClick={handleClearAllPlanningFilters}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:text-white bg-white/8 hover:bg-white/15 border border-white/12 rounded-lg transition-all cursor-pointer whitespace-nowrap"
+                  title="Redefinir todas as segmentações"
                 >
-                  <RefreshCw size={11} className={isLoadingPlanning ? 'animate-spin text-cyan-400' : ''} />
+                  <RefreshCw size={11} className="text-slate-300" />
+                  <span className="hidden lg:inline">Limpar</span>
                 </button>
-              </div>
 
-              {/* Botão Limpar Segmentações */}
-              <button
-                type="button"
-                onClick={handleClearAllPlanningFilters}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl transition-all cursor-pointer shadow-2xs"
-                title="Redefinir todas as segmentações"
-              >
-                <RefreshCw size={11} className="text-slate-400" />
-                <span className="hidden sm:inline">Limpar Segmentações</span>
-              </button>
+                {/* Botão Atualizar Carteira */}
+                <button
+                  type="button"
+                  onClick={handleSyncOracleCarteira}
+                  disabled={isSyncingOracle}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 rounded-lg shadow-[0_4px_14px_rgba(14,165,233,0.4)] border border-sky-300/35 transition-all cursor-pointer disabled:opacity-60 active:scale-95 whitespace-nowrap"
+                  title="Consultar Carteira diretamente do Oracle MLPDW e sincronizar com Supabase"
+                >
+                  <Database size={12} className={isSyncingOracle ? 'animate-spin' : ''} />
+                  <span>{isSyncingOracle ? 'Atualizando...' : 'Atualizar'}</span>
+                </button>
+              </>
+            )}
 
-              {/* Botão Atualizar Carteira */}
-              <button
-                type="button"
-                onClick={handleSyncOracleCarteira}
-                disabled={isSyncingOracle}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-gradient-to-r from-blue-600 to-sky-500 hover:from-blue-500 hover:to-sky-400 rounded-xl shadow-[0_0_15px_rgba(37,99,235,0.4)] border border-blue-400/40 hover:shadow-md transition-all cursor-pointer disabled:opacity-60 active:scale-95"
-                title="Consultar Carteira diretamente do Oracle MLPDW e sincronizar com Supabase"
-              >
-                <Database size={12} className={isSyncingOracle ? 'animate-spin' : ''} />
-                <span>{isSyncingOracle ? 'Atualizando...' : 'Atualizar Carteira'}</span>
-              </button>
-
-              {/* Badge Itens Ativos */}
-              {activePlanningCount > 0 && (
-                <span className="text-xs font-extrabold px-3 py-1.5 rounded-xl bg-cyan-950/40 text-cyan-300 border border-cyan-500/30 flex items-center gap-1.5 shadow-2xs">
-                  <Boxes size={12} className="text-cyan-400" />
-                  <span>{activePlanningCount.toLocaleString('pt-BR')} itens ativos</span>
-                </span>
-              )}
-            </div>
-          )}
-
-          {/* Chip IA Futurista */}
-          <div className="hidden 2xl:flex items-center gap-2 px-3 py-1 rounded-xl bg-cyan-950/40 border border-cyan-500/30 shadow-[0_0_12px_rgba(6,182,212,0.15)]">
-            <div className="w-6 h-6 rounded-md bg-blue-900/90 border border-cyan-400/80 flex items-center justify-center text-[10px] font-black text-cyan-300 shadow-[0_0_8px_rgba(6,182,212,0.6)]">
-              IA
-            </div>
-            <span className="text-[11px] font-medium text-cyan-100">
-              Dados que impulsionam uma logística mais inteligente
-            </span>
+            {/* Botão Auto-ocultar menus */}
+            <button
+              type="button"
+              onClick={toggleMenuAutoHide}
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white bg-white/5 hover:bg-white/12 border border-white/10 transition-all cursor-pointer shrink-0 whitespace-nowrap"
+              title="Auto-ocultar menus para ganhar espaço de tela"
+            >
+              <Settings2 size={13} className="text-sky-400" />
+              <span className="hidden 2xl:inline">Auto-ocultar</span>
+              <ChevronDown size={12} className="text-slate-400" />
+            </button>
           </div>
-
-          {/* Botão para ativar modo auto-ocultar */}
-          <button
-            type="button"
-            onClick={toggleMenuAutoHide}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white hover:bg-white/10 border border-white/10 transition-all cursor-pointer shrink-0"
-            title="Ocultar menus automaticamente para ganhar mais espaço de tela (só exibe ao passar o mouse)"
-          >
-            <Settings2 size={13} className="text-cyan-400" />
-            <span className="hidden sm:inline">Auto-ocultar menus</span>
-            <ChevronDown size={12} className="text-slate-400" />
-          </button>
         </div>
       ) : (
         <div
