@@ -31,7 +31,10 @@ import {
   Eye,
   Navigation,
   AlertTriangle,
+  Activity,
+  List,
 } from 'lucide-react'
+import { MobileTrackingSubpage } from './MobileTrackingSubpage'
 import {
   MOBILE_ENTREGAS_STATUS_LIST,
   MOBILE_ENTREGAS_MODALITY_OPTIONS,
@@ -93,6 +96,9 @@ function formatUpdatedAtBR(iso?: string | null): string {
 }
 
 export const MobileEntregasTab: React.FC = () => {
+  // Subpáginas dentro de Entregas: Lista de Pedidos | Mobile Tracking
+  const [subPage, setSubPage] = useState<'pedidos' | 'tracking'>('pedidos')
+
   // Snapshot sincronizado no Supabase Storage
   const [manifest, setManifest] = useState<MobileEntregasManifest | null>(null)
   const [orders, setOrders] = useState<MobileDeliveryOrder[]>([])
@@ -503,6 +509,52 @@ export const MobileEntregasTab: React.FC = () => {
           {copiedToast}
         </div>
       )}
+
+      {/* SUBPÁGINAS DE ENTREGAS: LISTA DE PEDIDOS | MOBILE TRACKING */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-1.5 shadow-2xs flex items-center justify-between gap-2 flex-wrap">
+        <div className="inline-flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setSubPage('pedidos')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer transition-all ${
+              subPage === 'pedidos'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            <List size={14} />
+            Lista de Pedidos
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubPage('tracking')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer transition-all ${
+              subPage === 'tracking'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            <Activity size={14} />
+            Mobile Tracking
+          </button>
+        </div>
+        <span className="text-[11px] text-slate-400 px-2 hidden sm:inline">
+          {subPage === 'tracking'
+            ? 'Visão gerencial por Transportadora, Data, Região e Status'
+            : 'Consulta e rastreamento individual de pedidos do Mobile Entregas'}
+        </span>
+      </div>
+
+      {subPage === 'tracking' ? (
+        <MobileTrackingSubpage
+          orders={activeSource}
+          loadingBase={loadingBase}
+          liveMode={liveMode}
+          onRefreshSnapshot={handleTriggerSync}
+          isSyncRunning={isSyncRunning}
+        />
+      ) : (
+        <>
 
       {/* CABEÇALHO & AÇÕES */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
@@ -1296,6 +1348,8 @@ export const MobileEntregasTab: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   )
