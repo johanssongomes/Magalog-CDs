@@ -99,6 +99,7 @@ import {
 import { ApiPcpTab } from './ApiPcpTab'
 import { ControleCargaTab } from './ControleCargaTab'
 import { MobileEntregasTab } from './MobileEntregasTab'
+import { RppTab } from './RppTab'
 
 // Mapeamento oficial da coluna STATUS para a descrição da Operação
 export const STATUS_PEDIDO_MAP: Record<string, string> = {
@@ -683,10 +684,10 @@ const MultiSelectDropdown: React.FC<MultiSelectDropdownProps> = ({
 }
 
 export const PcpJsMartinsPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'planejamento' | 'programacao' | 'controle' | 'cadastros' | 'api_pcp' | 'controle_carga' | 'mobile_entregas'>(() => {
+  const [activeTab, setActiveTab] = useState<'planejamento' | 'programacao' | 'controle' | 'cadastros' | 'api_pcp' | 'controle_carga' | 'mobile_entregas' | 'rpp'>(() => {
     try {
       const saved = localStorage.getItem('magalog_pcp_active_tab')
-      if (saved && ['planejamento', 'programacao', 'controle', 'cadastros', 'api_pcp', 'controle_carga', 'mobile_entregas'].includes(saved)) {
+      if (saved && ['planejamento', 'programacao', 'controle', 'cadastros', 'api_pcp', 'controle_carga', 'mobile_entregas', 'rpp'].includes(saved)) {
         return saved as any
       }
     } catch { }
@@ -2873,6 +2874,14 @@ export const PcpJsMartinsPage: React.FC = () => {
       isApi: true,
       subtitle: 'Lista de Pedidos & Rastreamento (10 Colunas + Consulta ao Vivo + Detalhes)',
       icon: <MapPin size={14} />
+    },
+    {
+      id: 'rpp',
+      label: 'R.P.P',
+      shortLabel: 'R.P.P',
+      isApi: true,
+      subtitle: 'Picking Preventivo, Picking Reverso e Estoque',
+      icon: <Boxes size={14} />
     }
   ] as const
 
@@ -11374,6 +11383,13 @@ export const PcpJsMartinsPage: React.FC = () => {
       {/* ------------------------------------------------------------------ */}
       {activeTab === 'mobile_entregas' && (
         <MobileEntregasTab />
+      )}
+
+      {/* ------------------------------------------------------------------ */}
+      {/* ABA 8: R.P.P (PICKING PREVENTIVO, PICKING REVERSO E ESTOQUE)       */}
+      {/* ------------------------------------------------------------------ */}
+      {activeTab === 'rpp' && (
+        <RppTab />
       )}
 
       {/* ------------------------------------------------------------------ */}
