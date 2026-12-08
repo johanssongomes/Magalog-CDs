@@ -11454,7 +11454,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           <RppTab
             carteiraRows={enrichedCarteira}
             opRefDate={opRefDate}
-            loadingCarteira={loading}
+            loadingCarteira={isLoadingPlanning}
           />
         )
       })()}
