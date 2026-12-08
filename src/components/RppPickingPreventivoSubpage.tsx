@@ -31,9 +31,11 @@ import {
   ChevronRight,
   X,
   Package,
+  RefreshCw,
 } from 'lucide-react'
 import { getFaixaCalendarDate } from './PcpJsMartinsPage'
 import { DIAS_SEMANA_SIGLAS } from '../data/pcp_filial_rotas_params'
+import { fetchRppEstoqueSnapshot } from '../lib/rppEstoqueService'
 
 export interface EnrichedCarteiraRow {
   calc_codmodal: string
@@ -70,6 +72,13 @@ interface RppPickingPreventivoSubpageProps {
 const PRAZO_CARDS = ['Vencido', 'Bloqueado', 'Erro', 'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D+'] as const
 const ABA_VENDAS_CODES = new Set(['LEN', 'RET', 'RLE'])
 const ABA_PURE_CODES = new Set(['DIN', 'DIP', 'EAL', 'INA', 'PRF', 'PRM', 'REG', 'RPA', 'SOA', 'SPO', 'TEL', 'TEP'])
+const EXCLUDED_ESTOQUE_END2 = new Set(['T99', 'B19', 'D00', 'Q00'])
+
+function normalizeItemKey(raw?: string | number | null): string {
+  const base = String(raw ?? '').trim().toUpperCase().split('/')[0].trim()
+  if (!base) return ''
+  return base.replace(/^0+/, '') || '0'
+}
 
 function formatDateBRShort(raw?: string | null): string {
   if (!raw) return '-'
@@ -140,6 +149,7 @@ type SortKey =
   | 'item'
   | 'descricao'
   | 'calc_qtd'
+  | 'est_qnts'
 
 export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpageProps> = ({
   rows,
@@ -167,6 +177,67 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(100)
   const [copyToast, setCopyToast] = useState<string | null>(null)
+
+  // Cruzamento com Estoque (soma de QNTS por item, desconsiderando END2: T99, B19, D00, Q00)
+  const [estoqueQntsMap, setEstoqueQntsMap] = useState<Map<string, number>>(() => new Map())
+  const [loadingEstoque, setLoadingEstoque] = useState(true)
+  const [estoqueLoaded, setEstoqueLoaded] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    const loadEstoque = async () => {
+      setLoadingEstoque(true)
+      try {
+        const snap = await fetchRppEstoqueSnapshot()
+        if (cancelled) return
+        const colsUpper = snap.columns.map(c => c.toUpperCase())
+        const iCodGemco = colsUpper.indexOf('COD_GEMCO')
+        const iCodigo = colsUpper.indexOf('CODIGO')
+        const iEnd2 = colsUpper.indexOf('END2')
+        const iEnd3 = colsUpper.indexOf('END3')
+        const iQnts = colsUpper.indexOf('QNTS')
+
+        const sumMap = new Map<string, number>()
+        if (iQnts >= 0 && (iCodGemco >= 0 || iCodigo >= 0)) {
+          for (let i = 0; i < snap.rows.length; i++) {
+            const r = snap.rows[i]
+            const end2 = String(
+              (iEnd2 >= 0 ? r[iEnd2] : '') || (iEnd3 >= 0 ? String(r[iEnd3] ?? '').slice(0, 3) : '')
+            )
+              .trim()
+              .toUpperCase()
+            if (EXCLUDED_ESTOQUE_END2.has(end2)) continue
+
+            const rawQ = r[iQnts]
+            const q = typeof rawQ === 'number' ? rawQ : Number(String(rawQ ?? '').replace(',', '.')) || 0
+            if (q <= 0) continue
+
+            const key = normalizeItemKey(
+              (iCodGemco >= 0 ? r[iCodGemco] : '') || (iCodigo >= 0 ? r[iCodigo] : '')
+            )
+            if (!key) continue
+            sumMap.set(key, (sumMap.get(key) || 0) + q)
+          }
+        }
+        setEstoqueQntsMap(sumMap)
+        setEstoqueLoaded(snap.rows.length > 0)
+      } catch {
+        if (!cancelled) setEstoqueLoaded(false)
+      } finally {
+        if (!cancelled) setLoadingEstoque(false)
+      }
+    }
+    loadEstoque()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const getEstoqueQnts = (item?: string | number | null): number => {
+    const key = normalizeItemKey(item)
+    if (!key) return 0
+    return estoqueQntsMap.get(key) || 0
+  }
 
   const toggleItem = (setter: React.Dispatch<React.SetStateAction<string[]>>, val: string) => {
     setter(prev => (prev.includes(val) ? prev.filter(x => x !== val) : [...prev, val]))
@@ -304,6 +375,11 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
       if (sortKey === 'calc_qtd') {
         return ((a.calc_qtd || 0) - (b.calc_qtd || 0)) * dir
       }
+      if (sortKey === 'est_qnts') {
+        const ea = estoqueQntsMap.get(normalizeItemKey(a.item)) || 0
+        const eb = estoqueQntsMap.get(normalizeItemKey(b.item)) || 0
+        return (ea - eb) * dir
+      }
       if (sortKey === 'preventrega') {
         const da = String(a.preventrega || a.data_entrega_prevista || a.prazo_entrega || '')
         const db = String(b.preventrega || b.data_entrega_prevista || b.prazo_entrega || '')
@@ -313,7 +389,7 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
       const vb = String(b[sortKey] ?? '')
       return va.localeCompare(vb, 'pt-BR') * dir
     })
-  }, [filteredRows, sortKey, sortDir])
+  }, [filteredRows, sortKey, sortDir, estoqueQntsMap])
 
   useEffect(() => {
     setPage(1)
@@ -406,13 +482,14 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
       MODAL: r.calc_modalidade || '-',
       LINHA: r.calc_linha || '-',
       COD: r.calc_codmodal || '-',
-      'PREV. ENT.': formatDateBRShort(r.preventrega || r.data_entrega_prevista || r.prazo_entrega),
+      'PREV. ENT.': formatDateBRShort(r.preventrega || r.data_entrega_prevista || r.prazo_entrega || r.dtpedido),
       PRAZO: r.calc_prazo || '-',
       LOTE: r.numlote || '-',
       PEDIDO: r.calc_ped || '-',
       ITEM: r.item || '-',
       DESCRIÇÃO: r.descricao || '-',
       QTD: r.calc_qtd || 0,
+      'EST. QNTS': getEstoqueQnts(r.item),
     }))
     const ws = XLSX.utils.json_to_sheet(data)
     const wb = XLSX.utils.book_new()
@@ -423,7 +500,7 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
 
   const handleExportCsv = () => {
     if (sortedRows.length === 0) return
-    const header = ['STATUS', 'MODAL', 'LINHA', 'COD', 'PREV. ENT.', 'PRAZO', 'LOTE', 'PEDIDO', 'ITEM', 'DESCRIÇÃO', 'QTD']
+    const header = ['STATUS', 'MODAL', 'LINHA', 'COD', 'PREV. ENT.', 'PRAZO', 'LOTE', 'PEDIDO', 'ITEM', 'DESCRIÇÃO', 'QTD', 'EST. QNTS']
     const esc = (v: any) => {
       const s = String(v ?? '')
       return s.includes(';') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g, '""')}"` : s
@@ -436,13 +513,14 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
           r.calc_modalidade || '-',
           r.calc_linha || '-',
           r.calc_codmodal || '-',
-          formatDateBRShort(r.preventrega || r.data_entrega_prevista || r.prazo_entrega),
+          formatDateBRShort(r.preventrega || r.data_entrega_prevista || r.prazo_entrega || r.dtpedido),
           r.calc_prazo || '-',
           r.numlote || '-',
           r.calc_ped || '-',
           r.item || '-',
           r.descricao || '-',
           r.calc_qtd || 0,
+          getEstoqueQnts(r.item),
         ]
           .map(esc)
           .join(';')
@@ -1053,15 +1131,28 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
         )}
       </div>
 
-      {/* 5. TABELA DETALHADA DA CARTEIRA (10 COLUNAS EXATAS) */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
-        <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2 flex-wrap text-xs">
-          <div className="font-bold text-slate-700 flex items-center gap-2">
+      {/* 5. TABELA DETALHADA DA CARTEIRA (COMPACTA + EST. QNTS) */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden w-fit max-w-full">
+        <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-4 flex-wrap text-xs">
+          <div className="font-bold text-slate-700 flex items-center gap-2 flex-wrap">
             <Package size={14} className="text-blue-600" />
             <span>{sortedRows.length.toLocaleString('pt-BR')} linha(s) na carteira</span>
             <span className="text-slate-400 font-normal">
               • {prazoStats.total.ped.toLocaleString('pt-BR')} pedidos únicos
             </span>
+            {loadingEstoque ? (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 text-[10px] font-bold">
+                <RefreshCw size={10} className="animate-spin" /> Cruzando Estoque...
+              </span>
+            ) : estoqueLoaded ? (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                Estoque cruzado ({estoqueQntsMap.size.toLocaleString('pt-BR')} itens • excl. T99/B19/D00/Q00)
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold">
+                Estoque sem snapshot (atualize na aba Estoque)
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -1088,18 +1179,19 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
         ) : (
           <>
             <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
-              <table className="w-full table-fixed min-w-[1160px] text-[11px] border-collapse">
+              <table className="w-fit table-fixed text-[11px] border-collapse">
                 <colgroup>
-                  <col className="w-[108px]" />
-                  <col className="w-[108px]" />
-                  <col className="w-[210px]" />
-                  <col className="w-[62px]" />
-                  <col className="w-[138px]" />
+                  <col className="w-[104px]" />
+                  <col className="w-[100px]" />
+                  <col className="w-[195px]" />
+                  <col className="w-[56px]" />
+                  <col className="w-[132px]" />
+                  <col className="w-[82px]" />
+                  <col className="w-[112px]" />
+                  <col className="w-[84px]" />
+                  <col className="w-[300px]" />
+                  <col className="w-[68px]" />
                   <col className="w-[92px]" />
-                  <col className="w-[118px]" />
-                  <col className="w-[92px]" />
-                  <col />
-                  <col className="w-[74px]" />
                 </colgroup>
                 <thead className="sticky top-0 z-10 bg-[#0b2545] text-white text-[10px] uppercase">
                   <tr>
@@ -1146,8 +1238,15 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
                     <th onClick={() => handleSort('descricao')} className="px-3 py-2.5 text-left font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
                       <span className="inline-flex items-center gap-1">DESCRIÇÃO {renderSortIcon('descricao')}</span>
                     </th>
-                    <th onClick={() => handleSort('calc_qtd')} className="px-3 py-2.5 text-right font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e]">
+                    <th onClick={() => handleSort('calc_qtd')} className="px-2.5 py-2.5 text-right font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
                       <span className="inline-flex items-center gap-1">QTD {renderSortIcon('calc_qtd')}</span>
+                    </th>
+                    <th
+                      onClick={() => handleSort('est_qnts')}
+                      title="Soma de QNTS no Estoque (desconsiderando T99, B19, D00 e Q00)"
+                      className="px-2.5 py-2.5 text-right font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] bg-[#0f3460]"
+                    >
+                      <span className="inline-flex items-center gap-1">EST. QNTS {renderSortIcon('est_qnts')}</span>
                     </th>
                   </tr>
                 </thead>
@@ -1155,6 +1254,14 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
                   {pageRows.map((r, idx) => {
                     const isProcesso = r.calc_status_op === 'EM PROCESSO'
                     const dtPrev = formatDateBRShort(r.preventrega || r.data_entrega_prevista || r.prazo_entrega || r.dtpedido)
+                    const estQnts = getEstoqueQnts(r.item)
+                    const estColorClass = !estoqueLoaded
+                      ? 'text-slate-400'
+                      : estQnts <= 0
+                      ? 'text-rose-600'
+                      : estQnts >= (r.calc_qtd || 0)
+                      ? 'text-emerald-700'
+                      : 'text-amber-700'
                     return (
                       <tr key={`${r.calc_ped}-${r.item}-${idx}`} className="hover:bg-blue-50/40">
                         <td className="px-2.5 py-2 text-center whitespace-nowrap border-r border-slate-100">
@@ -1211,8 +1318,11 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
                         <td className="px-3 py-2 text-slate-700 font-medium truncate border-r border-slate-100" title={r.descricao || ''}>
                           {r.descricao || '-'}
                         </td>
-                        <td className="px-3 py-2 text-right font-mono font-black text-slate-900 whitespace-nowrap">
+                        <td className="px-2.5 py-2 text-right font-mono font-black text-slate-900 whitespace-nowrap border-r border-slate-100">
                           {(r.calc_qtd || 0).toLocaleString('pt-BR')}
+                        </td>
+                        <td className={`px-2.5 py-2 text-right font-mono font-black whitespace-nowrap bg-emerald-50/25 ${estColorClass}`}>
+                          {estoqueLoaded ? estQnts.toLocaleString('pt-BR') : '-'}
                         </td>
                       </tr>
                     )
