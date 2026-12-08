@@ -954,11 +954,30 @@ def sync_estoque():
     update_estoque_status("running", "Executando consulta SQL de Estoque no WIS50...", 30)
     print("[WIS] Executando consulta SQL de Estoque...")
 
+    sql_query = WIS_ESTOQUE_QUERY
+    sql_source = "embedded:WIS_ESTOQUE_QUERY"
+    sql_candidates = [
+        base_dir / "Estoque" / "EstoqueCD.sql",
+        base_dir.parent / "Estoque" / "EstoqueCD.sql",
+        Path(r"C:\Users\joh_gomes\Desktop\Magalog CDs\Estoque\EstoqueCD.sql"),
+    ]
+    for sp in sql_candidates:
+        if sp.exists():
+            try:
+                raw_sql = sp.read_text(encoding="utf-8-sig").strip().rstrip(";").strip()
+                if raw_sql:
+                    sql_query = raw_sql
+                    sql_source = str(sp.name)
+                    print(f"[WIS] SQL carregado de '{sp}' ({len(raw_sql):,} chars)")
+                    break
+            except Exception as e:
+                print(f"[WIS AVISO] Falha ao ler '{sp}': {e}")
+
     try:
-        cursor.execute(WIS_ESTOQUE_QUERY)
+        cursor.execute(sql_query)
         rows = cursor.fetchall()
         cols = [c[0] for c in cursor.description]
-        print(f"[WIS] Consulta finalizada! {len(rows):,} linhas retornadas.")
+        print(f"[WIS] Consulta finalizada! {len(rows):,} linhas e {len(cols)} colunas retornadas.")
     except Exception as e:
         err = f"Erro na execução do SQL: {e}"
         print(f"[ERRO ESTOQUE WIS] {err}")
@@ -1282,6 +1301,94 @@ def sync_estoque():
         print("[WIS] Supabase atualizado com sucesso em estoque_categoria_summary!")
     except Exception as e:
         print("[ERRO SUPABASE ESTOQUE]", e)
+
+    # Publica snapshot completo (todas as colunas do EstoqueCD.sql) no Supabase Storage (bucket rpp-estoque)
+    try:
+        from decimal import Decimal
+        update_estoque_status("running", f"Publicando {len(rows):,} linhas ({len(cols)} colunas) em R.P.P -> Estoque...", 85)
+        bucket_name = "rpp-estoque"
+        bucket_url = f"{SUPABASE_URL}/storage/v1/bucket"
+        storage_hdrs = {
+            "apikey": SUPABASE_KEY,
+            "Authorization": f"Bearer {SUPABASE_KEY}",
+        }
+        r_chk = SUPA_HTTP.get(bucket_url, headers=storage_hdrs, timeout=20, verify=False)
+        exists = False
+        if r_chk.status_code == 200:
+            exists = any(b.get("id") == bucket_name or b.get("name") == bucket_name for b in (r_chk.json() or []))
+        if not exists:
+            SUPA_HTTP.post(
+                bucket_url,
+                headers={**storage_hdrs, "Content-Type": "application/json"},
+                json={"id": bucket_name, "name": bucket_name, "public": True, "file_size_limit": 52428800},
+                timeout=20,
+                verify=False,
+            )
+
+        def _serialize_val(v):
+            if v is None:
+                return ""
+            if isinstance(v, Decimal):
+                f = float(v)
+                return int(f) if f.is_integer() else round(f, 4)
+            if isinstance(v, (datetime.datetime, datetime.date)):
+                if isinstance(v, datetime.datetime):
+                    if v.hour == 0 and v.minute == 0 and v.second == 0:
+                        return v.strftime("%Y-%m-%d")
+                    return v.strftime("%Y-%m-%d %H:%M:%S")
+                return v.strftime("%Y-%m-%d")
+            if isinstance(v, float):
+                return int(v) if v.is_integer() else round(v, 4)
+            if isinstance(v, (int, bool)):
+                return v
+            return str(v).strip()
+
+        def _upload_rpp_json(fname, obj):
+            raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            u_url = f"{SUPABASE_URL}/storage/v1/object/{bucket_name}/{fname}"
+            u_hdrs = {
+                **storage_hdrs,
+                "Content-Type": "application/json",
+                "x-upsert": "true",
+                "cache-control": "60",
+            }
+            for attempt in range(3):
+                try:
+                    ru = SUPA_HTTP.post(u_url, headers=u_hdrs, data=raw, timeout=90, verify=False)
+                    if ru.status_code in (200, 201):
+                        return True
+                    print(f"[RPP ESTOQUE] Upload '{fname}' tentativa {attempt+1} falhou: HTTP {ru.status_code} {ru.text[:160]}")
+                except Exception as ue:
+                    print(f"[RPP ESTOQUE] Erro upload '{fname}' tentativa {attempt+1}: {ue}")
+                time.sleep(1.2)
+            return False
+
+        chunk_size = 15000
+        chunk_files = []
+        total_rows = len(rows)
+        if total_rows == 0:
+            if _upload_rpp_json("chunk_0.json", {"rows": []}):
+                chunk_files.append("chunk_0.json")
+        else:
+            for ci, start in enumerate(range(0, total_rows, chunk_size)):
+                end = min(start + chunk_size, total_rows)
+                chunk_rows = [[_serialize_val(cell) for cell in r] for r in rows[start:end]]
+                fname = f"chunk_{ci}.json"
+                if _upload_rpp_json(fname, {"rows": chunk_rows}):
+                    chunk_files.append(fname)
+                    print(f"[RPP ESTOQUE] Chunk {ci + 1} enviado ({len(chunk_rows):,} linhas) -> {fname}")
+
+        manifest = {
+            "updated_at": datetime.datetime.now().isoformat(),
+            "total_rows": total_rows,
+            "columns": cols,
+            "files": chunk_files,
+            "sql_source": sql_source,
+        }
+        if _upload_rpp_json("manifest.json", manifest):
+            print(f"[RPP ESTOQUE] Manifest atualizado ({total_rows:,} linhas, {len(cols)} colunas, {len(chunk_files)} arquivo(s))!")
+    except Exception as e:
+        print("[ERRO RPP ESTOQUE STORAGE]", e)
 
     elapsed = round(time.time() - t0, 1)
     msg_sucesso = f"Estoque atualizado com sucesso! {len(rows):,} registros processados em {elapsed}s."

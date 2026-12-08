@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { Boxes, PackageCheck, RotateCcw, Warehouse, Hammer, Clock } from 'lucide-react'
+import { RppEstoqueSubpage } from './RppEstoqueSubpage'
 
 type RppSubPage = 'picking_preventivo' | 'picking_reverso' | 'estoque'
 
@@ -104,36 +105,40 @@ export const RppTab: React.FC = () => {
         </span>
       </div>
 
-      {/* CONTEÚDO DA SUBPÁGINA (EM CONSTRUÇÃO) */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-8 sm:p-12 shadow-2xs flex flex-col items-center justify-center text-center space-y-5 min-h-[440px]">
-        <div className="relative">
-          <div
-            className={`w-20 h-20 rounded-2xl bg-gradient-to-br ${current.accentBg} border ${current.accentBorder} flex items-center justify-center ${current.accentText} shadow-inner`}
-          >
-            {current.heroIcon}
+      {/* CONTEÚDO DA SUBPÁGINA */}
+      {subPage === 'estoque' ? (
+        <RppEstoqueSubpage />
+      ) : (
+        <div className="bg-white rounded-2xl border border-slate-200 p-8 sm:p-12 shadow-2xs flex flex-col items-center justify-center text-center space-y-5 min-h-[440px]">
+          <div className="relative">
+            <div
+              className={`w-20 h-20 rounded-2xl bg-gradient-to-br ${current.accentBg} border ${current.accentBorder} flex items-center justify-center ${current.accentText} shadow-inner`}
+            >
+              {current.heroIcon}
+            </div>
+            <span className="absolute -bottom-2 -right-2 w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-md border-2 border-white">
+              <Hammer size={15} />
+            </span>
           </div>
-          <span className="absolute -bottom-2 -right-2 w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-md border-2 border-white">
-            <Hammer size={15} />
-          </span>
-        </div>
 
-        <div className="space-y-2 max-w-md">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-bold uppercase tracking-wide">
-            <Clock size={12} />
-            Em Construção
+          <div className="space-y-2 max-w-md">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-bold uppercase tracking-wide">
+              <Clock size={12} />
+              Em Construção
+            </div>
+            <h2 className="text-xl font-black text-slate-900 tracking-tight">
+              R.P.P — {current.label}
+            </h2>
+            <p className="text-sm text-slate-500 leading-relaxed">
+              {current.shortDescription}
+            </p>
           </div>
-          <h2 className="text-xl font-black text-slate-900 tracking-tight">
-            R.P.P — {current.label}
-          </h2>
-          <p className="text-sm text-slate-500 leading-relaxed">
-            {current.shortDescription}
-          </p>
-        </div>
 
-        <div className="pt-2 text-xs text-slate-400 bg-slate-50 border border-slate-200/80 rounded-xl px-4 py-2.5 max-w-md">
-          Estrutura pronta para receber a fonte de dados, filtros e indicadores de <strong className="text-slate-600">{current.label}</strong>.
+          <div className="pt-2 text-xs text-slate-400 bg-slate-50 border border-slate-200/80 rounded-xl px-4 py-2.5 max-w-md">
+            Estrutura pronta para receber a fonte de dados, filtros e indicadores de <strong className="text-slate-600">{current.label}</strong>.
+          </div>
         </div>
-      </div>
+      )}
     </div>
   )
 }
