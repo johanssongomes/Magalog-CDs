@@ -29,6 +29,7 @@ import {
   ArrowDown,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   X,
   Package,
   RefreshCw,
@@ -139,17 +140,85 @@ function getPrazoCardStyle(faixa: string, isSelected: boolean): { headerBg: stri
 }
 
 type SortKey =
-  | 'calc_status_op'
-  | 'calc_modalidade'
-  | 'calc_linha'
-  | 'calc_codmodal'
-  | 'preventrega'
-  | 'numlote'
-  | 'calc_ped'
   | 'item'
+  | 'modal'
+  | 'linha'
   | 'descricao'
-  | 'calc_qtd'
-  | 'est_qnts'
+  | 'pedidosCount'
+  | 'qtdCarteira'
+  | 'estQnts'
+  | 'enderecosCount'
+  | 'nivel'
+  | 'falta'
+
+interface EstoqueBin {
+  end3: string
+  end2: string
+  qnts: number
+  areaErp: string
+  nivel: string
+  tipoEnd: string
+}
+
+interface AddressAllocation {
+  ordem: number
+  end3: string
+  qntsAntes: number
+  qntsSaida: number
+  qntsSobra: number
+  zeraEndereco: boolean
+  areaErp: string
+  nivel: string
+  tipoEnd: string
+}
+
+interface GroupedItemRow {
+  itemKey: string
+  itemCode: string
+  modals: string[]
+  modalLabel: string
+  linha: string
+  descricao: string
+  pedidosCount: number
+  qtdCarteira: number
+  estQnts: number
+  allocations: AddressAllocation[]
+  niveis: string[]
+  nivelLabel: string
+  falta: number
+  orders: EnrichedCarteiraRow[]
+}
+
+function allocateAddressesSmallestFirst(
+  demandQty: number,
+  bins: EstoqueBin[]
+): { allocations: AddressAllocation[]; falta: number } {
+  const allocations: AddressAllocation[] = []
+  let remaining = Math.max(0, demandQty)
+  let ordem = 1
+
+  for (const bin of bins) {
+    if (remaining <= 0) break
+    if (bin.qnts <= 0) continue
+    const take = Math.min(bin.qnts, remaining)
+    const sobra = bin.qnts - take
+    allocations.push({
+      ordem,
+      end3: bin.end3,
+      qntsAntes: bin.qnts,
+      qntsSaida: take,
+      qntsSobra: sobra,
+      zeraEndereco: sobra === 0,
+      areaErp: bin.areaErp,
+      nivel: bin.nivel,
+      tipoEnd: bin.tipoEnd,
+    })
+    remaining -= take
+    ordem += 1
+  }
+
+  return { allocations, falta: Math.max(0, remaining) }
+}
 
 export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpageProps> = ({
   rows,
@@ -171,15 +240,17 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
   const [filterPrazo, setFilterPrazo] = useState<string[]>([])
   const [filterCodModal, setFilterCodModal] = useState<string[]>([])
 
-  // Ordenação, paginação e feedback de cópia
-  const [sortKey, setSortKey] = useState<SortKey>('preventrega')
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc')
+  // Ordenação, paginação, expansão e feedback de cópia
+  const [sortKey, setSortKey] = useState<SortKey>('qtdCarteira')
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(100)
+  const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>({})
   const [copyToast, setCopyToast] = useState<string | null>(null)
 
-  // Cruzamento com Estoque (soma de QNTS por item, desconsiderando END2: T99, B19, D00, Q00)
+  // Cruzamento com Estoque (soma de QNTS + endereços ordenados da menor para a maior QNTS, desconsiderando T99, B19, D00, Q00)
   const [estoqueQntsMap, setEstoqueQntsMap] = useState<Map<string, number>>(() => new Map())
+  const [estoqueBinsMap, setEstoqueBinsMap] = useState<Map<string, EstoqueBin[]>>(() => new Map())
   const [loadingEstoque, setLoadingEstoque] = useState(true)
   const [estoqueLoaded, setEstoqueLoaded] = useState(false)
 
@@ -196,14 +267,18 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
         const iEnd2 = colsUpper.indexOf('END2')
         const iEnd3 = colsUpper.indexOf('END3')
         const iQnts = colsUpper.indexOf('QNTS')
+        const iAreaErp = colsUpper.indexOf('DS_AREA_ERP')
+        const iNivel = colsUpper.indexOf('NIVEL')
+        const iTipoEnd = colsUpper.indexOf('TIPO_DE_END')
 
         const sumMap = new Map<string, number>()
+        const itemEndMap = new Map<string, Map<string, EstoqueBin>>()
+
         if (iQnts >= 0 && (iCodGemco >= 0 || iCodigo >= 0)) {
           for (let i = 0; i < snap.rows.length; i++) {
             const r = snap.rows[i]
-            const end2 = String(
-              (iEnd2 >= 0 ? r[iEnd2] : '') || (iEnd3 >= 0 ? String(r[iEnd3] ?? '').slice(0, 3) : '')
-            )
+            const end3 = iEnd3 >= 0 ? String(r[iEnd3] ?? '').trim().toUpperCase() : ''
+            const end2 = String((iEnd2 >= 0 ? r[iEnd2] : '') || end3.slice(0, 3))
               .trim()
               .toUpperCase()
             if (EXCLUDED_ESTOQUE_END2.has(end2)) continue
@@ -216,10 +291,43 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
               (iCodGemco >= 0 ? r[iCodGemco] : '') || (iCodigo >= 0 ? r[iCodigo] : '')
             )
             if (!key) continue
+
             sumMap.set(key, (sumMap.get(key) || 0) + q)
+
+            if (end3) {
+              let addrMap = itemEndMap.get(key)
+              if (!addrMap) {
+                addrMap = new Map()
+                itemEndMap.set(key, addrMap)
+              }
+              const existing = addrMap.get(end3)
+              if (existing) {
+                existing.qnts += q
+              } else {
+                addrMap.set(end3, {
+                  end3,
+                  end2,
+                  qnts: q,
+                  areaErp: iAreaErp >= 0 ? String(r[iAreaErp] ?? '').trim() : '',
+                  nivel: iNivel >= 0 ? String(r[iNivel] ?? '').trim() : '',
+                  tipoEnd: iTipoEnd >= 0 ? String(r[iTipoEnd] ?? '').trim() : '',
+                })
+              }
+            }
           }
         }
+
+        const binsMap = new Map<string, EstoqueBin[]>()
+        itemEndMap.forEach((addrMap, itemKey) => {
+          const sortedBins = Array.from(addrMap.values()).sort((a, b) => {
+            if (a.qnts !== b.qnts) return a.qnts - b.qnts
+            return a.end3.localeCompare(b.end3)
+          })
+          binsMap.set(itemKey, sortedBins)
+        })
+
         setEstoqueQntsMap(sumMap)
+        setEstoqueBinsMap(binsMap)
         setEstoqueLoaded(snap.rows.length > 0)
       } catch {
         if (!cancelled) setEstoqueLoaded(false)
@@ -232,12 +340,6 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
       cancelled = true
     }
   }, [])
-
-  const getEstoqueQnts = (item?: string | number | null): number => {
-    const key = normalizeItemKey(item)
-    if (!key) return 0
-    return estoqueQntsMap.get(key) || 0
-  }
 
   const toggleItem = (setter: React.Dispatch<React.SetStateAction<string[]>>, val: string) => {
     setter(prev => (prev.includes(val) ? prev.filter(x => x !== val) : [...prev, val]))
@@ -368,28 +470,88 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
     return prePrazoRows.filter(r => filterPrazo.includes(r.calc_prazo || 'D+'))
   }, [prePrazoRows, filterPrazo])
 
-  // Ordenação
-  const sortedRows = useMemo(() => {
-    const dir = sortDir === 'asc' ? 1 : -1
-    return [...filteredRows].sort((a, b) => {
-      if (sortKey === 'calc_qtd') {
-        return ((a.calc_qtd || 0) - (b.calc_qtd || 0)) * dir
+  // Agrupamento por ITEM + Alocação sequencial de endereços (menor QNTS -> maior QNTS)
+  const groupedItems = useMemo<GroupedItemRow[]>(() => {
+    const map = new Map<
+      string,
+      {
+        itemKey: string
+        itemCode: string
+        modalSet: Set<string>
+        linha: string
+        descricao: string
+        pedSet: Set<string>
+        qtdCarteira: number
+        orders: EnrichedCarteiraRow[]
       }
-      if (sortKey === 'est_qnts') {
-        const ea = estoqueQntsMap.get(normalizeItemKey(a.item)) || 0
-        const eb = estoqueQntsMap.get(normalizeItemKey(b.item)) || 0
-        return (ea - eb) * dir
+    >()
+
+    for (const r of filteredRows) {
+      const rawItem = String(r.item || '').trim()
+      const key = normalizeItemKey(rawItem) || rawItem || 'SEM_ITEM'
+      let g = map.get(key)
+      if (!g) {
+        g = {
+          itemKey: key,
+          itemCode: rawItem || '-',
+          modalSet: new Set(),
+          linha: r.calc_linha || '-',
+          descricao: r.descricao || '-',
+          pedSet: new Set(),
+          qtdCarteira: 0,
+          orders: [],
+        }
+        map.set(key, g)
       }
-      if (sortKey === 'preventrega') {
-        const da = String(a.preventrega || a.data_entrega_prevista || a.prazo_entrega || '')
-        const db = String(b.preventrega || b.data_entrega_prevista || b.prazo_entrega || '')
-        return da.localeCompare(db) * dir
-      }
-      const va = String(a[sortKey] ?? '')
-      const vb = String(b[sortKey] ?? '')
-      return va.localeCompare(vb, 'pt-BR') * dir
+      if (r.calc_modalidade) g.modalSet.add(r.calc_modalidade)
+      if (r.calc_ped) g.pedSet.add(r.calc_ped)
+      g.qtdCarteira += r.calc_qtd || 0
+      g.orders.push(r)
+    }
+
+    const result: GroupedItemRow[] = []
+    map.forEach(g => {
+      const estQnts = estoqueQntsMap.get(g.itemKey) || 0
+      const bins = estoqueBinsMap.get(g.itemKey) || []
+      const { allocations, falta } = allocateAddressesSmallestFirst(g.qtdCarteira, bins)
+      const modals = Array.from(g.modalSet).sort((a, b) => a.localeCompare(b, 'pt-BR'))
+      const niveis = Array.from(new Set(allocations.map(a => a.nivel).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'pt-BR'))
+      result.push({
+        itemKey: g.itemKey,
+        itemCode: g.itemCode,
+        modals,
+        modalLabel: modals.join(', ') || '-',
+        linha: g.linha,
+        descricao: g.descricao,
+        pedidosCount: g.pedSet.size,
+        qtdCarteira: g.qtdCarteira,
+        estQnts,
+        allocations,
+        niveis,
+        nivelLabel: niveis.join(' / ') || '-',
+        falta,
+        orders: g.orders,
+      })
     })
-  }, [filteredRows, sortKey, sortDir, estoqueQntsMap])
+    return result
+  }, [filteredRows, estoqueQntsMap, estoqueBinsMap])
+
+  // Ordenação dos itens agrupados
+  const sortedItems = useMemo(() => {
+    const dir = sortDir === 'asc' ? 1 : -1
+    return [...groupedItems].sort((a, b) => {
+      if (sortKey === 'qtdCarteira') return (a.qtdCarteira - b.qtdCarteira) * dir
+      if (sortKey === 'estQnts') return (a.estQnts - b.estQnts) * dir
+      if (sortKey === 'pedidosCount') return (a.pedidosCount - b.pedidosCount) * dir
+      if (sortKey === 'enderecosCount') return (a.allocations.length - b.allocations.length) * dir
+      if (sortKey === 'nivel') return a.nivelLabel.localeCompare(b.nivelLabel, 'pt-BR') * dir
+      if (sortKey === 'falta') return (a.falta - b.falta) * dir
+      if (sortKey === 'item') return a.itemCode.localeCompare(b.itemCode, 'pt-BR') * dir
+      if (sortKey === 'modal') return a.modalLabel.localeCompare(b.modalLabel, 'pt-BR') * dir
+      if (sortKey === 'linha') return a.linha.localeCompare(b.linha, 'pt-BR') * dir
+      return a.descricao.localeCompare(b.descricao, 'pt-BR') * dir
+    })
+  }, [groupedItems, sortKey, sortDir])
 
   useEffect(() => {
     setPage(1)
@@ -410,18 +572,22 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
     pageSize,
   ])
 
-  const totalPages = Math.max(1, Math.ceil(sortedRows.length / pageSize))
+  const totalPages = Math.max(1, Math.ceil(sortedItems.length / pageSize))
   const safePage = Math.min(page, totalPages)
-  const pageRows = useMemo(() => {
+  const pageItems = useMemo(() => {
     const start = (safePage - 1) * pageSize
-    return sortedRows.slice(start, start + pageSize)
-  }, [sortedRows, safePage, pageSize])
+    return sortedItems.slice(start, start + pageSize)
+  }, [sortedItems, safePage, pageSize])
+
+  const toggleExpandItem = (itemKey: string) => {
+    setExpandedItems(prev => ({ ...prev, [itemKey]: !prev[itemKey] }))
+  }
 
   const handleSort = (key: SortKey) => {
     if (sortKey === key) setSortDir(d => (d === 'asc' ? 'desc' : 'asc'))
     else {
       setSortKey(key)
-      setSortDir('asc')
+      setSortDir(key === 'qtdCarteira' || key === 'estQnts' || key === 'falta' || key === 'pedidosCount' ? 'desc' : 'asc')
     }
   }
 
@@ -469,62 +635,130 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
     })
   }
 
-  const handleCopyAllPedidos = () => {
-    const uniquePeds = Array.from(new Set(sortedRows.map(r => r.calc_ped).filter(Boolean)))
-    if (uniquePeds.length === 0) return
-    copyText(uniquePeds.join('\n'), `${uniquePeds.length} pedido(s)`)
-  }
-
   const handleExportExcel = () => {
-    if (sortedRows.length === 0) return
-    const data = sortedRows.map(r => ({
-      STATUS: r.calc_status_op || '-',
-      MODAL: r.calc_modalidade || '-',
-      LINHA: r.calc_linha || '-',
-      COD: r.calc_codmodal || '-',
-      'PREV. ENT.': formatDateBRShort(r.preventrega || r.data_entrega_prevista || r.prazo_entrega || r.dtpedido),
-      PRAZO: r.calc_prazo || '-',
-      LOTE: r.numlote || '-',
-      PEDIDO: r.calc_ped || '-',
-      ITEM: r.item || '-',
-      DESCRIÇÃO: r.descricao || '-',
-      QTD: r.calc_qtd || 0,
-      'EST. QNTS': getEstoqueQnts(r.item),
+    if (sortedItems.length === 0) return
+    const resumoSheet = sortedItems.map(g => ({
+      ITEM: g.itemCode,
+      MODAL: g.modalLabel,
+      LINHA: g.linha,
+      DESCRIÇÃO: g.descricao,
+      PEDIDOS: g.pedidosCount,
+      'QTD CARTEIRA': g.qtdCarteira,
+      'EST. QNTS': g.estQnts,
+      'QTD ENDEREÇOS': g.allocations.length,
+      'ENDEREÇOS DE SAÍDA': g.allocations
+        .map(a => `${a.end3} [${a.nivel || '-'}] (sai ${a.qntsSaida}/${a.qntsAntes}${a.zeraEndereco ? ' - ZERA' : ''})`)
+        .join(' | '),
+      'NÍVEL': g.nivelLabel,
+      FALTA: g.falta,
     }))
-    const ws = XLSX.utils.json_to_sheet(data)
+
+    const detalheEnderecos: any[] = []
+    for (const g of sortedItems) {
+      if (g.allocations.length === 0) {
+        detalheEnderecos.push({
+          ITEM: g.itemCode,
+          MODAL: g.modalLabel,
+          LINHA: g.linha,
+          DESCRIÇÃO: g.descricao,
+          'QTD CARTEIRA': g.qtdCarteira,
+          'EST. QNTS': g.estQnts,
+          ORDEM: '-',
+          'ENDEREÇO (END3)': 'SEM ESTOQUE VÁLIDO',
+          'ÁREA ERP': '-',
+          NÍVEL: '-',
+          'SALDO ATUAL': 0,
+          'QTD A SAIR': 0,
+          'SALDO RESTANTE': 0,
+          'STATUS ENDEREÇO': 'SEM SALDO',
+          'FALTA ITEM': g.falta,
+        })
+      } else {
+        for (const a of g.allocations) {
+          detalheEnderecos.push({
+            ITEM: g.itemCode,
+            MODAL: g.modalLabel,
+            LINHA: g.linha,
+            DESCRIÇÃO: g.descricao,
+            'QTD CARTEIRA': g.qtdCarteira,
+            'EST. QNTS': g.estQnts,
+            ORDEM: a.ordem,
+            'ENDEREÇO (END3)': a.end3,
+            'ÁREA ERP': a.areaErp || '-',
+            NÍVEL: a.nivel || '-',
+            'SALDO ATUAL': a.qntsAntes,
+            'QTD A SAIR': a.qntsSaida,
+            'SALDO RESTANTE': a.qntsSobra,
+            'STATUS ENDEREÇO': a.zeraEndereco ? 'ZERA ENDEREÇO' : 'PARCIAL',
+            'FALTA ITEM': g.falta,
+          })
+        }
+      }
+    }
+
     const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, ws, 'PickingPreventivo')
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(resumoSheet), 'Resumo por Item')
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detalheEnderecos), 'Saida por Endereco')
     const stamp = new Date().toISOString().slice(0, 16).replace(/[^0-9]/g, '')
     XLSX.writeFile(wb, `RPP_Picking_Preventivo_${stamp}.xlsx`)
   }
 
   const handleExportCsv = () => {
-    if (sortedRows.length === 0) return
-    const header = ['STATUS', 'MODAL', 'LINHA', 'COD', 'PREV. ENT.', 'PRAZO', 'LOTE', 'PEDIDO', 'ITEM', 'DESCRIÇÃO', 'QTD', 'EST. QNTS']
+    if (sortedItems.length === 0) return
+    const header = [
+      'ITEM',
+      'MODAL',
+      'LINHA',
+      'DESCRIÇÃO',
+      'QTD CARTEIRA',
+      'EST. QNTS',
+      'ORDEM',
+      'ENDEREÇO (END3)',
+      'ÁREA ERP',
+      'NÍVEL',
+      'SALDO ATUAL',
+      'QTD A SAIR',
+      'SALDO RESTANTE',
+      'STATUS ENDEREÇO',
+      'FALTA ITEM',
+    ]
     const esc = (v: any) => {
       const s = String(v ?? '')
       return s.includes(';') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g, '""')}"` : s
     }
     const lines = [header.join(';')]
-    for (const r of sortedRows) {
-      lines.push(
-        [
-          r.calc_status_op || '-',
-          r.calc_modalidade || '-',
-          r.calc_linha || '-',
-          r.calc_codmodal || '-',
-          formatDateBRShort(r.preventrega || r.data_entrega_prevista || r.prazo_entrega || r.dtpedido),
-          r.calc_prazo || '-',
-          r.numlote || '-',
-          r.calc_ped || '-',
-          r.item || '-',
-          r.descricao || '-',
-          r.calc_qtd || 0,
-          getEstoqueQnts(r.item),
-        ]
-          .map(esc)
-          .join(';')
-      )
+    for (const g of sortedItems) {
+      if (g.allocations.length === 0) {
+        lines.push(
+          [g.itemCode, g.modalLabel, g.linha, g.descricao, g.qtdCarteira, g.estQnts, '-', 'SEM ESTOQUE VÁLIDO', '-', '-', 0, 0, 0, 'SEM SALDO', g.falta]
+            .map(esc)
+            .join(';')
+        )
+      } else {
+        for (const a of g.allocations) {
+          lines.push(
+            [
+              g.itemCode,
+              g.modalLabel,
+              g.linha,
+              g.descricao,
+              g.qtdCarteira,
+              g.estQnts,
+              a.ordem,
+              a.end3,
+              a.areaErp || '-',
+              a.nivel || '-',
+              a.qntsAntes,
+              a.qntsSaida,
+              a.qntsSobra,
+              a.zeraEndereco ? 'ZERA ENDEREÇO' : 'PARCIAL',
+              g.falta,
+            ]
+              .map(esc)
+              .join(';')
+          )
+        }
+      }
     }
     const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
@@ -952,7 +1186,7 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
           <button
             type="button"
             onClick={handleExportExcel}
-            disabled={sortedRows.length === 0}
+            disabled={sortedItems.length === 0}
             className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
             <FileSpreadsheet size={13} /> Excel
@@ -960,7 +1194,7 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
           <button
             type="button"
             onClick={handleExportCsv}
-            disabled={sortedRows.length === 0}
+            disabled={sortedItems.length === 0}
             className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
             <Download size={13} /> CSV
@@ -1131,14 +1365,14 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
         )}
       </div>
 
-      {/* 5. TABELA DETALHADA DA CARTEIRA (COMPACTA + EST. QNTS) */}
+      {/* 5. TABELA AGRUPADA POR ITEM + ALOCAÇÃO DE ENDEREÇOS (MENOR QTD -> MAIOR QTD) */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden w-fit max-w-full">
         <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-4 flex-wrap text-xs">
           <div className="font-bold text-slate-700 flex items-center gap-2 flex-wrap">
             <Package size={14} className="text-blue-600" />
-            <span>{sortedRows.length.toLocaleString('pt-BR')} linha(s) na carteira</span>
+            <span>{sortedItems.length.toLocaleString('pt-BR')} item(ns) agrupados</span>
             <span className="text-slate-400 font-normal">
-              • {prazoStats.total.ped.toLocaleString('pt-BR')} pedidos únicos
+              • {filteredRows.length.toLocaleString('pt-BR')} linha(s) / {prazoStats.total.ped.toLocaleString('pt-BR')} pedidos
             </span>
             {loadingEstoque ? (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 text-[10px] font-bold">
@@ -1146,7 +1380,7 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
               </span>
             ) : estoqueLoaded ? (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
-                Estoque cruzado ({estoqueQntsMap.size.toLocaleString('pt-BR')} itens • excl. T99/B19/D00/Q00)
+                Estoque cruzado ({estoqueQntsMap.size.toLocaleString('pt-BR')} itens • menor QNTS primeiro • excl. T99/B19/D00/Q00)
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold">
@@ -1156,7 +1390,8 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="text-slate-500">Linhas/página:</span>
+            <span className="text-[11px] text-slate-400 hidden sm:inline">Clique no item para ver endereços e pedidos</span>
+            <span className="text-slate-500">Itens/página:</span>
             <select
               value={pageSize}
               onChange={e => setPageSize(Number(e.target.value))}
@@ -1172,159 +1407,373 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
 
         {loading && rows.length === 0 ? (
           <div className="py-16 text-center text-xs text-slate-400">Carregando carteira PCP...</div>
-        ) : sortedRows.length === 0 ? (
+        ) : sortedItems.length === 0 ? (
           <div className="py-16 text-center text-xs text-slate-500">
             Nenhum item encontrado com os filtros selecionados.
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
+            <div className="overflow-x-auto max-h-[620px] overflow-y-auto">
               <table className="w-fit table-fixed text-[11px] border-collapse">
                 <colgroup>
-                  <col className="w-[104px]" />
-                  <col className="w-[100px]" />
-                  <col className="w-[195px]" />
-                  <col className="w-[56px]" />
-                  <col className="w-[132px]" />
+                  <col className="w-[106px]" />
+                  <col className="w-[116px]" />
+                  <col className="w-[180px]" />
+                  <col className="w-[265px]" />
+                  <col className="w-[74px]" />
                   <col className="w-[82px]" />
-                  <col className="w-[112px]" />
-                  <col className="w-[84px]" />
-                  <col className="w-[300px]" />
-                  <col className="w-[68px]" />
-                  <col className="w-[92px]" />
+                  <col className="w-[86px]" />
+                  <col className="w-[330px]" />
+                  <col className="w-[104px]" />
+                  <col className="w-[70px]" />
                 </colgroup>
                 <thead className="sticky top-0 z-10 bg-[#0b2545] text-white text-[10px] uppercase">
                   <tr>
-                    <th onClick={() => handleSort('calc_status_op')} className="px-2.5 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
-                      <span className="inline-flex items-center gap-1">STATUS {renderSortIcon('calc_status_op')}</span>
-                    </th>
-                    <th onClick={() => handleSort('calc_modalidade')} className="px-2.5 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
-                      <span className="inline-flex items-center gap-1">MODAL {renderSortIcon('calc_modalidade')}</span>
-                    </th>
-                    <th onClick={() => handleSort('calc_linha')} className="px-2.5 py-2.5 text-left font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
-                      <span className="inline-flex items-center gap-1">LINHA {renderSortIcon('calc_linha')}</span>
-                    </th>
-                    <th onClick={() => handleSort('calc_codmodal')} className="px-2 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
-                      <span className="inline-flex items-center gap-1">COD {renderSortIcon('calc_codmodal')}</span>
-                    </th>
-                    <th onClick={() => handleSort('preventrega')} className="px-2.5 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
-                      <span className="inline-flex items-center gap-1">PREV. ENT. {renderSortIcon('preventrega')}</span>
-                    </th>
-                    <th onClick={() => handleSort('numlote')} className="px-2 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
-                      <span className="inline-flex items-center gap-1">LOTE {renderSortIcon('numlote')}</span>
-                    </th>
-                    <th className="px-2.5 py-2.5 text-center font-bold whitespace-nowrap border-r border-white/10">
-                      <span className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleSort('calc_ped')}
-                          className="inline-flex items-center gap-1 cursor-pointer hover:text-cyan-300"
-                        >
-                          PEDIDO {renderSortIcon('calc_ped')}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleCopyAllPedidos}
-                          title="Copiar todos os pedidos filtrados"
-                          className="p-0.5 rounded bg-white/15 hover:bg-white/25 text-white cursor-pointer"
-                        >
-                          <Copy size={11} />
-                        </button>
-                      </span>
-                    </th>
-                    <th onClick={() => handleSort('item')} className="px-2.5 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
+                    <th onClick={() => handleSort('item')} className="px-2.5 py-2.5 text-left font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
                       <span className="inline-flex items-center gap-1">ITEM {renderSortIcon('item')}</span>
                     </th>
-                    <th onClick={() => handleSort('descricao')} className="px-3 py-2.5 text-left font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
+                    <th onClick={() => handleSort('modal')} className="px-2.5 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
+                      <span className="inline-flex items-center gap-1">MODAL {renderSortIcon('modal')}</span>
+                    </th>
+                    <th onClick={() => handleSort('linha')} className="px-2.5 py-2.5 text-left font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
+                      <span className="inline-flex items-center gap-1">LINHA {renderSortIcon('linha')}</span>
+                    </th>
+                    <th onClick={() => handleSort('descricao')} className="px-2.5 py-2.5 text-left font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
                       <span className="inline-flex items-center gap-1">DESCRIÇÃO {renderSortIcon('descricao')}</span>
                     </th>
-                    <th onClick={() => handleSort('calc_qtd')} className="px-2.5 py-2.5 text-right font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
-                      <span className="inline-flex items-center gap-1">QTD {renderSortIcon('calc_qtd')}</span>
+                    <th onClick={() => handleSort('pedidosCount')} className="px-2 py-2.5 text-right font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
+                      <span className="inline-flex items-center gap-1">PEDIDOS {renderSortIcon('pedidosCount')}</span>
+                    </th>
+                    <th onClick={() => handleSort('qtdCarteira')} className="px-2.5 py-2.5 text-right font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
+                      <span className="inline-flex items-center gap-1">QTD CART. {renderSortIcon('qtdCarteira')}</span>
                     </th>
                     <th
-                      onClick={() => handleSort('est_qnts')}
+                      onClick={() => handleSort('estQnts')}
                       title="Soma de QNTS no Estoque (desconsiderando T99, B19, D00 e Q00)"
-                      className="px-2.5 py-2.5 text-right font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] bg-[#0f3460]"
+                      className="px-2.5 py-2.5 text-right font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10 bg-[#0f3460]"
                     >
-                      <span className="inline-flex items-center gap-1">EST. QNTS {renderSortIcon('est_qnts')}</span>
+                      <span className="inline-flex items-center gap-1">EST. QNTS {renderSortIcon('estQnts')}</span>
+                    </th>
+                    <th
+                      onClick={() => handleSort('enderecosCount')}
+                      title="Endereços alocados da menor para a maior quantidade em estoque"
+                      className="px-2.5 py-2.5 text-left font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10 bg-[#0f3460]"
+                    >
+                      <span className="inline-flex items-center gap-1">ENDEREÇO DE SAÍDA {renderSortIcon('enderecosCount')}</span>
+                    </th>
+                    <th
+                      onClick={() => handleSort('nivel')}
+                      title="Nível do endereço de saída no Estoque (BAIXO / ALTO)"
+                      className="px-2.5 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10 bg-[#0f3460]"
+                    >
+                      <span className="inline-flex items-center gap-1">NÍVEL {renderSortIcon('nivel')}</span>
+                    </th>
+                    <th onClick={() => handleSort('falta')} className="px-2.5 py-2.5 text-right font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] bg-[#0f3460]">
+                      <span className="inline-flex items-center gap-1">FALTA {renderSortIcon('falta')}</span>
                     </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {pageRows.map((r, idx) => {
-                    const isProcesso = r.calc_status_op === 'EM PROCESSO'
-                    const dtPrev = formatDateBRShort(r.preventrega || r.data_entrega_prevista || r.prazo_entrega || r.dtpedido)
-                    const estQnts = getEstoqueQnts(r.item)
+                  {pageItems.map(g => {
+                    const isExpanded = !!expandedItems[g.itemKey]
                     const estColorClass = !estoqueLoaded
                       ? 'text-slate-400'
-                      : estQnts <= 0
+                      : g.estQnts <= 0
                       ? 'text-rose-600'
-                      : estQnts >= (r.calc_qtd || 0)
+                      : g.estQnts >= g.qtdCarteira
                       ? 'text-emerald-700'
                       : 'text-amber-700'
+
                     return (
-                      <tr key={`${r.calc_ped}-${r.item}-${idx}`} className="hover:bg-blue-50/40">
-                        <td className="px-2.5 py-2 text-center whitespace-nowrap border-r border-slate-100">
-                          <span
-                            className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-black border ${
-                              isProcesso
-                                ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                : 'bg-blue-50 text-blue-700 border-blue-200'
-                            }`}
-                          >
-                            {r.calc_status_op || '-'}
-                          </span>
-                        </td>
-                        <td className="px-2.5 py-2 text-center whitespace-nowrap border-r border-slate-100">
-                          <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold">
-                            {r.calc_modalidade || '-'}
-                          </span>
-                        </td>
-                        <td className="px-2.5 py-2 text-slate-700 font-medium truncate border-r border-slate-100" title={r.calc_linha || ''}>
-                          {r.calc_linha || '-'}
-                        </td>
-                        <td className="px-2 py-2 text-center font-mono font-bold text-slate-800 whitespace-nowrap border-r border-slate-100">
-                          {r.calc_codmodal || '-'}
-                        </td>
-                        <td className="px-2.5 py-2 text-center whitespace-nowrap border-r border-slate-100">
-                          <span className="font-mono text-slate-700 mr-1.5">{dtPrev}</span>
-                          <span className={`inline-block px-1.5 py-0.5 rounded border text-[10px] font-bold ${getPrazoBadgeClass(r.calc_prazo)}`}>
-                            {r.calc_prazo || '-'}
-                          </span>
-                        </td>
-                        <td className="px-2 py-2 text-center font-mono text-slate-600 whitespace-nowrap border-r border-slate-100">
-                          {r.numlote !== undefined && r.numlote !== null && String(r.numlote).trim() !== '' ? String(r.numlote) : '-'}
-                        </td>
-                        <td className="px-2.5 py-2 text-center font-mono font-bold text-slate-900 whitespace-nowrap border-r border-slate-100">
-                          <button
-                            type="button"
-                            onClick={() => copyText(r.calc_ped, `Pedido ${r.calc_ped}`)}
-                            className="hover:text-blue-600 cursor-pointer"
-                            title="Clique para copiar pedido"
-                          >
-                            {r.calc_ped || '-'}
-                          </button>
-                        </td>
-                        <td className="px-2.5 py-2 text-center font-mono font-bold text-blue-600 whitespace-nowrap border-r border-slate-100">
-                          <button
-                            type="button"
-                            onClick={() => copyText(String(r.item || ''), `Item ${r.item}`)}
-                            className="hover:underline cursor-pointer"
-                            title="Clique para copiar código do item"
-                          >
-                            {r.item || '-'}
-                          </button>
-                        </td>
-                        <td className="px-3 py-2 text-slate-700 font-medium truncate border-r border-slate-100" title={r.descricao || ''}>
-                          {r.descricao || '-'}
-                        </td>
-                        <td className="px-2.5 py-2 text-right font-mono font-black text-slate-900 whitespace-nowrap border-r border-slate-100">
-                          {(r.calc_qtd || 0).toLocaleString('pt-BR')}
-                        </td>
-                        <td className={`px-2.5 py-2 text-right font-mono font-black whitespace-nowrap bg-emerald-50/25 ${estColorClass}`}>
-                          {estoqueLoaded ? estQnts.toLocaleString('pt-BR') : '-'}
-                        </td>
-                      </tr>
+                      <React.Fragment key={g.itemKey}>
+                        <tr
+                          onClick={() => toggleExpandItem(g.itemKey)}
+                          className={`cursor-pointer transition-colors ${isExpanded ? 'bg-blue-50/70' : 'hover:bg-blue-50/40'}`}
+                        >
+                          <td className="px-2.5 py-2 font-mono font-bold text-blue-700 whitespace-nowrap border-r border-slate-100">
+                            <div className="inline-flex items-center gap-1">
+                              {isExpanded ? (
+                                <ChevronDown size={13} className="text-blue-600 shrink-0" />
+                              ) : (
+                                <ChevronRight size={13} className="text-slate-400 shrink-0" />
+                              )}
+                              <button
+                                type="button"
+                                onClick={e => {
+                                  e.stopPropagation()
+                                  copyText(g.itemCode, `Item ${g.itemCode}`)
+                                }}
+                                className="hover:underline cursor-pointer"
+                                title="Clique para copiar código do item"
+                              >
+                                {g.itemCode}
+                              </button>
+                            </div>
+                          </td>
+                          <td className="px-2 py-2 text-center border-r border-slate-100">
+                            <div className="flex flex-wrap items-center justify-center gap-1">
+                              {g.modals.map(m => (
+                                <span key={m} className="inline-block px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[9.5px] font-bold">
+                                  {m}
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                          <td className="px-2.5 py-2 text-slate-700 font-medium truncate border-r border-slate-100" title={g.linha}>
+                            {g.linha}
+                          </td>
+                          <td className="px-2.5 py-2 text-slate-700 font-medium truncate border-r border-slate-100" title={g.descricao}>
+                            {g.descricao}
+                          </td>
+                          <td className="px-2 py-2 text-right font-mono font-bold text-slate-700 whitespace-nowrap border-r border-slate-100">
+                            {g.pedidosCount.toLocaleString('pt-BR')}
+                          </td>
+                          <td className="px-2.5 py-2 text-right font-mono font-black text-slate-900 whitespace-nowrap border-r border-slate-100">
+                            {g.qtdCarteira.toLocaleString('pt-BR')}
+                          </td>
+                          <td className={`px-2.5 py-2 text-right font-mono font-black whitespace-nowrap border-r border-slate-100 bg-emerald-50/20 ${estColorClass}`}>
+                            {estoqueLoaded ? g.estQnts.toLocaleString('pt-BR') : '-'}
+                          </td>
+                          <td className="px-2.5 py-1.5 border-r border-slate-100">
+                            {!estoqueLoaded ? (
+                              <span className="text-slate-400 text-[10px]">-</span>
+                            ) : g.allocations.length === 0 ? (
+                              <span className="inline-block px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">
+                                Sem saldo válido
+                              </span>
+                            ) : (
+                              <div className="flex flex-wrap items-center gap-1">
+                                {g.allocations.slice(0, 3).map(a => (
+                                  <span
+                                    key={a.end3}
+                                    title={`Endereço ${a.end3} | Saldo: ${a.qntsAntes} | Sai: ${a.qntsSaida} | Sobra: ${a.qntsSobra}`}
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold ${
+                                      a.zeraEndereco
+                                        ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                        : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                    }`}
+                                  >
+                                    <span>{a.end3}</span>
+                                    <span className="opacity-75">
+                                      ({a.qntsSaida}/{a.qntsAntes})
+                                    </span>
+                                    {a.zeraEndereco && (
+                                      <span className="px-1 rounded bg-amber-500 text-white text-[8.5px] font-black">ZERA</span>
+                                    )}
+                                  </span>
+                                ))}
+                                {g.allocations.length > 3 && (
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">
+                                    +{g.allocations.length - 3} end.
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-2 py-2 text-center border-r border-slate-100 whitespace-nowrap">
+                            {!estoqueLoaded || g.niveis.length === 0 ? (
+                              <span className="text-slate-400 text-[10px]">-</span>
+                            ) : (
+                              <div className="inline-flex items-center gap-1 flex-wrap justify-center">
+                                {g.niveis.map(nv => {
+                                  const isAlto = nv.toUpperCase() === 'ALTO'
+                                  return (
+                                    <span
+                                      key={nv}
+                                      className={`inline-block px-2 py-0.5 rounded-full text-[9.5px] font-black border ${
+                                        isAlto
+                                          ? 'bg-purple-50 text-purple-700 border-purple-200'
+                                          : 'bg-sky-50 text-sky-700 border-sky-200'
+                                      }`}
+                                    >
+                                      {nv}
+                                    </span>
+                                  )
+                                })}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-2.5 py-2 text-right font-mono font-black whitespace-nowrap">
+                            {!estoqueLoaded ? (
+                              <span className="text-slate-400">-</span>
+                            ) : g.falta > 0 ? (
+                              <span className="text-rose-600">{g.falta.toLocaleString('pt-BR')}</span>
+                            ) : (
+                              <span className="text-emerald-600 text-[10px]">OK</span>
+                            )}
+                          </td>
+                        </tr>
+
+                        {/* DETALHAMENTO EXPANSÍVEL DO ITEM: ENDEREÇOS DE SAÍDA + PEDIDOS */}
+                        {isExpanded && (
+                          <tr className="bg-slate-50/90">
+                            <td colSpan={10} className="px-4 py-3 border-b border-blue-200">
+                              <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+                                {/* MINI-TABELA 1: ENDEREÇOS DE SAÍDA (MENOR QTD -> MAIOR) */}
+                                <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+                                  <div className="px-3 py-2 bg-emerald-50/70 border-b border-emerald-100 flex items-center justify-between gap-2">
+                                    <span className="text-[11px] font-black text-emerald-900 uppercase">
+                                      Plano de Saída por Endereço ({g.allocations.length})
+                                    </span>
+                                    {g.allocations.length > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={e => {
+                                          e.stopPropagation()
+                                          copyText(
+                                            g.allocations.map(a => `${a.end3}\t${a.qntsSaida}`).join('\n'),
+                                            `${g.allocations.length} endereço(s)`
+                                          )
+                                        }}
+                                        className="px-2 py-0.5 rounded bg-white border border-emerald-200 hover:bg-emerald-50 text-emerald-700 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <Copy size={10} /> Copiar endereços
+                                      </button>
+                                    )}
+                                  </div>
+                                  {g.allocations.length === 0 ? (
+                                    <div className="p-4 text-center text-[11px] text-rose-600 font-bold">
+                                      Nenhum endereço com saldo válido encontrado no estoque (excl. T99, B19, D00, Q00).
+                                    </div>
+                                  ) : (
+                                    <div className="overflow-x-auto max-h-[260px] overflow-y-auto">
+                                      <table className="w-full text-[10.5px] border-collapse">
+                                        <thead className="sticky top-0 bg-slate-100 text-slate-600 uppercase text-[9.5px]">
+                                          <tr>
+                                            <th className="px-2 py-1.5 text-center font-bold">#</th>
+                                            <th className="px-2 py-1.5 text-left font-bold">Endereço (END3)</th>
+                                            <th className="px-2 py-1.5 text-center font-bold">Área</th>
+                                            <th className="px-2 py-1.5 text-center font-bold">Nível</th>
+                                            <th className="px-2 py-1.5 text-right font-bold">Saldo</th>
+                                            <th className="px-2 py-1.5 text-right font-bold">Sai</th>
+                                            <th className="px-2 py-1.5 text-right font-bold">Sobra</th>
+                                            <th className="px-2 py-1.5 text-center font-bold">Status</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-slate-100">
+                                          {g.allocations.map(a => (
+                                            <tr key={a.end3} className="hover:bg-emerald-50/30">
+                                              <td className="px-2 py-1.5 text-center font-mono text-slate-500">{a.ordem}º</td>
+                                              <td className="px-2 py-1.5 font-mono font-bold text-slate-900 whitespace-nowrap">
+                                                <button
+                                                  type="button"
+                                                  onClick={e => {
+                                                    e.stopPropagation()
+                                                    copyText(a.end3, `Endereço ${a.end3}`)
+                                                  }}
+                                                  className="hover:text-blue-600 cursor-pointer"
+                                                >
+                                                  {a.end3}
+                                                </button>
+                                              </td>
+                                              <td className="px-2 py-1.5 text-center text-slate-600 whitespace-nowrap">{a.areaErp || '-'}</td>
+                                              <td className="px-2 py-1.5 text-center text-slate-600 whitespace-nowrap">{a.nivel || '-'}</td>
+                                              <td className="px-2 py-1.5 text-right font-mono text-slate-700">{a.qntsAntes.toLocaleString('pt-BR')}</td>
+                                              <td className="px-2 py-1.5 text-right font-mono font-black text-blue-700">{a.qntsSaida.toLocaleString('pt-BR')}</td>
+                                              <td className="px-2 py-1.5 text-right font-mono font-bold text-slate-700">{a.qntsSobra.toLocaleString('pt-BR')}</td>
+                                              <td className="px-2 py-1.5 text-center whitespace-nowrap">
+                                                <span
+                                                  className={`inline-block px-1.5 py-0.5 rounded text-[9.5px] font-black ${
+                                                    a.zeraEndereco
+                                                      ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                  }`}
+                                                >
+                                                  {a.zeraEndereco ? 'ZERA ENDEREÇO' : 'PARCIAL'}
+                                                </span>
+                                              </td>
+                                            </tr>
+                                          ))}
+                                        </tbody>
+                                      </table>
+                                    </div>
+                                  )}
+                                </div>
+
+                                {/* MINI-TABELA 2: PEDIDOS QUE COMPÕEM A RESERVA DESTE ITEM */}
+                                <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+                                  <div className="px-3 py-2 bg-blue-50/70 border-b border-blue-100 flex items-center justify-between gap-2">
+                                    <span className="text-[11px] font-black text-blue-900 uppercase">
+                                      Pedidos da Carteira ({g.orders.length})
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={e => {
+                                        e.stopPropagation()
+                                        const peds = Array.from(new Set(g.orders.map(x => x.calc_ped).filter(Boolean)))
+                                        copyText(peds.join('\n'), `${peds.length} pedido(s)`)
+                                      }}
+                                      className="px-2 py-0.5 rounded bg-white border border-blue-200 hover:bg-blue-50 text-blue-700 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Copy size={10} /> Copiar pedidos
+                                    </button>
+                                  </div>
+                                  <div className="overflow-x-auto max-h-[260px] overflow-y-auto">
+                                    <table className="w-full text-[10.5px] border-collapse">
+                                      <thead className="sticky top-0 bg-slate-100 text-slate-600 uppercase text-[9.5px]">
+                                        <tr>
+                                          <th className="px-2 py-1.5 text-center font-bold">Status</th>
+                                          <th className="px-2 py-1.5 text-center font-bold">Modal</th>
+                                          <th className="px-2 py-1.5 text-center font-bold">Cod</th>
+                                          <th className="px-2 py-1.5 text-center font-bold">Prev. Ent.</th>
+                                          <th className="px-2 py-1.5 text-center font-bold">Lote</th>
+                                          <th className="px-2 py-1.5 text-center font-bold">Pedido</th>
+                                          <th className="px-2 py-1.5 text-right font-bold">Qtd</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody className="divide-y divide-slate-100">
+                                        {g.orders.map((ord, oIdx) => {
+                                          const isProc = ord.calc_status_op === 'EM PROCESSO'
+                                          const dtP = formatDateBRShort(ord.preventrega || ord.data_entrega_prevista || ord.prazo_entrega || ord.dtpedido)
+                                          return (
+                                            <tr key={`${ord.calc_ped}-${oIdx}`} className="hover:bg-blue-50/30">
+                                              <td className="px-2 py-1.5 text-center whitespace-nowrap">
+                                                <span
+                                                  className={`inline-block px-1.5 py-0.5 rounded-full text-[9px] font-black border ${
+                                                    isProc ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-blue-50 text-blue-700 border-blue-200'
+                                                  }`}
+                                                >
+                                                  {ord.calc_status_op || '-'}
+                                                </span>
+                                              </td>
+                                              <td className="px-2 py-1.5 text-center text-slate-700 whitespace-nowrap">{ord.calc_modalidade || '-'}</td>
+                                              <td className="px-2 py-1.5 text-center font-mono font-bold text-slate-700 whitespace-nowrap">{ord.calc_codmodal || '-'}</td>
+                                              <td className="px-2 py-1.5 text-center whitespace-nowrap">
+                                                <span className="font-mono text-slate-600 mr-1">{dtP}</span>
+                                                <span className={`inline-block px-1 py-0.2 rounded border text-[9px] font-bold ${getPrazoBadgeClass(ord.calc_prazo)}`}>
+                                                  {ord.calc_prazo || '-'}
+                                                </span>
+                                              </td>
+                                              <td className="px-2 py-1.5 text-center font-mono text-slate-600 whitespace-nowrap">
+                                                {ord.numlote !== undefined && ord.numlote !== null && String(ord.numlote).trim() !== '' ? String(ord.numlote) : '-'}
+                                              </td>
+                                              <td className="px-2 py-1.5 text-center font-mono font-bold text-slate-900 whitespace-nowrap">
+                                                <button
+                                                  type="button"
+                                                  onClick={e => {
+                                                    e.stopPropagation()
+                                                    copyText(ord.calc_ped, `Pedido ${ord.calc_ped}`)
+                                                  }}
+                                                  className="hover:text-blue-600 cursor-pointer"
+                                                >
+                                                  {ord.calc_ped || '-'}
+                                                </button>
+                                              </td>
+                                              <td className="px-2 py-1.5 text-right font-mono font-black text-slate-900 whitespace-nowrap">
+                                                {(ord.calc_qtd || 0).toLocaleString('pt-BR')}
+                                              </td>
+                                            </tr>
+                                          )
+                                        })}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
                     )
                   })}
                 </tbody>
