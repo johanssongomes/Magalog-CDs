@@ -1390,7 +1390,7 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="text-[11px] text-slate-400 hidden sm:inline">Clique no item para ver endereços e pedidos</span>
+            <span className="text-[11px] text-slate-400 hidden sm:inline">Clique no item para ver endereços de saída</span>
             <span className="text-slate-500">Itens/página:</span>
             <select
               value={pageSize}
@@ -1604,171 +1604,88 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
                           </td>
                         </tr>
 
-                        {/* DETALHAMENTO EXPANSÍVEL DO ITEM: ENDEREÇOS DE SAÍDA + PEDIDOS */}
+                        {/* DETALHAMENTO EXPANSÍVEL DO ITEM: PLANO DE SAÍDA POR ENDEREÇO */}
                         {isExpanded && (
                           <tr className="bg-slate-50/90">
                             <td colSpan={10} className="px-4 py-3 border-b border-blue-200">
-                              <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-                                {/* MINI-TABELA 1: ENDEREÇOS DE SAÍDA (MENOR QTD -> MAIOR) */}
-                                <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-                                  <div className="px-3 py-2 bg-emerald-50/70 border-b border-emerald-100 flex items-center justify-between gap-2">
-                                    <span className="text-[11px] font-black text-emerald-900 uppercase">
-                                      Plano de Saída por Endereço ({g.allocations.length})
-                                    </span>
-                                    {g.allocations.length > 0 && (
-                                      <button
-                                        type="button"
-                                        onClick={e => {
-                                          e.stopPropagation()
-                                          copyText(
-                                            g.allocations.map(a => `${a.end3}\t${a.qntsSaida}`).join('\n'),
-                                            `${g.allocations.length} endereço(s)`
-                                          )
-                                        }}
-                                        className="px-2 py-0.5 rounded bg-white border border-emerald-200 hover:bg-emerald-50 text-emerald-700 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                                      >
-                                        <Copy size={10} /> Copiar endereços
-                                      </button>
-                                    )}
-                                  </div>
-                                  {g.allocations.length === 0 ? (
-                                    <div className="p-4 text-center text-[11px] text-rose-600 font-bold">
-                                      Nenhum endereço com saldo válido encontrado no estoque (excl. T99, B19, D00, Q00).
-                                    </div>
-                                  ) : (
-                                    <div className="overflow-x-auto max-h-[260px] overflow-y-auto">
-                                      <table className="w-full text-[10.5px] border-collapse">
-                                        <thead className="sticky top-0 bg-slate-100 text-slate-600 uppercase text-[9.5px]">
-                                          <tr>
-                                            <th className="px-2 py-1.5 text-center font-bold">#</th>
-                                            <th className="px-2 py-1.5 text-left font-bold">Endereço (END3)</th>
-                                            <th className="px-2 py-1.5 text-center font-bold">Área</th>
-                                            <th className="px-2 py-1.5 text-center font-bold">Nível</th>
-                                            <th className="px-2 py-1.5 text-right font-bold">Saldo</th>
-                                            <th className="px-2 py-1.5 text-right font-bold">Sai</th>
-                                            <th className="px-2 py-1.5 text-right font-bold">Sobra</th>
-                                            <th className="px-2 py-1.5 text-center font-bold">Status</th>
-                                          </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-slate-100">
-                                          {g.allocations.map(a => (
-                                            <tr key={a.end3} className="hover:bg-emerald-50/30">
-                                              <td className="px-2 py-1.5 text-center font-mono text-slate-500">{a.ordem}º</td>
-                                              <td className="px-2 py-1.5 font-mono font-bold text-slate-900 whitespace-nowrap">
-                                                <button
-                                                  type="button"
-                                                  onClick={e => {
-                                                    e.stopPropagation()
-                                                    copyText(a.end3, `Endereço ${a.end3}`)
-                                                  }}
-                                                  className="hover:text-blue-600 cursor-pointer"
-                                                >
-                                                  {a.end3}
-                                                </button>
-                                              </td>
-                                              <td className="px-2 py-1.5 text-center text-slate-600 whitespace-nowrap">{a.areaErp || '-'}</td>
-                                              <td className="px-2 py-1.5 text-center text-slate-600 whitespace-nowrap">{a.nivel || '-'}</td>
-                                              <td className="px-2 py-1.5 text-right font-mono text-slate-700">{a.qntsAntes.toLocaleString('pt-BR')}</td>
-                                              <td className="px-2 py-1.5 text-right font-mono font-black text-blue-700">{a.qntsSaida.toLocaleString('pt-BR')}</td>
-                                              <td className="px-2 py-1.5 text-right font-mono font-bold text-slate-700">{a.qntsSobra.toLocaleString('pt-BR')}</td>
-                                              <td className="px-2 py-1.5 text-center whitespace-nowrap">
-                                                <span
-                                                  className={`inline-block px-1.5 py-0.5 rounded text-[9.5px] font-black ${
-                                                    a.zeraEndereco
-                                                      ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                                                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                                  }`}
-                                                >
-                                                  {a.zeraEndereco ? 'ZERA ENDEREÇO' : 'PARCIAL'}
-                                                </span>
-                                              </td>
-                                            </tr>
-                                          ))}
-                                        </tbody>
-                                      </table>
-                                    </div>
-                                  )}
-                                </div>
-
-                                {/* MINI-TABELA 2: PEDIDOS QUE COMPÕEM A RESERVA DESTE ITEM */}
-                                <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-                                  <div className="px-3 py-2 bg-blue-50/70 border-b border-blue-100 flex items-center justify-between gap-2">
-                                    <span className="text-[11px] font-black text-blue-900 uppercase">
-                                      Pedidos da Carteira ({g.orders.length})
-                                    </span>
+                              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden max-w-3xl">
+                                <div className="px-3 py-2 bg-emerald-50/70 border-b border-emerald-100 flex items-center justify-between gap-2">
+                                  <span className="text-[11px] font-black text-emerald-900 uppercase">
+                                    Plano de Saída por Endereço ({g.allocations.length})
+                                  </span>
+                                  {g.allocations.length > 0 && (
                                     <button
                                       type="button"
                                       onClick={e => {
                                         e.stopPropagation()
-                                        const peds = Array.from(new Set(g.orders.map(x => x.calc_ped).filter(Boolean)))
-                                        copyText(peds.join('\n'), `${peds.length} pedido(s)`)
+                                        copyText(
+                                          g.allocations.map(a => `${a.end3}\t${a.qntsSaida}`).join('\n'),
+                                          `${g.allocations.length} endereço(s)`
+                                        )
                                       }}
-                                      className="px-2 py-0.5 rounded bg-white border border-blue-200 hover:bg-blue-50 text-blue-700 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                      className="px-2 py-0.5 rounded bg-white border border-emerald-200 hover:bg-emerald-50 text-emerald-700 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
                                     >
-                                      <Copy size={10} /> Copiar pedidos
+                                      <Copy size={10} /> Copiar endereços
                                     </button>
+                                  )}
+                                </div>
+                                {g.allocations.length === 0 ? (
+                                  <div className="p-4 text-center text-[11px] text-rose-600 font-bold">
+                                    Nenhum endereço com saldo válido encontrado no estoque (excl. T99, B19, D00, Q00).
                                   </div>
+                                ) : (
                                   <div className="overflow-x-auto max-h-[260px] overflow-y-auto">
                                     <table className="w-full text-[10.5px] border-collapse">
                                       <thead className="sticky top-0 bg-slate-100 text-slate-600 uppercase text-[9.5px]">
                                         <tr>
+                                          <th className="px-2 py-1.5 text-center font-bold">#</th>
+                                          <th className="px-2 py-1.5 text-left font-bold">Endereço (END3)</th>
+                                          <th className="px-2 py-1.5 text-center font-bold">Área</th>
+                                          <th className="px-2 py-1.5 text-center font-bold">Nível</th>
+                                          <th className="px-2 py-1.5 text-right font-bold">Saldo</th>
+                                          <th className="px-2 py-1.5 text-right font-bold">Sai</th>
+                                          <th className="px-2 py-1.5 text-right font-bold">Sobra</th>
                                           <th className="px-2 py-1.5 text-center font-bold">Status</th>
-                                          <th className="px-2 py-1.5 text-center font-bold">Modal</th>
-                                          <th className="px-2 py-1.5 text-center font-bold">Cod</th>
-                                          <th className="px-2 py-1.5 text-center font-bold">Prev. Ent.</th>
-                                          <th className="px-2 py-1.5 text-center font-bold">Lote</th>
-                                          <th className="px-2 py-1.5 text-center font-bold">Pedido</th>
-                                          <th className="px-2 py-1.5 text-right font-bold">Qtd</th>
                                         </tr>
                                       </thead>
                                       <tbody className="divide-y divide-slate-100">
-                                        {g.orders.map((ord, oIdx) => {
-                                          const isProc = ord.calc_status_op === 'EM PROCESSO'
-                                          const dtP = formatDateBRShort(ord.preventrega || ord.data_entrega_prevista || ord.prazo_entrega || ord.dtpedido)
-                                          return (
-                                            <tr key={`${ord.calc_ped}-${oIdx}`} className="hover:bg-blue-50/30">
-                                              <td className="px-2 py-1.5 text-center whitespace-nowrap">
-                                                <span
-                                                  className={`inline-block px-1.5 py-0.5 rounded-full text-[9px] font-black border ${
-                                                    isProc ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-blue-50 text-blue-700 border-blue-200'
-                                                  }`}
-                                                >
-                                                  {ord.calc_status_op || '-'}
-                                                </span>
-                                              </td>
-                                              <td className="px-2 py-1.5 text-center text-slate-700 whitespace-nowrap">{ord.calc_modalidade || '-'}</td>
-                                              <td className="px-2 py-1.5 text-center font-mono font-bold text-slate-700 whitespace-nowrap">{ord.calc_codmodal || '-'}</td>
-                                              <td className="px-2 py-1.5 text-center whitespace-nowrap">
-                                                <span className="font-mono text-slate-600 mr-1">{dtP}</span>
-                                                <span className={`inline-block px-1 py-0.2 rounded border text-[9px] font-bold ${getPrazoBadgeClass(ord.calc_prazo)}`}>
-                                                  {ord.calc_prazo || '-'}
-                                                </span>
-                                              </td>
-                                              <td className="px-2 py-1.5 text-center font-mono text-slate-600 whitespace-nowrap">
-                                                {ord.numlote !== undefined && ord.numlote !== null && String(ord.numlote).trim() !== '' ? String(ord.numlote) : '-'}
-                                              </td>
-                                              <td className="px-2 py-1.5 text-center font-mono font-bold text-slate-900 whitespace-nowrap">
-                                                <button
-                                                  type="button"
-                                                  onClick={e => {
-                                                    e.stopPropagation()
-                                                    copyText(ord.calc_ped, `Pedido ${ord.calc_ped}`)
-                                                  }}
-                                                  className="hover:text-blue-600 cursor-pointer"
-                                                >
-                                                  {ord.calc_ped || '-'}
-                                                </button>
-                                              </td>
-                                              <td className="px-2 py-1.5 text-right font-mono font-black text-slate-900 whitespace-nowrap">
-                                                {(ord.calc_qtd || 0).toLocaleString('pt-BR')}
-                                              </td>
-                                            </tr>
-                                          )
-                                        })}
+                                        {g.allocations.map(a => (
+                                          <tr key={a.end3} className="hover:bg-emerald-50/30">
+                                            <td className="px-2 py-1.5 text-center font-mono text-slate-500">{a.ordem}º</td>
+                                            <td className="px-2 py-1.5 font-mono font-bold text-slate-900 whitespace-nowrap">
+                                              <button
+                                                type="button"
+                                                onClick={e => {
+                                                  e.stopPropagation()
+                                                  copyText(a.end3, `Endereço ${a.end3}`)
+                                                }}
+                                                className="hover:text-blue-600 cursor-pointer"
+                                              >
+                                                {a.end3}
+                                              </button>
+                                            </td>
+                                            <td className="px-2 py-1.5 text-center text-slate-600 whitespace-nowrap">{a.areaErp || '-'}</td>
+                                            <td className="px-2 py-1.5 text-center text-slate-600 whitespace-nowrap">{a.nivel || '-'}</td>
+                                            <td className="px-2 py-1.5 text-right font-mono text-slate-700">{a.qntsAntes.toLocaleString('pt-BR')}</td>
+                                            <td className="px-2 py-1.5 text-right font-mono font-black text-blue-700">{a.qntsSaida.toLocaleString('pt-BR')}</td>
+                                            <td className="px-2 py-1.5 text-right font-mono font-bold text-slate-700">{a.qntsSobra.toLocaleString('pt-BR')}</td>
+                                            <td className="px-2 py-1.5 text-center whitespace-nowrap">
+                                              <span
+                                                className={`inline-block px-1.5 py-0.5 rounded text-[9.5px] font-black ${
+                                                  a.zeraEndereco
+                                                    ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                                    : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                }`}
+                                              >
+                                                {a.zeraEndereco ? 'ZERA ENDEREÇO' : 'PARCIAL'}
+                                              </span>
+                                            </td>
+                                          </tr>
+                                        ))}
                                       </tbody>
                                     </table>
                                   </div>
-                                </div>
+                                )}
                               </div>
                             </td>
                           </tr>
