@@ -141,7 +141,6 @@ function getPrazoCardStyle(faixa: string, isSelected: boolean): { headerBg: stri
 
 type SortKey =
   | 'item'
-  | 'modal'
   | 'linha'
   | 'descricao'
   | 'qtdCarteira'
@@ -345,9 +344,19 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
           }
         }
 
+        const nivelPriority = (nv: string) => {
+          const u = nv.trim().toUpperCase()
+          if (u === 'BAIXO') return 0
+          if (u === 'ALTO') return 1
+          return 2
+        }
+
         const binsMap = new Map<string, EstoqueBin[]>()
         itemEndMap.forEach((addrMap, itemKey) => {
           const sortedBins = Array.from(addrMap.values()).sort((a, b) => {
+            const pA = nivelPriority(a.nivel)
+            const pB = nivelPriority(b.nivel)
+            if (pA !== pB) return pA - pB
             if (a.qnts !== b.qnts) return a.qnts - b.qnts
             return a.end3.localeCompare(b.end3)
           })
@@ -637,7 +646,6 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
       else if (sortKey === 'qntsSobra') cmp = (a.qntsSobra - b.qntsSobra) * dir
       else if (sortKey === 'falta') cmp = (a.falta - b.falta) * dir
       else if (sortKey === 'item') cmp = a.itemCode.localeCompare(b.itemCode, 'pt-BR') * dir
-      else if (sortKey === 'modal') cmp = a.modalLabel.localeCompare(b.modalLabel, 'pt-BR') * dir
       else if (sortKey === 'linha') cmp = a.linha.localeCompare(b.linha, 'pt-BR') * dir
       else if (sortKey === 'end3') cmp = a.end3.localeCompare(b.end3, 'pt-BR') * dir
       else if (sortKey === 'areaErp') cmp = a.areaErp.localeCompare(b.areaErp, 'pt-BR') * dir
@@ -743,7 +751,6 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
     if (sortedFlatRows.length === 0) return
     const detalheEnderecos = sortedFlatRows.map(r => ({
       ITEM: r.itemCode,
-      MODAL: r.modalLabel,
       LINHA: r.linha,
       DESCRIÇÃO: r.descricao,
       'QTD CARTEIRA': r.qtdCarteira,
@@ -769,7 +776,6 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
     if (sortedFlatRows.length === 0) return
     const header = [
       'ITEM',
-      'MODAL',
       'LINHA',
       'DESCRIÇÃO',
       'QTD CARTEIRA',
@@ -793,7 +799,6 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
       lines.push(
         [
           r.itemCode,
-          r.modalLabel,
           r.linha,
           r.descricao,
           r.qtdCarteira,
@@ -1432,7 +1437,7 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
               </span>
             ) : estoqueLoaded ? (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
-                Menor QNTS primeiro • excl. T99/B19/D00/Q00
+                BAIXO primeiro • menor QNTS • excl. T99/B19/D00/Q00
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold">
@@ -1513,9 +1518,8 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
               <table className="w-fit table-fixed text-[11px] border-collapse">
                 <colgroup>
                   <col className="w-[82px]" />
-                  <col className="w-[104px]" />
-                  <col className="w-[162px]" />
-                  <col className="w-[235px]" />
+                  <col className="w-[168px]" />
+                  <col className="w-[250px]" />
                   <col className="w-[74px]" />
                   <col className="w-[76px]" />
                   <col className="w-[42px]" />
@@ -1532,9 +1536,6 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
                   <tr>
                     <th onClick={() => handleSort('item')} className="px-2 py-2.5 text-left font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
                       <span className="inline-flex items-center gap-1">ITEM {renderSortIcon('item')}</span>
-                    </th>
-                    <th onClick={() => handleSort('modal')} className="px-2 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
-                      <span className="inline-flex items-center gap-1">MODAL {renderSortIcon('modal')}</span>
                     </th>
                     <th onClick={() => handleSort('linha')} className="px-2 py-2.5 text-left font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
                       <span className="inline-flex items-center gap-1">LINHA {renderSortIcon('linha')}</span>
@@ -1600,15 +1601,6 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
                           >
                             {r.itemCode}
                           </button>
-                        </td>
-                        <td className="px-1.5 py-1.5 text-center border-r border-slate-100">
-                          <div className="flex flex-wrap items-center justify-center gap-0.5">
-                            {r.modals.map(m => (
-                              <span key={m} className="inline-block px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[9px] font-bold">
-                                {m}
-                              </span>
-                            ))}
-                          </div>
                         </td>
                         <td className="px-2 py-1.5 text-slate-700 font-medium truncate border-r border-slate-100" title={r.linha}>
                           {r.linha}
