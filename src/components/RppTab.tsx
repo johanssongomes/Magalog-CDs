@@ -1,6 +1,13 @@
 import React, { useState, useEffect } from 'react'
 import { Boxes, PackageCheck, RotateCcw, Warehouse, Hammer, Clock } from 'lucide-react'
 import { RppEstoqueSubpage } from './RppEstoqueSubpage'
+import { RppPickingPreventivoSubpage, type EnrichedCarteiraRow } from './RppPickingPreventivoSubpage'
+
+interface RppTabProps {
+  carteiraRows: EnrichedCarteiraRow[]
+  opRefDate: Date
+  loadingCarteira?: boolean
+}
 
 type RppSubPage = 'picking_preventivo' | 'picking_reverso' | 'estoque'
 
@@ -52,7 +59,7 @@ const RPP_SUBPAGES: SubPageMeta[] = [
   },
 ]
 
-export const RppTab: React.FC = () => {
+export const RppTab: React.FC<RppTabProps> = ({ carteiraRows, opRefDate, loadingCarteira }) => {
   const [subPage, setSubPage] = useState<RppSubPage>(() => {
     try {
       const saved = localStorage.getItem('magalog_pcp_rpp_subpage')
@@ -108,6 +115,8 @@ export const RppTab: React.FC = () => {
       {/* CONTEÚDO DA SUBPÁGINA */}
       {subPage === 'estoque' ? (
         <RppEstoqueSubpage />
+      ) : subPage === 'picking_preventivo' ? (
+        <RppPickingPreventivoSubpage rows={carteiraRows} opRefDate={opRefDate} loading={loadingCarteira} />
       ) : (
         <div className="bg-white rounded-2xl border border-slate-200 p-8 sm:p-12 shadow-2xs flex flex-col items-center justify-center text-center space-y-5 min-h-[440px]">
           <div className="relative">

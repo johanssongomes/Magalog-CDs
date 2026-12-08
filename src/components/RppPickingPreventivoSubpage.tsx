@@ -1,0 +1,1240 @@
+import React, { useState, useEffect, useMemo } from 'react'
+import * as XLSX from 'xlsx'
+import {
+  Filter,
+  Info,
+  Check,
+  Zap,
+  Ban,
+  Trash2,
+  ClipboardList,
+  Briefcase,
+  Settings,
+  ShoppingCart,
+  Fuel,
+  Truck,
+  Box,
+  Landmark,
+  Building,
+  MapPin,
+  Globe,
+  Store,
+  Users,
+  Search,
+  Copy,
+  FileSpreadsheet,
+  Download,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
+  ChevronLeft,
+  ChevronRight,
+  X,
+  Package,
+} from 'lucide-react'
+import { getFaixaCalendarDate } from './PcpJsMartinsPage'
+import { DIAS_SEMANA_SIGLAS } from '../data/pcp_filial_rotas_params'
+
+export interface EnrichedCarteiraRow {
+  calc_codmodal: string
+  calc_regiao: string
+  calc_destino: string
+  calc_frequencia: string[]
+  calc_canal: string
+  calc_modalidade: string
+  calc_tipo_modal: string
+  calc_fllibfat: string
+  calc_status_op: string
+  calc_status_pedido: string
+  calc_linha: string
+  calc_prazo: string
+  calc_ped: string
+  calc_qtd: number
+  calc_cub: number
+  numlote?: string
+  item?: string
+  descricao?: string
+  preventrega?: string
+  dtpedido?: string
+  data_entrega_prevista?: string
+  prazo_entrega?: string
+  [key: string]: any
+}
+
+interface RppPickingPreventivoSubpageProps {
+  rows: EnrichedCarteiraRow[]
+  opRefDate: Date
+  loading?: boolean
+}
+
+const PRAZO_CARDS = ['Vencido', 'Bloqueado', 'Erro', 'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D+'] as const
+const ABA_VENDAS_CODES = new Set(['LEN', 'RET', 'RLE'])
+const ABA_PURE_CODES = new Set(['DIN', 'DIP', 'EAL', 'INA', 'PRF', 'PRM', 'REG', 'RPA', 'SOA', 'SPO', 'TEL', 'TEP'])
+
+function formatDateBRShort(raw?: string | null): string {
+  if (!raw) return '-'
+  const s = String(raw).trim()
+  if (/^\d{2}\/\d{2}\/\d{4}/.test(s)) return s.slice(0, 10)
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (m) return `${m[3]}/${m[2]}/${m[1]}`
+  return s.slice(0, 10)
+}
+
+function getPrazoBadgeClass(prazo: string): string {
+  if (prazo === 'Vencido') return 'bg-rose-50 text-rose-700 border-rose-200'
+  if (prazo === 'Bloqueado') return 'bg-purple-50 text-purple-700 border-purple-200'
+  if (prazo === 'Erro') return 'bg-amber-50 text-amber-700 border-amber-300'
+  if (prazo === 'D0') return 'bg-sky-50 text-sky-700 border-sky-200'
+  return 'bg-slate-50 text-slate-600 border-slate-200'
+}
+
+function getPrazoCardStyle(faixa: string, isSelected: boolean): { headerBg: string; headerText: string; border: string; labelColor: string } {
+  if (faixa === 'Vencido') {
+    return {
+      headerBg: isSelected ? 'bg-rose-600' : 'bg-rose-50',
+      headerText: isSelected ? 'text-white' : 'text-rose-700',
+      border: isSelected ? 'border-rose-600 ring-2 ring-rose-300' : 'border-rose-200/80 hover:border-rose-300',
+      labelColor: 'text-rose-600',
+    }
+  }
+  if (faixa === 'Bloqueado') {
+    return {
+      headerBg: isSelected ? 'bg-purple-600' : 'bg-purple-50',
+      headerText: isSelected ? 'text-white' : 'text-purple-700',
+      border: isSelected ? 'border-purple-600 ring-2 ring-purple-300' : 'border-purple-200/80 hover:border-purple-300',
+      labelColor: 'text-purple-600',
+    }
+  }
+  if (faixa === 'Erro') {
+    return {
+      headerBg: isSelected ? 'bg-amber-500' : 'bg-amber-50',
+      headerText: isSelected ? 'text-white' : 'text-amber-700',
+      border: isSelected ? 'border-amber-500 ring-2 ring-amber-300' : 'border-amber-200/80 hover:border-amber-300',
+      labelColor: 'text-amber-600',
+    }
+  }
+  if (faixa === 'D+') {
+    return {
+      headerBg: isSelected ? 'bg-indigo-600' : 'bg-indigo-50',
+      headerText: isSelected ? 'text-white' : 'text-indigo-700',
+      border: isSelected ? 'border-indigo-600 ring-2 ring-indigo-300' : 'border-indigo-200/80 hover:border-indigo-300',
+      labelColor: 'text-indigo-600',
+    }
+  }
+  return {
+    headerBg: isSelected ? 'bg-[#0066ff]' : 'bg-sky-50/90',
+    headerText: isSelected ? 'text-white' : 'text-sky-800',
+    border: isSelected ? 'border-[#0066ff] ring-2 ring-blue-300' : 'border-slate-200 hover:border-sky-300',
+    labelColor: 'text-slate-600',
+  }
+}
+
+type SortKey =
+  | 'calc_status_op'
+  | 'calc_modalidade'
+  | 'calc_linha'
+  | 'calc_codmodal'
+  | 'preventrega'
+  | 'numlote'
+  | 'calc_ped'
+  | 'item'
+  | 'descricao'
+  | 'calc_qtd'
+
+export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpageProps> = ({
+  rows,
+  opRefDate,
+  loading,
+}) => {
+  // Filtros independentes da aba Planejamento
+  const [filterFllibfat, setFilterFllibfat] = useState<string[]>([])
+  const [filterStatusOp, setFilterStatusOp] = useState<string[]>([])
+  const [filterTipoModal, setFilterTipoModal] = useState<string[]>([])
+  const [filterRegioes, setFilterRegioes] = useState<string[]>([])
+  const [filterModalidades, setFilterModalidades] = useState<string[]>([])
+  const [filterCanal, setFilterCanal] = useState<string[]>([])
+  const [filterFrequencias, setFilterFrequencias] = useState<string[]>([])
+  const [search, setSearch] = useState('')
+  const [filterDestino, setFilterDestino] = useState('')
+  const [filterLinha, setFilterLinha] = useState('')
+  const [filterStatusPedido, setFilterStatusPedido] = useState('')
+  const [filterPrazo, setFilterPrazo] = useState<string[]>([])
+  const [filterCodModal, setFilterCodModal] = useState<string[]>([])
+
+  // Ordenação, paginação e feedback de cópia
+  const [sortKey, setSortKey] = useState<SortKey>('preventrega')
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc')
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(100)
+  const [copyToast, setCopyToast] = useState<string | null>(null)
+
+  const toggleItem = (setter: React.Dispatch<React.SetStateAction<string[]>>, val: string) => {
+    setter(prev => (prev.includes(val) ? prev.filter(x => x !== val) : [...prev, val]))
+  }
+
+  // Opções únicas para filtros dinâmicos
+  const options = useMemo(() => {
+    const canonicalRegioes = ['CAPITAL', 'METROPOLITANA', 'INTERIOR']
+    const regSet = new Set<string>()
+    const modSet = new Set<string>()
+    const destSet = new Set<string>()
+    const linSet = new Set<string>()
+    const stPedSet = new Set<string>()
+
+    for (const r of rows) {
+      if (r.calc_regiao) regSet.add(r.calc_regiao)
+      if (r.calc_modalidade) modSet.add(r.calc_modalidade)
+      if (r.calc_destino) destSet.add(r.calc_destino)
+      if (r.calc_linha) linSet.add(r.calc_linha)
+      if (r.calc_status_pedido) stPedSet.add(r.calc_status_pedido)
+    }
+
+    const extraRegs = Array.from(regSet).filter(x => !canonicalRegioes.includes(x)).sort()
+    const regioes = [...canonicalRegioes.filter(x => regSet.has(x) || canonicalRegioes.includes(x)), ...extraRegs]
+
+    return {
+      regioes,
+      modalidades: Array.from(modSet).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+      destinos: Array.from(destSet).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+      linhas: Array.from(linSet).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+      statusPedidos: Array.from(stPedSet).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+    }
+  }, [rows])
+
+  // Base filtrada ANTES do filtro de Prazo (para calcular os totais dos cards D0..D+ corretamente)
+  const prePrazoRows = useMemo(() => {
+    const q = search.trim().toUpperCase()
+    return rows.filter(r => {
+      if (filterFllibfat.length > 0 && !filterFllibfat.includes(r.calc_fllibfat)) return false
+      if (filterStatusOp.length > 0 && !filterStatusOp.includes(r.calc_status_op)) return false
+      if (filterTipoModal.length > 0 && !filterTipoModal.includes(r.calc_tipo_modal)) return false
+      if (filterRegioes.length > 0 && !filterRegioes.includes(r.calc_regiao)) return false
+      if (filterModalidades.length > 0 && !filterModalidades.includes(r.calc_modalidade)) return false
+      if (filterCanal.length > 0 && !filterCanal.includes(r.calc_canal)) return false
+      if (filterFrequencias.length > 0 && !(r.calc_frequencia || []).some(f => filterFrequencias.includes(f))) return false
+      if (filterDestino && r.calc_destino !== filterDestino) return false
+      if (filterLinha && r.calc_linha !== filterLinha) return false
+      if (filterStatusPedido && r.calc_status_pedido !== filterStatusPedido) return false
+      if (filterCodModal.length > 0 && !filterCodModal.includes(r.calc_codmodal)) return false
+
+      if (q) {
+        const hit =
+          (r.calc_destino || '').toUpperCase().includes(q) ||
+          (r.calc_ped || '').toUpperCase().includes(q) ||
+          String(r.numlote || '').toUpperCase().includes(q) ||
+          String(r.item || '').toUpperCase().includes(q) ||
+          String(r.descricao || '').toUpperCase().includes(q) ||
+          (r.calc_linha || '').toUpperCase().includes(q)
+        if (!hit) return false
+      }
+      return true
+    })
+  }, [
+    rows,
+    filterFllibfat,
+    filterStatusOp,
+    filterTipoModal,
+    filterRegioes,
+    filterModalidades,
+    filterCanal,
+    filterFrequencias,
+    filterDestino,
+    filterLinha,
+    filterStatusPedido,
+    filterCodModal,
+    search,
+  ])
+
+  // Códigos de modalidade presentes na seleção atual (antes do filtro de codmodal para não sumirem ao clicar)
+  const codModalGroups = useMemo(() => {
+    const codes = new Set<string>()
+    for (const r of rows) {
+      if (filterFllibfat.length > 0 && !filterFllibfat.includes(r.calc_fllibfat)) continue
+      if (filterStatusOp.length > 0 && !filterStatusOp.includes(r.calc_status_op)) continue
+      if (filterTipoModal.length > 0 && !filterTipoModal.includes(r.calc_tipo_modal)) continue
+      if (r.calc_codmodal) codes.add(r.calc_codmodal)
+    }
+    const abaVendas = Array.from(codes).filter(c => ABA_VENDAS_CODES.has(c)).sort()
+    const abaPure = Array.from(codes).filter(c => ABA_PURE_CODES.has(c)).sort()
+    const vendasOutros = Array.from(codes).filter(c => !ABA_VENDAS_CODES.has(c) && !ABA_PURE_CODES.has(c)).sort()
+    return { abaVendas, abaPure, vendasOutros }
+  }, [rows, filterFllibfat, filterStatusOp, filterTipoModal])
+
+  // Estatísticas dos Cards de Prazo
+  const prazoStats = useMemo(() => {
+    const map: Record<string, { peds: Set<string>; pcs: number; cub: number }> = {}
+    const totalPeds = new Set<string>()
+    let totalPcs = 0
+    let totalCub = 0
+
+    for (const f of PRAZO_CARDS) {
+      map[f] = { peds: new Set(), pcs: 0, cub: 0 }
+    }
+
+    for (const r of prePrazoRows) {
+      const f = r.calc_prazo || 'D+'
+      if (!map[f]) map[f] = { peds: new Set(), pcs: 0, cub: 0 }
+      const pedKey = r.calc_ped || String(r.id || '')
+      if (pedKey) {
+        map[f].peds.add(pedKey)
+        totalPeds.add(pedKey)
+      }
+      map[f].pcs += r.calc_qtd || 0
+      map[f].cub += r.calc_cub || 0
+      totalPcs += r.calc_qtd || 0
+      totalCub += r.calc_cub || 0
+    }
+
+    return {
+      total: { ped: totalPeds.size, pcs: totalPcs, cub: totalCub },
+      byFaixa: map,
+    }
+  }, [prePrazoRows])
+
+  // Linhas finais filtradas (incluindo Prazo)
+  const filteredRows = useMemo(() => {
+    if (filterPrazo.length === 0) return prePrazoRows
+    return prePrazoRows.filter(r => filterPrazo.includes(r.calc_prazo || 'D+'))
+  }, [prePrazoRows, filterPrazo])
+
+  // Ordenação
+  const sortedRows = useMemo(() => {
+    const dir = sortDir === 'asc' ? 1 : -1
+    return [...filteredRows].sort((a, b) => {
+      if (sortKey === 'calc_qtd') {
+        return ((a.calc_qtd || 0) - (b.calc_qtd || 0)) * dir
+      }
+      if (sortKey === 'preventrega') {
+        const da = String(a.preventrega || a.data_entrega_prevista || a.prazo_entrega || '')
+        const db = String(b.preventrega || b.data_entrega_prevista || b.prazo_entrega || '')
+        return da.localeCompare(db) * dir
+      }
+      const va = String(a[sortKey] ?? '')
+      const vb = String(b[sortKey] ?? '')
+      return va.localeCompare(vb, 'pt-BR') * dir
+    })
+  }, [filteredRows, sortKey, sortDir])
+
+  useEffect(() => {
+    setPage(1)
+  }, [
+    filterFllibfat,
+    filterStatusOp,
+    filterTipoModal,
+    filterRegioes,
+    filterModalidades,
+    filterCanal,
+    filterFrequencias,
+    search,
+    filterDestino,
+    filterLinha,
+    filterStatusPedido,
+    filterPrazo,
+    filterCodModal,
+    pageSize,
+  ])
+
+  const totalPages = Math.max(1, Math.ceil(sortedRows.length / pageSize))
+  const safePage = Math.min(page, totalPages)
+  const pageRows = useMemo(() => {
+    const start = (safePage - 1) * pageSize
+    return sortedRows.slice(start, start + pageSize)
+  }, [sortedRows, safePage, pageSize])
+
+  const handleSort = (key: SortKey) => {
+    if (sortKey === key) setSortDir(d => (d === 'asc' ? 'desc' : 'asc'))
+    else {
+      setSortKey(key)
+      setSortDir('asc')
+    }
+  }
+
+  const renderSortIcon = (key: SortKey) => {
+    if (sortKey !== key) return <ArrowUpDown size={10} className="opacity-35" />
+    return sortDir === 'asc' ? <ArrowUp size={11} className="text-cyan-300" /> : <ArrowDown size={11} className="text-cyan-300" />
+  }
+
+  const hasAnyFilter =
+    filterFllibfat.length > 0 ||
+    filterStatusOp.length > 0 ||
+    filterTipoModal.length > 0 ||
+    filterRegioes.length > 0 ||
+    filterModalidades.length > 0 ||
+    filterCanal.length > 0 ||
+    filterFrequencias.length > 0 ||
+    !!search ||
+    !!filterDestino ||
+    !!filterLinha ||
+    !!filterStatusPedido ||
+    filterPrazo.length > 0 ||
+    filterCodModal.length > 0
+
+  const clearAllFilters = () => {
+    setFilterFllibfat([])
+    setFilterStatusOp([])
+    setFilterTipoModal([])
+    setFilterRegioes([])
+    setFilterModalidades([])
+    setFilterCanal([])
+    setFilterFrequencias([])
+    setSearch('')
+    setFilterDestino('')
+    setFilterLinha('')
+    setFilterStatusPedido('')
+    setFilterPrazo([])
+    setFilterCodModal([])
+  }
+
+  const copyText = (text: string, label: string) => {
+    if (!text) return
+    navigator.clipboard?.writeText(text).then(() => {
+      setCopyToast(`${label} copiado!`)
+      setTimeout(() => setCopyToast(null), 2200)
+    })
+  }
+
+  const handleCopyAllPedidos = () => {
+    const uniquePeds = Array.from(new Set(sortedRows.map(r => r.calc_ped).filter(Boolean)))
+    if (uniquePeds.length === 0) return
+    copyText(uniquePeds.join('\n'), `${uniquePeds.length} pedido(s)`)
+  }
+
+  const handleExportExcel = () => {
+    if (sortedRows.length === 0) return
+    const data = sortedRows.map(r => ({
+      STATUS: r.calc_status_op || '-',
+      MODAL: r.calc_modalidade || '-',
+      LINHA: r.calc_linha || '-',
+      COD: r.calc_codmodal || '-',
+      'PREV. ENT.': formatDateBRShort(r.preventrega || r.data_entrega_prevista || r.prazo_entrega),
+      PRAZO: r.calc_prazo || '-',
+      LOTE: r.numlote || '-',
+      PEDIDO: r.calc_ped || '-',
+      ITEM: r.item || '-',
+      DESCRIÇÃO: r.descricao || '-',
+      QTD: r.calc_qtd || 0,
+    }))
+    const ws = XLSX.utils.json_to_sheet(data)
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'PickingPreventivo')
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[^0-9]/g, '')
+    XLSX.writeFile(wb, `RPP_Picking_Preventivo_${stamp}.xlsx`)
+  }
+
+  const handleExportCsv = () => {
+    if (sortedRows.length === 0) return
+    const header = ['STATUS', 'MODAL', 'LINHA', 'COD', 'PREV. ENT.', 'PRAZO', 'LOTE', 'PEDIDO', 'ITEM', 'DESCRIÇÃO', 'QTD']
+    const esc = (v: any) => {
+      const s = String(v ?? '')
+      return s.includes(';') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g, '""')}"` : s
+    }
+    const lines = [header.join(';')]
+    for (const r of sortedRows) {
+      lines.push(
+        [
+          r.calc_status_op || '-',
+          r.calc_modalidade || '-',
+          r.calc_linha || '-',
+          r.calc_codmodal || '-',
+          formatDateBRShort(r.preventrega || r.data_entrega_prevista || r.prazo_entrega),
+          r.calc_prazo || '-',
+          r.numlote || '-',
+          r.calc_ped || '-',
+          r.item || '-',
+          r.descricao || '-',
+          r.calc_qtd || 0,
+        ]
+          .map(esc)
+          .join(';')
+      )
+    }
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[^0-9]/g, '')
+    a.href = url
+    a.download = `RPP_Picking_Preventivo_${stamp}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  return (
+    <div className="space-y-3.5 relative">
+      {copyToast && (
+        <div className="fixed bottom-5 right-5 z-50 bg-slate-900 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow-lg flex items-center gap-1.5">
+          <Check size={13} className="text-emerald-400" />
+          {copyToast}
+        </div>
+      )}
+
+      {/* 1. SLICERS EXECUTIVOS (STATUS DA VENDA, CATEGORIA, SEGMENTAÇÃO) */}
+      <div className="flex flex-wrap items-stretch gap-3 w-full">
+        {/* CARD 1: STATUS DA VENDA */}
+        <div className="w-full sm:w-auto flex-initial bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden flex flex-col justify-between">
+          <div className="bg-gradient-to-r from-[#081e4b] via-[#0d2763] to-[#143775] px-3.5 py-2 flex items-center justify-between gap-3 text-white border-b border-blue-900/40">
+            <div className="flex items-center gap-2">
+              <Filter size={13} className="text-cyan-400" />
+              <span className="text-xs font-black tracking-wide">Status da Venda</span>
+            </div>
+            <span className="text-[10px] font-medium text-slate-200/90 bg-white/10 px-2 py-0.5 rounded-full border border-white/15 flex items-center gap-1">
+              <span>Selecione os status desejados</span>
+              <Info size={10} className="text-slate-300" />
+            </span>
+          </div>
+
+          <div className="p-3 space-y-2 flex-1 flex flex-col justify-around">
+            {/* Linha 1: FLLIBFAT */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setFilterFllibfat([])}
+                className={`flex items-center gap-1 px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer ${
+                  filterFllibfat.length === 0
+                    ? 'bg-[#0066ff] text-white shadow-sm border-transparent ring-2 ring-blue-300'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <Check size={12} className={filterFllibfat.length === 0 ? 'text-white' : 'hidden'} />
+                <span>Todos</span>
+              </button>
+
+              {[
+                { id: 'S', label: 'Liberado', icon: Zap, active: 'bg-[#0066ff] text-white ring-2 ring-blue-300' },
+                { id: 'N', label: 'Bloqueado', icon: Ban, active: 'bg-slate-800 text-white ring-2 ring-slate-400' },
+              ].map(it => {
+                const sel = filterFllibfat.includes(it.id)
+                const Ic = it.icon
+                return (
+                  <button
+                    key={it.id}
+                    type="button"
+                    onClick={() => toggleItem(setFilterFllibfat, it.id)}
+                    className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer ${
+                      sel ? `${it.active} border-transparent shadow-sm` : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Ic size={12} className={sel ? 'text-white' : 'text-slate-600'} />
+                    <span>{it.label}</span>
+                  </button>
+                )
+              })}
+
+              {filterFllibfat.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setFilterFllibfat([])}
+                  className="inline-flex items-center gap-1 text-[10.5px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer ml-1"
+                >
+                  <Trash2 size={11} /> Limpar
+                </button>
+              )}
+            </div>
+
+            {/* Linha 2: Status Operação */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setFilterStatusOp([])}
+                className={`flex items-center gap-1 px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer ${
+                  filterStatusOp.length === 0
+                    ? 'bg-[#0066ff] text-white shadow-sm border-transparent ring-2 ring-blue-300'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <ClipboardList size={12} className={filterStatusOp.length === 0 ? 'text-white' : 'text-slate-500'} />
+                <span>Todos</span>
+              </button>
+
+              {[
+                { id: 'EM CARTEIRA', label: 'Em Carteira', icon: Briefcase, active: 'bg-[#0066ff] text-white ring-2 ring-blue-300' },
+                { id: 'EM PROCESSO', label: 'Em Processo', icon: Settings, active: 'bg-amber-600 text-white ring-2 ring-amber-300' },
+              ].map(it => {
+                const sel = filterStatusOp.includes(it.id)
+                const Ic = it.icon
+                return (
+                  <button
+                    key={it.id}
+                    type="button"
+                    onClick={() => toggleItem(setFilterStatusOp, it.id)}
+                    className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer ${
+                      sel ? `${it.active} border-transparent shadow-sm` : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Ic size={12} className={sel ? 'text-white' : 'text-slate-600'} />
+                    <span>{it.label}</span>
+                  </button>
+                )
+              })}
+
+              {filterStatusOp.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setFilterStatusOp([])}
+                  className="inline-flex items-center gap-1 text-[10.5px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer ml-1"
+                >
+                  <Trash2 size={11} /> Limpar
+                </button>
+              )}
+            </div>
+
+            {/* Linha 3: Tipo Modal */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setFilterTipoModal([])}
+                className={`px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer ${
+                  filterTipoModal.length === 0
+                    ? 'bg-[#0066ff] text-white shadow-sm border-transparent ring-2 ring-blue-300'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                Todos
+              </button>
+
+              {[
+                { id: 'Venda', label: 'Venda', badge: 'RO/COU', icon: ShoppingCart, active: 'bg-[#0066ff] text-white ring-2 ring-blue-300' },
+                { id: 'Abastecimento', label: 'Aba', badge: 'ABA', icon: Fuel, active: 'bg-emerald-600 text-white ring-2 ring-emerald-300' },
+                { id: 'Tranfs', label: 'Tranfs', badge: 'TRF', icon: Truck, active: 'bg-purple-600 text-white ring-2 ring-purple-300' },
+              ].map(it => {
+                const sel = filterTipoModal.includes(it.id)
+                const Ic = it.icon
+                return (
+                  <button
+                    key={it.id}
+                    type="button"
+                    onClick={() => toggleItem(setFilterTipoModal, it.id)}
+                    className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer ${
+                      sel ? `${it.active} border-transparent shadow-sm` : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Ic size={12} className={sel ? 'text-white' : 'text-slate-600'} />
+                    <span>{it.label}</span>
+                    <span className={`text-[9px] px-1.5 py-0.2 rounded-full font-mono ${sel ? 'bg-white/25 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                      {it.badge}
+                    </span>
+                  </button>
+                )
+              })}
+
+              {filterTipoModal.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setFilterTipoModal([])}
+                  className="inline-flex items-center gap-1 text-[10.5px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer ml-1"
+                >
+                  <Trash2 size={11} /> Limpar
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* CARD 2: CATEGORIA */}
+        <div className="w-full sm:w-auto flex-initial bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden flex flex-col justify-between">
+          <div className="bg-gradient-to-r from-[#081e4b] via-[#0d2763] to-[#143775] px-3.5 py-2 flex items-center justify-between gap-3 text-white border-b border-blue-900/40">
+            <div className="flex items-center gap-2">
+              <Box size={13} className="text-cyan-400" />
+              <span className="text-xs font-black tracking-wide">Categoria</span>
+            </div>
+            <span className="text-[10px] font-medium text-slate-200/90 bg-white/10 px-2 py-0.5 rounded-full border border-white/15 flex items-center gap-1">
+              <span>Filtre por categoria</span>
+              <Info size={10} className="text-slate-300" />
+            </span>
+          </div>
+
+          <div className="p-3 space-y-2 flex-1 flex flex-col justify-around">
+            {/* Linha 1: Região */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setFilterRegioes([])}
+                className={`px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer ${
+                  filterRegioes.length === 0
+                    ? 'bg-[#0066ff] text-white shadow-sm border-transparent ring-2 ring-blue-300'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                Todos
+              </button>
+              {options.regioes.map(reg => {
+                const sel = filterRegioes.includes(reg)
+                const ru = reg.toUpperCase()
+                const label = ru === 'METROPOLITANA' ? 'RMF' : reg
+                const RegIcon = ru === 'CAPITAL' ? Landmark : ru === 'METROPOLITANA' ? Building : MapPin
+                const active =
+                  ru === 'CAPITAL'
+                    ? 'bg-[#0066ff] text-white ring-2 ring-blue-300'
+                    : ru === 'METROPOLITANA'
+                    ? 'bg-indigo-600 text-white ring-2 ring-indigo-300'
+                    : 'bg-teal-600 text-white ring-2 ring-teal-300'
+                return (
+                  <button
+                    key={reg}
+                    type="button"
+                    onClick={() => toggleItem(setFilterRegioes, reg)}
+                    className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer ${
+                      sel ? `${active} border-transparent shadow-sm` : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <RegIcon size={12} className={sel ? 'text-white' : 'text-slate-600'} />
+                    <span>{label}</span>
+                  </button>
+                )
+              })}
+            </div>
+
+            {/* Linha 2: Modalidade */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setFilterModalidades([])}
+                className={`px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer ${
+                  filterModalidades.length === 0
+                    ? 'bg-[#0066ff] text-white shadow-sm border-transparent ring-2 ring-blue-300'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                Todos
+              </button>
+              {options.modalidades.map(mod => {
+                const sel = filterModalidades.includes(mod)
+                return (
+                  <button
+                    key={mod}
+                    type="button"
+                    onClick={() => toggleItem(setFilterModalidades, mod)}
+                    className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer ${
+                      sel
+                        ? 'bg-[#0066ff] text-white border-transparent shadow-sm ring-2 ring-blue-300'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Truck size={11} className={sel ? 'text-white' : 'text-slate-500'} />
+                    <span>{mod}</span>
+                  </button>
+                )
+              })}
+            </div>
+
+            {/* Linha 3: Canal (SITE / LOJA) */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setFilterCanal([])}
+                className={`px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer ${
+                  filterCanal.length === 0
+                    ? 'bg-[#0066ff] text-white shadow-sm border-transparent ring-2 ring-blue-300'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                Todos
+              </button>
+              {[
+                { id: 'SITE', label: 'SITE', icon: Globe },
+                { id: 'LOJA', label: 'LOJA', icon: Store },
+              ].map(it => {
+                const sel = filterCanal.includes(it.id)
+                const Ic = it.icon
+                return (
+                  <button
+                    key={it.id}
+                    type="button"
+                    onClick={() => toggleItem(setFilterCanal, it.id)}
+                    className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer ${
+                      sel
+                        ? 'bg-[#0066ff] text-white border-transparent shadow-sm ring-2 ring-blue-300'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Ic size={12} className={sel ? 'text-white' : 'text-slate-600'} />
+                    <span>{it.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* CARD 3: SEGMENTAÇÃO */}
+        <div className="w-full sm:w-auto flex-initial bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden flex flex-col justify-between">
+          <div className="bg-gradient-to-r from-[#081e4b] via-[#0d2763] to-[#143775] px-3.5 py-2 flex items-center justify-between gap-3 text-white border-b border-blue-900/40">
+            <div className="flex items-center gap-2">
+              <Users size={13} className="text-cyan-400" />
+              <span className="text-xs font-black tracking-wide">Segmentação</span>
+            </div>
+            <span className="text-[10px] font-medium text-slate-200/90 bg-white/10 px-2 py-0.5 rounded-full border border-white/15">
+              Selecione o segmento
+            </span>
+          </div>
+
+          <div className="p-3 flex-1 flex items-center">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setFilterFrequencias([])}
+                className={`px-3 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer ${
+                  filterFrequencias.length === 0
+                    ? 'bg-[#0066ff] text-white shadow-sm border-transparent ring-2 ring-blue-300'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                Todos
+              </button>
+              {DIAS_SEMANA_SIGLAS.map(dia => {
+                const sel = filterFrequencias.includes(dia)
+                return (
+                  <button
+                    key={dia}
+                    type="button"
+                    onClick={() => toggleItem(setFilterFrequencias, dia)}
+                    className={`px-2.5 py-1 text-xs font-bold rounded-full border transition-all cursor-pointer ${
+                      sel
+                        ? 'bg-[#0066ff] text-white border-transparent shadow-sm ring-2 ring-blue-300'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {dia}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 2. BUSCA RÁPIDA + DESTINO + LINHA + STATUS PEDIDO + AÇÕES */}
+      <div className="flex flex-wrap items-end justify-between gap-2.5 bg-white rounded-2xl border border-slate-200 p-3 shadow-2xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 flex-1 min-w-[280px]">
+          <div>
+            <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1 flex items-center gap-1">
+              <Search size={10} /> Busca Rápida
+            </label>
+            <input
+              type="text"
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              placeholder="Destino, pedidos, lote, item..."
+              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-800"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Destino</label>
+            <select
+              value={filterDestino}
+              onChange={e => setFilterDestino(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white text-slate-800"
+            >
+              <option value="">Todos os Destinos</option>
+              {options.destinos.map(d => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Linha</label>
+            <select
+              value={filterLinha}
+              onChange={e => setFilterLinha(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white text-slate-800"
+            >
+              <option value="">Todas as Linhas</option>
+              {options.linhas.map(l => (
+                <option key={l} value={l}>{l}</option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Status Pedido</label>
+            <select
+              value={filterStatusPedido}
+              onChange={e => setFilterStatusPedido(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white text-slate-800"
+            >
+              <option value="">Todos os Status</option>
+              {options.statusPedidos.map(s => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          {hasAnyFilter && (
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <X size={12} /> Limpar Filtros
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            disabled={sortedRows.length === 0}
+            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <FileSpreadsheet size={13} /> Excel
+          </button>
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={sortedRows.length === 0}
+            className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Download size={13} /> CSV
+          </button>
+        </div>
+      </div>
+
+      {/* 3. FAIXA DE CARDS DE PRAZO (TODOS, VENCIDO, BLOQUEADO, ERRO, D0..D7, D+) */}
+      <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-13 gap-1.5">
+        {/* Card TODOS */}
+        <button
+          type="button"
+          onClick={() => setFilterPrazo([])}
+          className={`text-left rounded-xl border bg-white overflow-hidden transition-all cursor-pointer ${
+            filterPrazo.length === 0
+              ? 'border-[#081e4b] ring-2 ring-blue-300 shadow-sm'
+              : 'border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <div className="text-[9px] font-bold text-center text-slate-500 pt-1">Geral</div>
+          <div className="mx-1 my-0.5 py-1 rounded-lg bg-[#081e4b] text-white text-center text-[11px] font-black tracking-wide">
+            TODOS
+          </div>
+          <div className="px-2 py-1.5 space-y-0.5 text-[10px]">
+            <div className="flex justify-between gap-1">
+              <span className="text-slate-400 font-bold">PED</span>
+              <span className="font-mono font-black text-slate-900">{prazoStats.total.ped.toLocaleString('pt-BR')}</span>
+            </div>
+            <div className="flex justify-between gap-1">
+              <span className="text-slate-400 font-bold">PÇS</span>
+              <span className="font-mono font-black text-slate-900">{prazoStats.total.pcs.toLocaleString('pt-BR')}</span>
+            </div>
+            <div className="flex justify-between gap-1">
+              <span className="text-slate-400 font-bold">M³</span>
+              <span className="font-mono font-black text-slate-900">
+                {prazoStats.total.cub.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+              </span>
+            </div>
+          </div>
+        </button>
+
+        {PRAZO_CARDS.map(faixa => {
+          const isSelected = filterPrazo.includes(faixa)
+          const st = prazoStats.byFaixa[faixa]
+          const ped = st?.peds.size || 0
+          const pcs = st?.pcs || 0
+          const cub = st?.cub || 0
+          const cal = getFaixaCalendarDate(faixa, opRefDate)
+          const style = getPrazoCardStyle(faixa, isSelected)
+
+          return (
+            <button
+              key={faixa}
+              type="button"
+              onClick={() => toggleItem(setFilterPrazo, faixa)}
+              className={`text-left rounded-xl border bg-white overflow-hidden transition-all cursor-pointer ${style.border}`}
+            >
+              <div className={`text-[9px] font-bold text-center pt-1 truncate px-1 ${style.labelColor}`}>
+                {cal.dateLabel}
+              </div>
+              <div className={`mx-1 my-0.5 py-1 rounded-lg text-center text-[11px] font-black ${style.headerBg} ${style.headerText}`}>
+                {faixa}
+              </div>
+              <div className="px-2 py-1.5 space-y-0.5 text-[10px]">
+                <div className="flex justify-between gap-1">
+                  <span className="text-slate-400 font-bold">PED</span>
+                  <span className="font-mono font-black text-slate-800">{ped > 0 ? ped.toLocaleString('pt-BR') : '-'}</span>
+                </div>
+                <div className="flex justify-between gap-1">
+                  <span className="text-slate-400 font-bold">PÇS</span>
+                  <span className="font-mono font-black text-slate-800">{pcs > 0 ? pcs.toLocaleString('pt-BR') : '-'}</span>
+                </div>
+                <div className="flex justify-between gap-1">
+                  <span className="text-slate-400 font-bold">M³</span>
+                  <span className="font-mono font-black text-slate-800">
+                    {cub > 0 ? cub.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '-'}
+                  </span>
+                </div>
+              </div>
+            </button>
+          )
+        })}
+      </div>
+
+      {/* 4. PÍLULAS DE CÓDIGOS DE MODALIDADE */}
+      <div className="flex items-center gap-1.5 flex-wrap bg-white rounded-xl border border-slate-200 px-3 py-2 shadow-2xs">
+        <button
+          type="button"
+          onClick={() => setFilterCodModal([])}
+          className={`px-3 py-1 rounded-lg text-[11px] font-black transition-all cursor-pointer ${
+            filterCodModal.length === 0
+              ? 'bg-[#081e4b] text-white shadow-2xs'
+              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+          }`}
+        >
+          TODOS
+        </button>
+
+        {codModalGroups.vendasOutros.length > 0 && (
+          <div className="flex items-center gap-1 flex-wrap pl-1">
+            <span className="text-[10px] font-extrabold text-slate-400 uppercase mr-0.5">VENDAS:</span>
+            {codModalGroups.vendasOutros.map(cod => {
+              const sel = filterCodModal.includes(cod)
+              return (
+                <button
+                  key={cod}
+                  type="button"
+                  onClick={() => toggleItem(setFilterCodModal, cod)}
+                  className={`px-2 py-0.5 rounded-md text-[10.5px] font-black transition-all cursor-pointer ${
+                    sel
+                      ? 'bg-[#0066ff] text-white ring-2 ring-blue-300'
+                      : 'bg-blue-600/90 text-white hover:bg-blue-700'
+                  }`}
+                >
+                  {cod}
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        {codModalGroups.abaVendas.length > 0 && (
+          <div className="flex items-center gap-1 flex-wrap pl-1">
+            <span className="text-[10px] font-extrabold text-slate-400 uppercase mr-0.5">ABA VENDAS:</span>
+            {codModalGroups.abaVendas.map(cod => {
+              const sel = filterCodModal.includes(cod)
+              return (
+                <button
+                  key={cod}
+                  type="button"
+                  onClick={() => toggleItem(setFilterCodModal, cod)}
+                  className={`px-2 py-0.5 rounded-md text-[10.5px] font-black transition-all cursor-pointer ${
+                    sel
+                      ? 'bg-purple-800 text-white ring-2 ring-purple-300'
+                      : 'bg-purple-700/90 text-white hover:bg-purple-800'
+                  }`}
+                >
+                  {cod}
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        {codModalGroups.abaPure.length > 0 && (
+          <div className="flex items-center gap-1 flex-wrap pl-1">
+            <span className="text-[10px] font-extrabold text-slate-400 uppercase mr-0.5">ABA:</span>
+            {codModalGroups.abaPure.map(cod => {
+              const sel = filterCodModal.includes(cod)
+              return (
+                <button
+                  key={cod}
+                  type="button"
+                  onClick={() => toggleItem(setFilterCodModal, cod)}
+                  className={`px-2 py-0.5 rounded-md text-[10.5px] font-black transition-all cursor-pointer ${
+                    sel
+                      ? 'bg-purple-800 text-white ring-2 ring-purple-300'
+                      : 'bg-purple-700/90 text-white hover:bg-purple-800'
+                  }`}
+                >
+                  {cod}
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* 5. TABELA DETALHADA DA CARTEIRA (10 COLUNAS EXATAS) */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+        <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2 flex-wrap text-xs">
+          <div className="font-bold text-slate-700 flex items-center gap-2">
+            <Package size={14} className="text-blue-600" />
+            <span>{sortedRows.length.toLocaleString('pt-BR')} linha(s) na carteira</span>
+            <span className="text-slate-400 font-normal">
+              • {prazoStats.total.ped.toLocaleString('pt-BR')} pedidos únicos
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-slate-500">Linhas/página:</span>
+            <select
+              value={pageSize}
+              onChange={e => setPageSize(Number(e.target.value))}
+              className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-700"
+            >
+              <option value={50}>50</option>
+              <option value={100}>100</option>
+              <option value={250}>250</option>
+              <option value={500}>500</option>
+            </select>
+          </div>
+        </div>
+
+        {loading && rows.length === 0 ? (
+          <div className="py-16 text-center text-xs text-slate-400">Carregando carteira PCP...</div>
+        ) : sortedRows.length === 0 ? (
+          <div className="py-16 text-center text-xs text-slate-500">
+            Nenhum item encontrado com os filtros selecionados.
+          </div>
+        ) : (
+          <>
+            <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
+              <table className="w-full text-[11px] border-collapse">
+                <thead className="sticky top-0 z-10 bg-[#0b2545] text-white text-[10px] uppercase">
+                  <tr>
+                    <th onClick={() => handleSort('calc_status_op')} className="px-3 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e]">
+                      <span className="inline-flex items-center gap-1">STATUS {renderSortIcon('calc_status_op')}</span>
+                    </th>
+                    <th onClick={() => handleSort('calc_modalidade')} className="px-3 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e]">
+                      <span className="inline-flex items-center gap-1">MODAL {renderSortIcon('calc_modalidade')}</span>
+                    </th>
+                    <th onClick={() => handleSort('calc_linha')} className="px-3 py-2.5 text-left font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e]">
+                      <span className="inline-flex items-center gap-1">LINHA {renderSortIcon('calc_linha')}</span>
+                    </th>
+                    <th onClick={() => handleSort('calc_codmodal')} className="px-3 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e]">
+                      <span className="inline-flex items-center gap-1">COD {renderSortIcon('calc_codmodal')}</span>
+                    </th>
+                    <th onClick={() => handleSort('preventrega')} className="px-3 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e]">
+                      <span className="inline-flex items-center gap-1">PREV. ENT. {renderSortIcon('preventrega')}</span>
+                    </th>
+                    <th onClick={() => handleSort('numlote')} className="px-3 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e]">
+                      <span className="inline-flex items-center gap-1">LOTE {renderSortIcon('numlote')}</span>
+                    </th>
+                    <th className="px-3 py-2.5 text-center font-bold whitespace-nowrap">
+                      <span className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleSort('calc_ped')}
+                          className="inline-flex items-center gap-1 cursor-pointer hover:text-cyan-300"
+                        >
+                          PEDIDO {renderSortIcon('calc_ped')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleCopyAllPedidos}
+                          title="Copiar todos os pedidos filtrados"
+                          className="p-0.5 rounded bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+                        >
+                          <Copy size={11} />
+                        </button>
+                      </span>
+                    </th>
+                    <th onClick={() => handleSort('item')} className="px-3 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e]">
+                      <span className="inline-flex items-center gap-1">ITEM {renderSortIcon('item')}</span>
+                    </th>
+                    <th onClick={() => handleSort('descricao')} className="px-3 py-2.5 text-left font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e]">
+                      <span className="inline-flex items-center gap-1">DESCRIÇÃO {renderSortIcon('descricao')}</span>
+                    </th>
+                    <th onClick={() => handleSort('calc_qtd')} className="px-3 py-2.5 text-right font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e]">
+                      <span className="inline-flex items-center gap-1">QTD {renderSortIcon('calc_qtd')}</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {pageRows.map((r, idx) => {
+                    const isProcesso = r.calc_status_op === 'EM PROCESSO'
+                    const dtPrev = formatDateBRShort(r.preventrega || r.data_entrega_prevista || r.prazo_entrega)
+                    return (
+                      <tr key={`${r.calc_ped}-${r.item}-${idx}`} className="hover:bg-blue-50/40">
+                        <td className="px-3 py-2 text-center whitespace-nowrap">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-black border ${
+                              isProcesso
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : 'bg-blue-50 text-blue-700 border-blue-200'
+                            }`}
+                          >
+                            {r.calc_status_op || '-'}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-center whitespace-nowrap">
+                          <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold">
+                            {r.calc_modalidade || '-'}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-slate-700 font-medium whitespace-nowrap">
+                          {r.calc_linha || '-'}
+                        </td>
+                        <td className="px-3 py-2 text-center font-mono font-bold text-slate-800 whitespace-nowrap">
+                          {r.calc_codmodal || '-'}
+                        </td>
+                        <td className="px-3 py-2 text-center whitespace-nowrap">
+                          <span className="font-mono text-slate-700 mr-1.5">{dtPrev}</span>
+                          <span className={`inline-block px-1.5 py-0.5 rounded border text-[10px] font-bold ${getPrazoBadgeClass(r.calc_prazo)}`}>
+                            {r.calc_prazo || '-'}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-center font-mono text-slate-600 whitespace-nowrap">
+                          {r.numlote !== undefined && r.numlote !== null && String(r.numlote).trim() !== '' ? String(r.numlote) : '-'}
+                        </td>
+                        <td className="px-3 py-2 text-center font-mono font-bold text-slate-900 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => copyText(r.calc_ped, `Pedido ${r.calc_ped}`)}
+                            className="hover:text-blue-600 cursor-pointer"
+                            title="Clique para copiar pedido"
+                          >
+                            {r.calc_ped || '-'}
+                          </button>
+                        </td>
+                        <td className="px-3 py-2 text-center font-mono font-bold text-blue-600 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => copyText(String(r.item || ''), `Item ${r.item}`)}
+                            className="hover:underline cursor-pointer"
+                            title="Clique para copiar código do item"
+                          >
+                            {r.item || '-'}
+                          </button>
+                        </td>
+                        <td className="px-3 py-2 text-slate-700 font-medium max-w-[360px] truncate" title={r.descricao || ''}>
+                          {r.descricao || '-'}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono font-black text-slate-900 whitespace-nowrap">
+                          {(r.calc_qtd || 0).toLocaleString('pt-BR')}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* PAGINAÇÃO */}
+            <div className="px-4 py-2.5 border-t border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2 flex-wrap text-xs">
+              <span className="text-slate-500">
+                Página <strong className="text-slate-800">{safePage}</strong> de{' '}
+                <strong className="text-slate-800">{totalPages.toLocaleString('pt-BR')}</strong>
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPage(p => Math.max(1, p - 1))}
+                  disabled={safePage <= 1}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <ChevronLeft size={13} /> Anterior
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                  disabled={safePage >= totalPages}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  Próxima <ChevronRight size={13} />
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}

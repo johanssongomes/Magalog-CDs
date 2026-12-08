@@ -11388,9 +11388,76 @@ export const PcpJsMartinsPage: React.FC = () => {
       {/* ------------------------------------------------------------------ */}
       {/* ABA 8: R.P.P (PICKING PREVENTIVO, PICKING REVERSO E ESTOQUE)       */}
       {/* ------------------------------------------------------------------ */}
-      {activeTab === 'rpp' && (
-        <RppTab />
-      )}
+      {activeTab === 'rpp' && (() => {
+        const allRows = fullPlanningData.length > 0 ? fullPlanningData : getLocalData()
+        const opRefDate = getOperationalReferenceDate(allRows)
+        const enrichedCarteira = allRows.map((r: any) => {
+          const cod = String(r.codmodal || r.CODMODAL || '').trim().toUpperCase()
+          const modalidade = modalMap[cod] || String(r.descricaomodal || r.DESCRICAOMODAL || '-')
+          const isAbaVendas = cod === 'RET' || cod === 'LEN' || cod === 'RLE'
+          const isAba = modalidade.trim().toUpperCase() === 'ABA' && !isAbaVendas
+
+          const rawRota = String(r.descricaorota || r.DESCRICAOROTA || '').trim()
+          const rawCep = r.cep_entrega || r.CEP_ENTREGA
+          const numPed = String(r.numpedven || r.NUMPEDVEN || '').trim()
+          const resolvedRota = resolveRouteByCep(rawRota, rawCep, r.codmodal || r.CODMODAL, r.descricaomodal || r.DESCRICAOMODAL, numPed)
+
+          let rotaInfo = { destino: '-', regiao: '-' }
+          const filEntregaKey = String(r.filentrega || r.FILENTREGA || '').trim().toUpperCase()
+          const rotaKey = resolvedRota.trim().toUpperCase()
+
+          if (rotaKey === 'LOGPLACE') {
+            rotaInfo = { destino: 'LOGPLACE', regiao: 'INTERIOR' }
+          } else if (isAba || isAbaVendas) {
+            rotaInfo = findRotaInfo(filEntregaKey) || findRotaInfo(rotaKey) || { destino: '-', regiao: '-' }
+          } else {
+            rotaInfo = findRotaInfo(rotaKey) || { destino: '-', regiao: '-' }
+          }
+
+          const regiao = rotaInfo.regiao !== '-' ? rotaInfo.regiao : 'INTERIOR'
+          const destino = rotaInfo.destino !== '-' ? rotaInfo.destino : (resolvedRota || (r.filentrega || r.FILENTREGA ? `Filial ${r.filentrega || r.FILENTREGA}` : 'OUTROS'))
+          const frequencia = (rotaInfo as any).frequencia && (rotaInfo as any).frequencia.length > 0
+            ? (rotaInfo as any).frequencia
+            : extractFrequenciaFromDestino(destino)
+          const statusOperacao = String(r.status_operacao || r.STATUS_OPERACAO || '')
+          const statusPedido = getStatusPedidoDesc(r.status !== undefined ? r.status : (r.STATUS !== undefined ? r.STATUS : ''))
+          const linha = String(r.linha || r.LINHA || '')
+          const fllibfat = String(r.fllibfat || r.FLLIBFAT || 'S').trim().toUpperCase()
+          const tipoModal = getTipoModal(modalidade)
+          const prazoFaixa = getPrazoFaixa(r, isAba, opRefDate)
+
+          return {
+            ...r,
+            calc_codmodal: cod,
+            descricaorota: resolvedRota,
+            calc_regiao: regiao,
+            calc_destino: destino,
+            calc_frequencia: frequencia,
+            calc_canal: Number(r.codfil ?? r.CODFIL) === 200 ? 'SITE' : 'LOJA',
+            calc_modalidade: modalidade,
+            calc_tipo_modal: tipoModal,
+            calc_fllibfat: fllibfat,
+            calc_status_op: statusOperacao,
+            calc_status_pedido: statusPedido,
+            calc_linha: linha,
+            calc_prazo: prazoFaixa,
+            calc_ped: numPed,
+            calc_qtd: (() => {
+              const q = Number(r.qtcomp !== undefined ? r.qtcomp : (r.QTCOMP !== undefined ? r.QTCOMP : 0))
+              return q || Number(r.fisico || r.FISICO || r.qtped || r.QTPED) || 1
+            })(),
+            calc_cub: Number(r.cub_tot || r.CUB_TOT) || 0,
+          }
+        })
+
+        return (
+          <RppTab
+            carteiraRows={enrichedCarteira}
+            opRefDate={opRefDate}
+            loadingCarteira={loading}
+          />
+        )
+      })()}
 
       {/* ------------------------------------------------------------------ */}
       {activeTab === 'programacao' && (
