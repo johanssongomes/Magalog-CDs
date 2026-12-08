@@ -804,7 +804,7 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
 
       {/* 2. BUSCA RÁPIDA + DESTINO + LINHA + STATUS PEDIDO + AÇÕES */}
       <div className="flex flex-wrap items-end justify-between gap-2.5 bg-white rounded-2xl border border-slate-200 p-3 shadow-2xs">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 flex-1 min-w-[280px]">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 flex-1 max-w-[920px]">
           <div>
             <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1 flex items-center gap-1">
               <Search size={10} /> Busca Rápida
@@ -890,81 +890,83 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
         </div>
       </div>
 
-      {/* 3. FAIXA DE CARDS DE PRAZO (TODOS, VENCIDO, BLOQUEADO, ERRO, D0..D7, D+) */}
-      <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-13 gap-1.5">
-        {/* Card TODOS */}
-        <button
-          type="button"
-          onClick={() => setFilterPrazo([])}
-          className={`text-left rounded-xl border bg-white overflow-hidden transition-all cursor-pointer ${
-            filterPrazo.length === 0
-              ? 'border-[#081e4b] ring-2 ring-blue-300 shadow-sm'
-              : 'border-slate-200 hover:border-slate-300'
-          }`}
-        >
-          <div className="text-[9px] font-bold text-center text-slate-500 pt-1">Geral</div>
-          <div className="mx-1 my-0.5 py-1 rounded-lg bg-[#081e4b] text-white text-center text-[11px] font-black tracking-wide">
-            TODOS
-          </div>
-          <div className="px-2 py-1.5 space-y-0.5 text-[10px]">
-            <div className="flex justify-between gap-1">
-              <span className="text-slate-400 font-bold">PED</span>
-              <span className="font-mono font-black text-slate-900">{prazoStats.total.ped.toLocaleString('pt-BR')}</span>
+      {/* 3. FAIXA DE CARDS DE PRAZO EM 1 ÚNICA LINHA (TODOS, VENCIDO, BLOQUEADO, ERRO, D0..D7, D+) */}
+      <div className="overflow-x-auto pb-1">
+        <div className="grid grid-cols-[repeat(13,minmax(92px,104px))] gap-1.5 w-fit">
+          {/* Card TODOS */}
+          <button
+            type="button"
+            onClick={() => setFilterPrazo([])}
+            className={`text-left rounded-xl border bg-white overflow-hidden transition-all cursor-pointer ${
+              filterPrazo.length === 0
+                ? 'border-[#081e4b] ring-2 ring-blue-300 shadow-sm'
+                : 'border-slate-200 hover:border-slate-300'
+            }`}
+          >
+            <div className="text-[9px] font-bold text-center text-slate-500 pt-1">Geral</div>
+            <div className="mx-1 my-0.5 py-1 rounded-lg bg-[#081e4b] text-white text-center text-[11px] font-black tracking-wide">
+              TODOS
             </div>
-            <div className="flex justify-between gap-1">
-              <span className="text-slate-400 font-bold">PÇS</span>
-              <span className="font-mono font-black text-slate-900">{prazoStats.total.pcs.toLocaleString('pt-BR')}</span>
+            <div className="px-2 py-1.5 space-y-0.5 text-[10px]">
+              <div className="flex justify-between gap-1">
+                <span className="text-slate-400 font-bold">PED</span>
+                <span className="font-mono font-black text-slate-900">{prazoStats.total.ped.toLocaleString('pt-BR')}</span>
+              </div>
+              <div className="flex justify-between gap-1">
+                <span className="text-slate-400 font-bold">PÇS</span>
+                <span className="font-mono font-black text-slate-900">{prazoStats.total.pcs.toLocaleString('pt-BR')}</span>
+              </div>
+              <div className="flex justify-between gap-1">
+                <span className="text-slate-400 font-bold">M³</span>
+                <span className="font-mono font-black text-slate-900">
+                  {prazoStats.total.cub.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                </span>
+              </div>
             </div>
-            <div className="flex justify-between gap-1">
-              <span className="text-slate-400 font-bold">M³</span>
-              <span className="font-mono font-black text-slate-900">
-                {prazoStats.total.cub.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
-              </span>
-            </div>
-          </div>
-        </button>
+          </button>
 
-        {PRAZO_CARDS.map(faixa => {
-          const isSelected = filterPrazo.includes(faixa)
-          const st = prazoStats.byFaixa[faixa]
-          const ped = st?.peds.size || 0
-          const pcs = st?.pcs || 0
-          const cub = st?.cub || 0
-          const cal = getFaixaCalendarDate(faixa, opRefDate)
-          const style = getPrazoCardStyle(faixa, isSelected)
+          {PRAZO_CARDS.map(faixa => {
+            const isSelected = filterPrazo.includes(faixa)
+            const st = prazoStats.byFaixa[faixa]
+            const ped = st?.peds.size || 0
+            const pcs = st?.pcs || 0
+            const cub = st?.cub || 0
+            const cal = getFaixaCalendarDate(faixa, opRefDate)
+            const style = getPrazoCardStyle(faixa, isSelected)
 
-          return (
-            <button
-              key={faixa}
-              type="button"
-              onClick={() => toggleItem(setFilterPrazo, faixa)}
-              className={`text-left rounded-xl border bg-white overflow-hidden transition-all cursor-pointer ${style.border}`}
-            >
-              <div className={`text-[9px] font-bold text-center pt-1 truncate px-1 ${style.labelColor}`}>
-                {cal.dateLabel}
-              </div>
-              <div className={`mx-1 my-0.5 py-1 rounded-lg text-center text-[11px] font-black ${style.headerBg} ${style.headerText}`}>
-                {faixa}
-              </div>
-              <div className="px-2 py-1.5 space-y-0.5 text-[10px]">
-                <div className="flex justify-between gap-1">
-                  <span className="text-slate-400 font-bold">PED</span>
-                  <span className="font-mono font-black text-slate-800">{ped > 0 ? ped.toLocaleString('pt-BR') : '-'}</span>
+            return (
+              <button
+                key={faixa}
+                type="button"
+                onClick={() => toggleItem(setFilterPrazo, faixa)}
+                className={`text-left rounded-xl border bg-white overflow-hidden transition-all cursor-pointer ${style.border}`}
+              >
+                <div className={`text-[9px] font-bold text-center pt-1 truncate px-1 ${style.labelColor}`}>
+                  {cal.dateLabel}
                 </div>
-                <div className="flex justify-between gap-1">
-                  <span className="text-slate-400 font-bold">PÇS</span>
-                  <span className="font-mono font-black text-slate-800">{pcs > 0 ? pcs.toLocaleString('pt-BR') : '-'}</span>
+                <div className={`mx-1 my-0.5 py-1 rounded-lg text-center text-[11px] font-black ${style.headerBg} ${style.headerText}`}>
+                  {faixa}
                 </div>
-                <div className="flex justify-between gap-1">
-                  <span className="text-slate-400 font-bold">M³</span>
-                  <span className="font-mono font-black text-slate-800">
-                    {cub > 0 ? cub.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '-'}
-                  </span>
+                <div className="px-2 py-1.5 space-y-0.5 text-[10px]">
+                  <div className="flex justify-between gap-1">
+                    <span className="text-slate-400 font-bold">PED</span>
+                    <span className="font-mono font-black text-slate-800">{ped > 0 ? ped.toLocaleString('pt-BR') : '-'}</span>
+                  </div>
+                  <div className="flex justify-between gap-1">
+                    <span className="text-slate-400 font-bold">PÇS</span>
+                    <span className="font-mono font-black text-slate-800">{pcs > 0 ? pcs.toLocaleString('pt-BR') : '-'}</span>
+                  </div>
+                  <div className="flex justify-between gap-1">
+                    <span className="text-slate-400 font-bold">M³</span>
+                    <span className="font-mono font-black text-slate-800">
+                      {cub > 0 ? cub.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '-'}
+                    </span>
+                  </div>
                 </div>
-              </div>
-            </button>
-          )
-        })}
+              </button>
+            )
+          })}
+        </div>
       </div>
 
       {/* 4. PÍLULAS DE CÓDIGOS DE MODALIDADE */}
@@ -1086,28 +1088,40 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
         ) : (
           <>
             <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
-              <table className="w-full text-[11px] border-collapse">
+              <table className="w-full table-fixed min-w-[1160px] text-[11px] border-collapse">
+                <colgroup>
+                  <col className="w-[108px]" />
+                  <col className="w-[108px]" />
+                  <col className="w-[210px]" />
+                  <col className="w-[62px]" />
+                  <col className="w-[138px]" />
+                  <col className="w-[92px]" />
+                  <col className="w-[118px]" />
+                  <col className="w-[92px]" />
+                  <col />
+                  <col className="w-[74px]" />
+                </colgroup>
                 <thead className="sticky top-0 z-10 bg-[#0b2545] text-white text-[10px] uppercase">
                   <tr>
-                    <th onClick={() => handleSort('calc_status_op')} className="px-3 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e]">
+                    <th onClick={() => handleSort('calc_status_op')} className="px-2.5 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
                       <span className="inline-flex items-center gap-1">STATUS {renderSortIcon('calc_status_op')}</span>
                     </th>
-                    <th onClick={() => handleSort('calc_modalidade')} className="px-3 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e]">
+                    <th onClick={() => handleSort('calc_modalidade')} className="px-2.5 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
                       <span className="inline-flex items-center gap-1">MODAL {renderSortIcon('calc_modalidade')}</span>
                     </th>
-                    <th onClick={() => handleSort('calc_linha')} className="px-3 py-2.5 text-left font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e]">
+                    <th onClick={() => handleSort('calc_linha')} className="px-2.5 py-2.5 text-left font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
                       <span className="inline-flex items-center gap-1">LINHA {renderSortIcon('calc_linha')}</span>
                     </th>
-                    <th onClick={() => handleSort('calc_codmodal')} className="px-3 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e]">
+                    <th onClick={() => handleSort('calc_codmodal')} className="px-2 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
                       <span className="inline-flex items-center gap-1">COD {renderSortIcon('calc_codmodal')}</span>
                     </th>
-                    <th onClick={() => handleSort('preventrega')} className="px-3 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e]">
+                    <th onClick={() => handleSort('preventrega')} className="px-2.5 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
                       <span className="inline-flex items-center gap-1">PREV. ENT. {renderSortIcon('preventrega')}</span>
                     </th>
-                    <th onClick={() => handleSort('numlote')} className="px-3 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e]">
+                    <th onClick={() => handleSort('numlote')} className="px-2 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
                       <span className="inline-flex items-center gap-1">LOTE {renderSortIcon('numlote')}</span>
                     </th>
-                    <th className="px-3 py-2.5 text-center font-bold whitespace-nowrap">
+                    <th className="px-2.5 py-2.5 text-center font-bold whitespace-nowrap border-r border-white/10">
                       <span className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
@@ -1126,10 +1140,10 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
                         </button>
                       </span>
                     </th>
-                    <th onClick={() => handleSort('item')} className="px-3 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e]">
+                    <th onClick={() => handleSort('item')} className="px-2.5 py-2.5 text-center font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
                       <span className="inline-flex items-center gap-1">ITEM {renderSortIcon('item')}</span>
                     </th>
-                    <th onClick={() => handleSort('descricao')} className="px-3 py-2.5 text-left font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e]">
+                    <th onClick={() => handleSort('descricao')} className="px-3 py-2.5 text-left font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e] border-r border-white/10">
                       <span className="inline-flex items-center gap-1">DESCRIÇÃO {renderSortIcon('descricao')}</span>
                     </th>
                     <th onClick={() => handleSort('calc_qtd')} className="px-3 py-2.5 text-right font-bold cursor-pointer select-none whitespace-nowrap hover:bg-[#12335e]">
@@ -1140,10 +1154,10 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
                 <tbody className="divide-y divide-slate-100">
                   {pageRows.map((r, idx) => {
                     const isProcesso = r.calc_status_op === 'EM PROCESSO'
-                    const dtPrev = formatDateBRShort(r.preventrega || r.data_entrega_prevista || r.prazo_entrega)
+                    const dtPrev = formatDateBRShort(r.preventrega || r.data_entrega_prevista || r.prazo_entrega || r.dtpedido)
                     return (
                       <tr key={`${r.calc_ped}-${r.item}-${idx}`} className="hover:bg-blue-50/40">
-                        <td className="px-3 py-2 text-center whitespace-nowrap">
+                        <td className="px-2.5 py-2 text-center whitespace-nowrap border-r border-slate-100">
                           <span
                             className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-black border ${
                               isProcesso
@@ -1154,27 +1168,27 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
                             {r.calc_status_op || '-'}
                           </span>
                         </td>
-                        <td className="px-3 py-2 text-center whitespace-nowrap">
+                        <td className="px-2.5 py-2 text-center whitespace-nowrap border-r border-slate-100">
                           <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold">
                             {r.calc_modalidade || '-'}
                           </span>
                         </td>
-                        <td className="px-3 py-2 text-slate-700 font-medium whitespace-nowrap">
+                        <td className="px-2.5 py-2 text-slate-700 font-medium truncate border-r border-slate-100" title={r.calc_linha || ''}>
                           {r.calc_linha || '-'}
                         </td>
-                        <td className="px-3 py-2 text-center font-mono font-bold text-slate-800 whitespace-nowrap">
+                        <td className="px-2 py-2 text-center font-mono font-bold text-slate-800 whitespace-nowrap border-r border-slate-100">
                           {r.calc_codmodal || '-'}
                         </td>
-                        <td className="px-3 py-2 text-center whitespace-nowrap">
+                        <td className="px-2.5 py-2 text-center whitespace-nowrap border-r border-slate-100">
                           <span className="font-mono text-slate-700 mr-1.5">{dtPrev}</span>
                           <span className={`inline-block px-1.5 py-0.5 rounded border text-[10px] font-bold ${getPrazoBadgeClass(r.calc_prazo)}`}>
                             {r.calc_prazo || '-'}
                           </span>
                         </td>
-                        <td className="px-3 py-2 text-center font-mono text-slate-600 whitespace-nowrap">
+                        <td className="px-2 py-2 text-center font-mono text-slate-600 whitespace-nowrap border-r border-slate-100">
                           {r.numlote !== undefined && r.numlote !== null && String(r.numlote).trim() !== '' ? String(r.numlote) : '-'}
                         </td>
-                        <td className="px-3 py-2 text-center font-mono font-bold text-slate-900 whitespace-nowrap">
+                        <td className="px-2.5 py-2 text-center font-mono font-bold text-slate-900 whitespace-nowrap border-r border-slate-100">
                           <button
                             type="button"
                             onClick={() => copyText(r.calc_ped, `Pedido ${r.calc_ped}`)}
@@ -1184,7 +1198,7 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
                             {r.calc_ped || '-'}
                           </button>
                         </td>
-                        <td className="px-3 py-2 text-center font-mono font-bold text-blue-600 whitespace-nowrap">
+                        <td className="px-2.5 py-2 text-center font-mono font-bold text-blue-600 whitespace-nowrap border-r border-slate-100">
                           <button
                             type="button"
                             onClick={() => copyText(String(r.item || ''), `Item ${r.item}`)}
@@ -1194,7 +1208,7 @@ export const RppPickingPreventivoSubpage: React.FC<RppPickingPreventivoSubpagePr
                             {r.item || '-'}
                           </button>
                         </td>
-                        <td className="px-3 py-2 text-slate-700 font-medium max-w-[360px] truncate" title={r.descricao || ''}>
+                        <td className="px-3 py-2 text-slate-700 font-medium truncate border-r border-slate-100" title={r.descricao || ''}>
                           {r.descricao || '-'}
                         </td>
                         <td className="px-3 py-2 text-right font-mono font-black text-slate-900 whitespace-nowrap">
