@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useRef, useEffect } from 'react'
 import * as XLSX from 'xlsx'
 import {
   Filter,
@@ -21,6 +21,7 @@ import {
   TrendingDown,
   MapPin,
   Zap,
+  ChevronDown,
 } from 'lucide-react'
 import type { NsBaseManifest } from '../lib/nsBaseService'
 
@@ -78,22 +79,168 @@ const FAIXA_ORDER = ['D1', 'D2', 'D3', 'D4', 'D5', 'Maior D5']
 
 type TranspSortKey = 'key' | 'dentro' | 'fora' | 'ped' | 'ns' | 'atrasoCd' | 'atrasoTransp' | 'impacto'
 
+interface MultiSelectDropdownProps {
+  label: string
+  options: string[]
+  selected: string[]
+  onChange: (next: string[]) => void
+  allLabel?: string
+}
+
+const MultiSelectDropdown: React.FC<MultiSelectDropdownProps> = ({
+  label,
+  options,
+  selected,
+  onChange,
+  allLabel = 'Todos',
+}) => {
+  const [open, setOpen] = useState(false)
+  const [q, setQ] = useState('')
+  const wrapRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const handleOutside = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleOutside)
+    return () => document.removeEventListener('mousedown', handleOutside)
+  }, [open])
+
+  const filteredOpts = useMemo(() => {
+    const term = q.trim().toUpperCase()
+    if (!term) return options
+    return options.filter(o => o.toUpperCase().includes(term))
+  }, [options, q])
+
+  const toggleVal = (v: string) => {
+    onChange(selected.includes(v) ? selected.filter(x => x !== v) : [...selected, v])
+  }
+
+  const buttonText =
+    selected.length === 0
+      ? `${allLabel} (${options.length})`
+      : selected.length === 1
+      ? selected[0]
+      : `${selected.length} selecionados`
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">{label}</label>
+      <button
+        type="button"
+        onClick={() => setOpen(v => !v)}
+        className={`w-full px-2.5 py-1.5 rounded-lg border text-xs flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
+          selected.length > 0
+            ? 'border-blue-400 bg-blue-50/60 text-blue-900 font-bold'
+            : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300'
+        }`}
+      >
+        <span className="truncate text-left">{buttonText}</span>
+        <span className="inline-flex items-center gap-1 shrink-0">
+          {selected.length > 0 && (
+            <span
+              role="button"
+              onClick={e => {
+                e.stopPropagation()
+                onChange([])
+              }}
+              title="Limpar seleção"
+              className="p-0.5 rounded hover:bg-blue-200/70 text-blue-700"
+            >
+              <X size={11} />
+            </span>
+          )}
+          <ChevronDown size={13} className={`text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
+        </span>
+      </button>
+
+      {open && (
+        <div className="absolute left-0 right-0 mt-1 min-w-[220px] bg-white rounded-xl border border-slate-200 shadow-xl z-40 p-2 space-y-1.5">
+          <div className="flex items-center justify-between gap-2 px-1">
+            <span className="text-[10px] font-black text-slate-500 uppercase">
+              {selected.length > 0 ? `${selected.length} marcado(s)` : 'Múltipla seleção'}
+            </span>
+            <div className="flex items-center gap-2 text-[10.5px] font-bold">
+              <button
+                type="button"
+                onClick={() => onChange([...options])}
+                className="text-blue-600 hover:underline cursor-pointer"
+              >
+                Marcar todos
+              </button>
+              <button
+                type="button"
+                onClick={() => onChange([])}
+                className="text-rose-600 hover:underline cursor-pointer"
+              >
+                Limpar
+              </button>
+            </div>
+          </div>
+
+          {options.length > 6 && (
+            <input
+              type="text"
+              value={q}
+              onChange={e => setQ(e.target.value)}
+              placeholder={`Buscar ${label.toLowerCase()}...`}
+              className="w-full px-2 py-1 rounded-lg border border-slate-200 text-xs text-slate-800"
+            />
+          )}
+
+          <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
+            {filteredOpts.length === 0 ? (
+              <div className="py-3 text-center text-[11px] text-slate-400">Nenhuma opção encontrada</div>
+            ) : (
+              filteredOpts.map(opt => {
+                const checked = selected.includes(opt)
+                return (
+                  <label
+                    key={opt}
+                    className={`flex items-center gap-2 px-1.5 py-1.5 text-xs cursor-pointer rounded hover:bg-blue-50/60 ${
+                      checked ? 'bg-blue-50/40 font-bold text-blue-900' : 'text-slate-700'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleVal(opt)}
+                      className="rounded border-slate-300 text-blue-600 shrink-0"
+                    />
+                    <span className="truncate" title={opt}>
+                      {opt}
+                    </span>
+                  </label>
+                )
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
   columns,
   rows,
   manifest,
   loading,
 }) => {
-  // Filtros interativos
-  const [semanaFilter, setSemanaFilter] = useState('')
+  // Filtros interativos (todos com múltipla seleção)
+  const [selectedSemanas, setSelectedSemanas] = useState<string[]>([])
   const [selectedModais, setSelectedModais] = useState<string[]>([])
-  const [transpFilter, setTranspFilter] = useState('')
-  const [ofensorFilter, setOfensorFilter] = useState('')
-  const [origemFilter, setOrigemFilter] = useState('')
+  const [selectedTransps, setSelectedTransps] = useState<string[]>([])
+  const [selectedOfensores, setSelectedOfensores] = useState<string[]>([])
+  const [selectedOrigens, setSelectedOrigens] = useState<string[]>([])
 
-  const toggleModalFilter = (m: string) => {
-    setSelectedModais(prev => (prev.includes(m) ? prev.filter(x => x !== m) : [...prev, m]))
+  const toggleArr = (setter: React.Dispatch<React.SetStateAction<string[]>>, val: string) => {
+    setter(prev => (prev.includes(val) ? prev.filter(x => x !== val) : [...prev, val]))
   }
+  const toggleModalFilter = (m: string) => toggleArr(setSelectedModais, m)
 
   // Controles do Diarizado e Tabela Transportador
   const [dailyDateSource, setDailyDateSource] = useState<'finalizacao' | 'prevista'>('finalizacao')
@@ -162,24 +309,46 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     }
   }, [rows, iSemana, iModalTransp, iTranspGrupo, iOfensor, iOrigem])
 
-  // Linhas filtradas
+  // Linhas filtradas (todos os filtros com múltipla seleção)
   const filteredRows = useMemo(() => {
-    if (!semanaFilter && selectedModais.length === 0 && !transpFilter && !ofensorFilter && !origemFilter) {
+    if (
+      selectedSemanas.length === 0 &&
+      selectedModais.length === 0 &&
+      selectedTransps.length === 0 &&
+      selectedOfensores.length === 0 &&
+      selectedOrigens.length === 0
+    ) {
       return rows
     }
+    const semSet = new Set(selectedSemanas)
     const modalSet = new Set(selectedModais)
+    const transpSet = new Set(selectedTransps)
+    const ofSet = new Set(selectedOfensores)
+    const origSet = new Set(selectedOrigens)
     const out: string[][] = []
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i]
-      if (semanaFilter && iSemana >= 0 && r[iSemana] !== semanaFilter) continue
+      if (semSet.size > 0 && iSemana >= 0 && !semSet.has(r[iSemana])) continue
       if (modalSet.size > 0 && iModalTransp >= 0 && !modalSet.has(r[iModalTransp])) continue
-      if (transpFilter && iTranspGrupo >= 0 && r[iTranspGrupo] !== transpFilter) continue
-      if (ofensorFilter && iOfensor >= 0 && r[iOfensor] !== ofensorFilter) continue
-      if (origemFilter && iOrigem >= 0 && r[iOrigem] !== origemFilter) continue
+      if (transpSet.size > 0 && iTranspGrupo >= 0 && !transpSet.has(r[iTranspGrupo])) continue
+      if (ofSet.size > 0 && iOfensor >= 0 && !ofSet.has(r[iOfensor])) continue
+      if (origSet.size > 0 && iOrigem >= 0 && !origSet.has(r[iOrigem])) continue
       out.push(r)
     }
     return out
-  }, [rows, semanaFilter, selectedModais, transpFilter, ofensorFilter, origemFilter, iSemana, iModalTransp, iTranspGrupo, iOfensor, iOrigem])
+  }, [
+    rows,
+    selectedSemanas,
+    selectedModais,
+    selectedTransps,
+    selectedOfensores,
+    selectedOrigens,
+    iSemana,
+    iModalTransp,
+    iTranspGrupo,
+    iOfensor,
+    iOrigem,
+  ])
 
   // Agregação completa em 1 única passada ultrarrápida
   const analytics = useMemo(() => {
@@ -759,13 +928,19 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     return transpSortDir === 'asc' ? <ArrowUp size={11} className="text-cyan-300" /> : <ArrowDown size={11} className="text-cyan-300" />
   }
 
-  const hasFilters = !!(semanaFilter || selectedModais.length > 0 || transpFilter || ofensorFilter || origemFilter)
+  const hasFilters = !!(
+    selectedSemanas.length > 0 ||
+    selectedModais.length > 0 ||
+    selectedTransps.length > 0 ||
+    selectedOfensores.length > 0 ||
+    selectedOrigens.length > 0
+  )
   const clearFilters = () => {
-    setSemanaFilter('')
+    setSelectedSemanas([])
     setSelectedModais([])
-    setTranspFilter('')
-    setOfensorFilter('')
-    setOrigemFilter('')
+    setSelectedTransps([])
+    setSelectedOfensores([])
+    setSelectedOrigens([])
   }
 
   const handleExportExcel = () => {
@@ -956,67 +1131,41 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-          <div>
-            <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Semana Prometida</label>
-            <select
-              value={semanaFilter}
-              onChange={e => setSemanaFilter(e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white text-slate-800"
-            >
-              <option value="">Todas ({filterOptions.semanas.length})</option>
-              {filterOptions.semanas.map(v => <option key={v} value={v}>{v}</option>)}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Modal Transp</label>
-            <select
-              value={selectedModais.length === 1 ? selectedModais[0] : ''}
-              onChange={e => setSelectedModais(e.target.value ? [e.target.value] : [])}
-              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white text-slate-800"
-            >
-              <option value="">
-                {selectedModais.length > 1 ? `${selectedModais.length} selecionados` : `Todos (${filterOptions.modais.length})`}
-              </option>
-              {filterOptions.modais.map(v => <option key={v} value={v}>{v}</option>)}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Transportador</label>
-            <select
-              value={transpFilter}
-              onChange={e => setTranspFilter(e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white text-slate-800"
-            >
-              <option value="">Todos ({filterOptions.transps.length})</option>
-              {filterOptions.transps.map(v => <option key={v} value={v}>{v}</option>)}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Ofensor NS</label>
-            <select
-              value={ofensorFilter}
-              onChange={e => setOfensorFilter(e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white text-slate-800"
-            >
-              <option value="">Todos ({filterOptions.ofensores.length})</option>
-              {filterOptions.ofensores.map(v => <option key={v} value={v}>{v}</option>)}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Origem Venda</label>
-            <select
-              value={origemFilter}
-              onChange={e => setOrigemFilter(e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white text-slate-800"
-            >
-              <option value="">Todas ({filterOptions.origens.length})</option>
-              {filterOptions.origens.map(v => <option key={v} value={v}>{v}</option>)}
-            </select>
-          </div>
+          <MultiSelectDropdown
+            label="Semana Prometida"
+            options={filterOptions.semanas}
+            selected={selectedSemanas}
+            onChange={setSelectedSemanas}
+            allLabel="Todas"
+          />
+          <MultiSelectDropdown
+            label="Modal Transp"
+            options={filterOptions.modais}
+            selected={selectedModais}
+            onChange={setSelectedModais}
+            allLabel="Todos"
+          />
+          <MultiSelectDropdown
+            label="Transportador"
+            options={filterOptions.transps}
+            selected={selectedTransps}
+            onChange={setSelectedTransps}
+            allLabel="Todos"
+          />
+          <MultiSelectDropdown
+            label="Ofensor NS"
+            options={filterOptions.ofensores}
+            selected={selectedOfensores}
+            onChange={setSelectedOfensores}
+            allLabel="Todos"
+          />
+          <MultiSelectDropdown
+            label="Origem Venda"
+            options={filterOptions.origens}
+            selected={selectedOrigens}
+            onChange={setSelectedOrigens}
+            allLabel="Todas"
+          />
         </div>
       </div>
 
@@ -1134,12 +1283,12 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
             ) : (
               analytics.ofensorList.slice(0, 6).map((o, idx) => {
                 const wPct = Math.max(4, Math.round((o.count / maxOfensorCount) * 100))
-                const isSel = ofensorFilter === o.name
+                const isSel = selectedOfensores.includes(o.name)
                 return (
                   <button
                     key={o.name}
                     type="button"
-                    onClick={() => setOfensorFilter(prev => (prev === o.name ? '' : o.name))}
+                    onClick={() => toggleArr(setSelectedOfensores, o.name)}
                     className={`w-full flex items-center gap-2 text-left rounded-lg px-1 py-0.5 transition-colors cursor-pointer ${
                       isSel ? 'bg-rose-50 ring-1 ring-rose-300' : 'hover:bg-slate-50'
                     }`}
@@ -1209,11 +1358,11 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {sortedTranspList.map((t, idx) => {
                   const nsP = pctNum(t.dentro, t.ped)
-                  const isSel = transpFilter === t.key
+                  const isSel = selectedTransps.includes(t.key)
                   return (
                     <tr
                       key={t.key}
-                      onClick={() => setTranspFilter(prev => (prev === t.key ? '' : t.key))}
+                      onClick={() => toggleArr(setSelectedTransps, t.key)}
                       className={`cursor-pointer transition-colors ${
                         isSel ? 'bg-blue-100/70' : idx % 2 === 1 ? 'bg-slate-50/60 hover:bg-blue-50/50' : 'hover:bg-blue-50/50'
                       }`}
@@ -1338,9 +1487,9 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                   {analytics.semanaList.map((s, idx) => (
                     <tr
                       key={s.key}
-                      onClick={() => setSemanaFilter(prev => (prev === s.key ? '' : s.key))}
+                      onClick={() => toggleArr(setSelectedSemanas, s.key)}
                       className={`cursor-pointer ${
-                        semanaFilter === s.key ? 'bg-blue-100/70' : idx % 2 === 1 ? 'bg-slate-50/60 hover:bg-blue-50/40' : 'hover:bg-blue-50/40'
+                        selectedSemanas.includes(s.key) ? 'bg-blue-100/70' : idx % 2 === 1 ? 'bg-slate-50/60 hover:bg-blue-50/40' : 'hover:bg-blue-50/40'
                       }`}
                     >
                       <td className="px-2.5 py-1.5 font-bold text-slate-800 whitespace-nowrap">{s.key}</td>
@@ -1628,7 +1777,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                 return (
                   <tr key={t.key} className={isDecisive ? 'bg-amber-50/70 hover:bg-amber-100/70' : 'hover:bg-blue-50/40'}>
                     <td
-                      onClick={() => setTranspFilter(prev => (prev === t.key ? '' : t.key))}
+                      onClick={() => toggleArr(setSelectedTransps, t.key)}
                       className={`sticky left-0 z-10 px-2.5 py-1.5 font-bold whitespace-nowrap truncate border-r border-slate-200 cursor-pointer hover:text-blue-700 ${
                         isDecisive ? 'bg-amber-50 text-amber-950' : 'bg-white text-slate-800'
                       }`}
