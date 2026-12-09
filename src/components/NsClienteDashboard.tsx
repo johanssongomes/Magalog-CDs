@@ -13,6 +13,8 @@ import {
   AlertTriangle,
   RefreshCw,
   Clock,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react'
 import type { NsBaseManifest } from '../lib/nsBaseService'
 
@@ -62,9 +64,7 @@ function pctNum(num: number, den: number): number {
 }
 
 function getNsCellTone(pct: number): string {
-  if (pct >= 95) return 'bg-emerald-50 text-emerald-800 border-emerald-200'
-  if (pct >= 90) return 'bg-sky-50 text-sky-800 border-sky-200'
-  if (pct >= 80) return 'bg-amber-50 text-amber-800 border-amber-200'
+  if (pct >= 96) return 'bg-emerald-50 text-emerald-800 border-emerald-200'
   return 'bg-rose-50 text-rose-700 border-rose-200'
 }
 
@@ -92,6 +92,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
   const [transpSortDir, setTranspSortDir] = useState<'asc' | 'desc'>('asc')
   const [dailySortKey, setDailySortKey] = useState<string>('ped') // 'ped' | 'key' | 'total_ns' | '<isoDate>'
   const [dailySortDir, setDailySortDir] = useState<'asc' | 'desc'>('desc')
+  const [focusDaily, setFocusDaily] = useState(false)
 
   // Mapa rápido de colunas
   const colIdx = useMemo(() => {
@@ -584,6 +585,18 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setFocusDaily(v => !v)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer border transition-colors ${
+                focusDaily
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                  : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-700'
+              }`}
+            >
+              {focusDaily ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+              {focusDaily ? 'Mostrar Todos os Painéis' : 'Recolher Painéis (Focar Diarizado)'}
+            </button>
             {hasFilters && (
               <button
                 type="button"
@@ -667,6 +680,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       </div>
 
       {/* 1. FAIXA SUPERIOR EXECUTIVA: HERO %NS | MODAL TRANSPORTADOR | FAIXA OFERTADO CLIENTE | OFENSORES */}
+      {!focusDaily && (
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
         {/* CARD 1: HERO %NS GERAL */}
         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs relative overflow-hidden flex flex-col justify-between min-h-[168px]">
@@ -808,8 +822,10 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* 2. TABELAS CONSOLIDADAS: TRANSPORTADOR (ESQUERDA) + MODAL & SEMANA (DIREITA) */}
+      {!focusDaily && (
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
         {/* TABELA 1: POR TRANSPORTADOR */}
         <div className="xl:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
@@ -867,7 +883,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                       <td className="px-2 py-1.5 text-right font-mono text-slate-700">{t.dentro.toLocaleString('pt-BR')}</td>
                       <td className="px-2 py-1.5 text-right font-mono text-slate-700">{t.fora.toLocaleString('pt-BR')}</td>
                       <td className="px-2 py-1.5 text-right font-mono font-bold text-slate-900">{t.ped.toLocaleString('pt-BR')}</td>
-                      <td className={`px-2 py-1.5 text-right font-mono font-black ${nsP >= 95 ? 'text-emerald-700' : nsP >= 90 ? 'text-blue-700' : 'text-rose-700'}`}>
+                      <td className={`px-2 py-1.5 text-right font-mono font-black ${nsP >= 96 ? 'text-emerald-700' : 'text-rose-700'}`}>
                         {fmtPct(t.dentro, t.ped)}
                       </td>
                       <td className="px-2 py-1.5 text-right font-mono text-slate-700">{fmtPct(t.atrasoCd, t.ped)}</td>
@@ -1018,6 +1034,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* 3. MATRIZ DIARIZADA POR TRANSPORTADOR (%NS DAS ENTREGAS POR DIA × TRANSPORTADOR) */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
@@ -1025,17 +1042,28 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
           <div>
             <h3 className="text-xs font-black text-slate-900 uppercase flex items-center gap-1.5">
               <Calendar size={14} className="text-blue-700" />
-              Diarizado por Transportador — % Nível de Serviço por Dia ({analytics.dailyDates.length} dias)
+              Diarizado por Transportador — % Nível de Serviço por Dia ({analytics.dailyDates.length} dias • {dailyTranspRows.length} transportadores)
             </h3>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              Farol: <span className="text-emerald-700 font-bold">≥ 95%</span> •{' '}
-              <span className="text-sky-700 font-bold">90%–94,9%</span> •{' '}
-              <span className="text-amber-700 font-bold">80%–89,9%</span> •{' '}
-              <span className="text-rose-700 font-bold">&lt; 80%</span>
+              Meta: <span className="text-emerald-700 font-bold">≥ 96,00% Verde</span> •{' '}
+              <span className="text-rose-700 font-bold">≤ 95,99% Vermelho</span>
             </p>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setFocusDaily(v => !v)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 cursor-pointer border transition-colors ${
+                focusDaily
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-white border-slate-200 hover:bg-slate-100 text-slate-700'
+              }`}
+            >
+              {focusDaily ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+              {focusDaily ? 'Expandir Painéis Acima' : 'Tela Cheia (Todos Transp.)'}
+            </button>
+
             <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-bold">
               <button
                 type="button"
@@ -1069,7 +1097,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
           </div>
         </div>
 
-        <div className="overflow-x-auto max-h-[540px] overflow-y-auto">
+        <div className={`overflow-x-auto ${focusDaily ? '' : 'max-h-[540px] overflow-y-auto'}`}>
           <table className="w-full text-[11px] border-collapse">
             <thead className="sticky top-0 z-20 bg-[#0b2545] text-white text-[10px]">
               <tr>
@@ -1179,7 +1207,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                   const p = pctNum(cell.dentro, cell.ped)
                   return (
                     <td key={d.iso} className="px-1.5 py-1.5 text-center border-r border-slate-800 font-mono">
-                      <div className={`text-[10.5px] font-black ${p >= 95 ? 'text-emerald-400' : p >= 90 ? 'text-sky-300' : 'text-amber-300'}`}>
+                      <div className={`text-[10.5px] font-black ${p >= 96 ? 'text-emerald-400' : 'text-rose-400'}`}>
                         {p.toFixed(1).replace('.', ',')}%
                       </div>
                       {showVolOnDaily && (
