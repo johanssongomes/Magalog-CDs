@@ -93,6 +93,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
   const [dailySortKey, setDailySortKey] = useState<string>('ped') // 'ped' | 'key' | 'total_ns' | '<isoDate>'
   const [dailySortDir, setDailySortDir] = useState<'asc' | 'desc'>('desc')
   const [focusDaily, setFocusDaily] = useState(false)
+  const [selectedDailyDates, setSelectedDailyDates] = useState<string[]>([])
 
   // Mapa rápido de colunas
   const colIdx = useMemo(() => {
@@ -377,22 +378,49 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     })
   }, [analytics.transpList, analytics.total.ped, transpSortKey, transpSortDir])
 
-  // Transportadores no Diarizado ordenáveis por Transportador, qualquer dia ou Total %NS
+  // Dias efetivamente visíveis no Diarizado (múltipla seleção)
+  const visibleDailyDates = useMemo(() => {
+    if (selectedDailyDates.length === 0) return analytics.dailyDates
+    const selSet = new Set(selectedDailyDates)
+    const matched = analytics.dailyDates.filter(d => selSet.has(d.iso))
+    return matched.length > 0 ? matched : analytics.dailyDates
+  }, [analytics.dailyDates, selectedDailyDates])
+
+  // Totais por Transportador considerando apenas os dias selecionados no Diarizado
   const dailyTranspRows = useMemo(() => {
+    const useSubset = selectedDailyDates.length > 0 && visibleDailyDates.length < analytics.dailyDates.length
+    const enriched = analytics.transpList
+      .map(t => {
+        if (!useSubset) {
+          return { ...t, dDentro: t.dentro, dPed: t.ped }
+        }
+        const tdMap = analytics.dailyByTransp.get(t.key)
+        let dDentro = 0
+        let dPed = 0
+        for (const d of visibleDailyDates) {
+          const c = tdMap?.get(d.iso)
+          if (c) {
+            dDentro += c.dentro
+            dPed += c.ped
+          }
+        }
+        return { ...t, dDentro, dPed }
+      })
+      .filter(t => t.dPed > 0)
+
     const dir = dailySortDir === 'asc' ? 1 : -1
-    return [...analytics.transpList].sort((a, b) => {
-      if (dailySortKey === 'ped') return (a.ped - b.ped) * dir
+    return enriched.sort((a, b) => {
+      if (dailySortKey === 'ped') return (a.dPed - b.dPed) * dir
       if (dailySortKey === 'key') return a.key.localeCompare(b.key, 'pt-BR') * dir
       if (dailySortKey === 'total_ns') {
-        const cmp = (pctNum(a.dentro, a.ped) - pctNum(b.dentro, b.ped)) * dir
-        return cmp !== 0 ? cmp : b.ped - a.ped
+        const cmp = (pctNum(a.dDentro, a.dPed) - pctNum(b.dDentro, b.dPed)) * dir
+        return cmp !== 0 ? cmp : b.dPed - a.dPed
       }
-      // Ordenação por uma coluna de data específica (sempre mantém quem não teve entrega no dia no final)
       const cellA = analytics.dailyByTransp.get(a.key)?.get(dailySortKey)
       const cellB = analytics.dailyByTransp.get(b.key)?.get(dailySortKey)
       const hasA = !!(cellA && cellA.ped > 0)
       const hasB = !!(cellB && cellB.ped > 0)
-      if (!hasA && !hasB) return b.ped - a.ped
+      if (!hasA && !hasB) return b.dPed - a.dPed
       if (!hasA) return 1
       if (!hasB) return -1
       const pA = pctNum(cellA!.dentro, cellA!.ped)
@@ -400,7 +428,24 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       if (pA !== pB) return (pA - pB) * dir
       return cellB!.ped - cellA!.ped
     })
-  }, [analytics.transpList, analytics.dailyByTransp, dailySortKey, dailySortDir])
+  }, [analytics.transpList, analytics.dailyByTransp, analytics.dailyDates.length, visibleDailyDates, selectedDailyDates.length, dailySortKey, dailySortDir])
+
+  const dailyGrandTotal = useMemo(() => {
+    let dentro = 0
+    let ped = 0
+    for (const d of visibleDailyDates) {
+      const c = analytics.dailyTotals.get(d.iso)
+      if (c) {
+        dentro += c.dentro
+        ped += c.ped
+      }
+    }
+    return { dentro, ped }
+  }, [visibleDailyDates, analytics.dailyTotals])
+
+  const toggleDailyDate = (iso: string) => {
+    setSelectedDailyDates(prev => (prev.includes(iso) ? prev.filter(x => x !== iso) : [...prev, iso]))
+  }
 
   const handleDailySort = (key: string) => {
     if (dailySortKey === key) setDailySortDir(d => (d === 'asc' ? 'desc' : 'asc'))
@@ -500,21 +545,21 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     const dailySheet = dailyTranspRows.map(t => {
       const rowObj: Record<string, any> = { Transportador: t.key }
       const tdMap = analytics.dailyByTransp.get(t.key)
-      for (const d of analytics.dailyDates) {
+      for (const d of visibleDailyDates) {
         const cell = tdMap?.get(d.iso)
         rowObj[d.label] = cell && cell.ped > 0 ? fmtPct(cell.dentro, cell.ped) : '-'
       }
-      rowObj['Total %NS'] = fmtPct(t.dentro, t.ped)
-      rowObj['Qtd Ped'] = t.ped
+      rowObj['Total %NS'] = fmtPct(t.dDentro, t.dPed)
+      rowObj['Qtd Ped'] = t.dPed
       return rowObj
     })
     const totRow: Record<string, any> = { Transportador: 'Total Geral' }
-    for (const d of analytics.dailyDates) {
+    for (const d of visibleDailyDates) {
       const cell = analytics.dailyTotals.get(d.iso)
       totRow[d.label] = cell && cell.ped > 0 ? fmtPct(cell.dentro, cell.ped) : '-'
     }
-    totRow['Total %NS'] = fmtPct(analytics.total.dentro, analytics.total.ped)
-    totRow['Qtd Ped'] = analytics.total.ped
+    totRow['Total %NS'] = fmtPct(dailyGrandTotal.dentro, dailyGrandTotal.ped)
+    totRow['Qtd Ped'] = dailyGrandTotal.ped
     dailySheet.push(totRow)
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dailySheet), 'Diarizado Transportador')
 
@@ -1037,86 +1082,145 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       )}
 
       {/* 3. MATRIZ DIARIZADA POR TRANSPORTADOR (%NS DAS ENTREGAS POR DIA × TRANSPORTADOR) */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3 flex-wrap">
-          <div>
-            <h3 className="text-xs font-black text-slate-900 uppercase flex items-center gap-1.5">
-              <Calendar size={14} className="text-blue-700" />
-              Diarizado por Transportador — % Nível de Serviço por Dia ({analytics.dailyDates.length} dias • {dailyTranspRows.length} transportadores)
-            </h3>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              Meta: <span className="text-emerald-700 font-bold">≥ 96,00% Verde</span> •{' '}
-              <span className="text-rose-700 font-bold">≤ 95,99% Vermelho</span>
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={() => setFocusDaily(v => !v)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 cursor-pointer border transition-colors ${
-                focusDaily
-                  ? 'bg-slate-900 text-white border-slate-900'
-                  : 'bg-white border-slate-200 hover:bg-slate-100 text-slate-700'
-              }`}
-            >
-              {focusDaily ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-              {focusDaily ? 'Expandir Painéis Acima' : 'Tela Cheia (Todos Transp.)'}
-            </button>
-
-            <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-bold">
-              <button
-                type="button"
-                onClick={() => setDailyDateSource('finalizacao')}
-                className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
-                  dailyDateSource === 'finalizacao' ? 'bg-[#0000cc] text-white' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Data Finalização (Realizadas)
-              </button>
-              <button
-                type="button"
-                onClick={() => setDailyDateSource('prevista')}
-                className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
-                  dailyDateSource === 'prevista' ? 'bg-[#0000cc] text-white' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Data Prevista Cliente
-              </button>
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden w-fit max-w-full">
+        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 space-y-2.5">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div>
+              <h3 className="text-xs font-black text-slate-900 uppercase flex items-center gap-1.5">
+                <Calendar size={14} className="text-blue-700" />
+                Diarizado por Transportador — % Nível de Serviço ({visibleDailyDates.length}/{analytics.dailyDates.length} dias • {dailyTranspRows.length} transp.)
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Meta: <span className="text-emerald-700 font-bold">≥ 96,00% Verde</span> •{' '}
+                <span className="text-rose-700 font-bold">≤ 95,99% Vermelho</span>
+              </p>
             </div>
 
-            <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 cursor-pointer select-none px-2 py-1 rounded-lg border border-slate-200 bg-white">
-              <input
-                type="checkbox"
-                checked={showVolOnDaily}
-                onChange={e => setShowVolOnDaily(e.target.checked)}
-                className="rounded border-slate-300 text-blue-600"
-              />
-              Mostrar volume (Dentro/Ped)
-            </label>
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setFocusDaily(v => !v)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 cursor-pointer border transition-colors ${
+                  focusDaily
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white border-slate-200 hover:bg-slate-100 text-slate-700'
+                }`}
+              >
+                {focusDaily ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+                {focusDaily ? 'Expandir Painéis Acima' : 'Tela Cheia (Todos Transp.)'}
+              </button>
+
+              <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDailyDateSource('finalizacao')
+                    setSelectedDailyDates([])
+                  }}
+                  className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                    dailyDateSource === 'finalizacao' ? 'bg-[#0000cc] text-white' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Data Finalização (Realizadas)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDailyDateSource('prevista')
+                    setSelectedDailyDates([])
+                  }}
+                  className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                    dailyDateSource === 'prevista' ? 'bg-[#0000cc] text-white' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Data Prevista Cliente
+                </button>
+              </div>
+
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 cursor-pointer select-none px-2 py-1 rounded-lg border border-slate-200 bg-white">
+                <input
+                  type="checkbox"
+                  checked={showVolOnDaily}
+                  onChange={e => setShowVolOnDaily(e.target.checked)}
+                  className="rounded border-slate-300 text-blue-600"
+                />
+                Volume (Dentro/Ped)
+              </label>
+            </div>
           </div>
+
+          {/* FILTRO DE DATAS COM MÚLTIPLA SELEÇÃO */}
+          {analytics.dailyDates.length > 0 && (
+            <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-slate-200/70">
+              <span className="text-[10px] font-black text-slate-500 uppercase mr-1">Dias:</span>
+              <button
+                type="button"
+                onClick={() => setSelectedDailyDates([])}
+                className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
+                  selectedDailyDates.length === 0
+                    ? 'bg-[#0b2545] text-white border-[#0b2545]'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                Todos ({analytics.dailyDates.length})
+              </button>
+              {analytics.dailyDates.map(d => {
+                const isSel = selectedDailyDates.includes(d.iso)
+                return (
+                  <button
+                    key={d.iso}
+                    type="button"
+                    onClick={() => toggleDailyDate(d.iso)}
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-bold border transition-colors cursor-pointer ${
+                      isSel
+                        ? 'bg-[#0000cc] text-white border-[#0000cc] shadow-2xs'
+                        : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300 hover:bg-blue-50/50'
+                    }`}
+                  >
+                    {d.label}
+                  </button>
+                )
+              })}
+              {selectedDailyDates.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedDailyDates([])}
+                  className="ml-1 text-[10.5px] font-bold text-rose-600 hover:text-rose-800 inline-flex items-center gap-0.5 cursor-pointer"
+                >
+                  <X size={11} /> Limpar dias
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <div className={`overflow-x-auto ${focusDaily ? '' : 'max-h-[540px] overflow-y-auto'}`}>
-          <table className="w-full text-[11px] border-collapse">
+          <table className="w-fit table-fixed text-[11px] border-collapse">
+            <colgroup>
+              <col className="w-[175px]" />
+              {visibleDailyDates.map(d => (
+                <col key={d.iso} className="w-[82px]" />
+              ))}
+              <col className="w-[92px]" />
+            </colgroup>
             <thead className="sticky top-0 z-20 bg-[#0b2545] text-white text-[10px]">
               <tr>
                 <th
                   onClick={() => handleDailySort('key')}
-                  className="sticky left-0 z-30 bg-[#0b2545] hover:bg-[#12335e] px-3 py-2.5 text-left font-bold whitespace-nowrap border-r border-white/15 min-w-[160px] cursor-pointer select-none"
+                  className="sticky left-0 z-30 bg-[#0b2545] hover:bg-[#12335e] px-2.5 py-2 text-left font-bold whitespace-nowrap border-r border-white/15 cursor-pointer select-none"
                 >
                   <span className="inline-flex items-center gap-1">
                     Transportador {renderDailySortIcon('key')}
                   </span>
                 </th>
-                {analytics.dailyDates.map(d => (
+                {visibleDailyDates.map(d => (
                   <th
                     key={d.iso}
                     onClick={() => handleDailySort(d.iso)}
                     title={`Ordenar por %NS do dia ${d.label}`}
-                    className="px-2 py-2.5 text-center font-bold whitespace-nowrap border-r border-white/10 min-w-[74px] cursor-pointer select-none hover:bg-[#12335e]"
+                    className="px-1.5 py-2 text-center font-bold whitespace-nowrap border-r border-white/10 cursor-pointer select-none hover:bg-[#12335e]"
                   >
-                    <span className="inline-flex items-center justify-center gap-1">
+                    <span className="inline-flex items-center justify-center gap-0.5">
                       {d.label} {renderDailySortIcon(d.iso)}
                     </span>
                   </th>
@@ -1124,7 +1228,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                 <th
                   onClick={() => handleDailySort('total_ns')}
                   title="Ordenar por Total %NS"
-                  className="sticky right-0 z-30 bg-[#0000cc] hover:bg-[#0000a8] px-3 py-2.5 text-center font-bold whitespace-nowrap border-l border-white/15 min-w-[92px] cursor-pointer select-none"
+                  className="sticky right-0 z-30 bg-[#0000cc] hover:bg-[#0000a8] px-2 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
                 >
                   <span className="inline-flex items-center justify-center gap-1">
                     Total %NS {renderDailySortIcon('total_ns')}
@@ -1135,21 +1239,21 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
             <tbody className="divide-y divide-slate-100">
               {dailyTranspRows.map(t => {
                 const tdMap = analytics.dailyByTransp.get(t.key)
-                const totP = pctNum(t.dentro, t.ped)
+                const totP = pctNum(t.dDentro, t.dPed)
                 return (
                   <tr key={t.key} className="hover:bg-blue-50/40">
                     <td
                       onClick={() => setTranspFilter(prev => (prev === t.key ? '' : t.key))}
-                      className="sticky left-0 z-10 bg-white px-3 py-2 font-bold text-slate-800 whitespace-nowrap border-r border-slate-200 cursor-pointer hover:text-blue-700"
-                      title={`${t.key} (${t.ped.toLocaleString('pt-BR')} pedidos)`}
+                      className="sticky left-0 z-10 bg-white px-2.5 py-1.5 font-bold text-slate-800 whitespace-nowrap truncate border-r border-slate-200 cursor-pointer hover:text-blue-700"
+                      title={`${t.key} (${t.dPed.toLocaleString('pt-BR')} pedidos)`}
                     >
                       {t.key}
                     </td>
-                    {analytics.dailyDates.map(d => {
+                    {visibleDailyDates.map(d => {
                       const cell = tdMap?.get(d.iso)
                       if (!cell || cell.ped === 0) {
                         return (
-                          <td key={d.iso} className="px-1.5 py-1.5 text-center text-slate-300 border-r border-slate-100 font-mono">
+                          <td key={d.iso} className="px-1 py-1 text-center text-slate-300 border-r border-slate-100 font-mono">
                             -
                           </td>
                         )
@@ -1161,12 +1265,12 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                           title={`${t.key} • ${d.label}: ${cell.dentro}/${cell.ped} (${p.toFixed(2).replace('.', ',')}%)`}
                           className="px-1 py-1 text-center border-r border-slate-100"
                         >
-                          <div className={`px-1.5 py-0.5 rounded border font-mono ${getNsCellTone(p)}`}>
+                          <div className={`px-1 py-0.5 rounded border font-mono ${getNsCellTone(p)}`}>
                             <div className="font-black text-[10.5px] leading-tight">
                               {p.toFixed(1).replace('.', ',')}%
                             </div>
                             {showVolOnDaily && (
-                              <div className="text-[9px] opacity-75 leading-tight">
+                              <div className="text-[8.5px] opacity-75 leading-tight">
                                 {cell.dentro}/{cell.ped}
                               </div>
                             )}
@@ -1174,14 +1278,14 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                         </td>
                       )
                     })}
-                    <td className="sticky right-0 z-10 bg-slate-50 px-2 py-1.5 text-center border-l border-slate-200">
-                      <div className={`px-1.5 py-0.5 rounded border font-mono ${getNsCellTone(totP)}`}>
+                    <td className="sticky right-0 z-10 bg-slate-50 px-1.5 py-1 text-center border-l border-slate-200">
+                      <div className={`px-1 py-0.5 rounded border font-mono ${getNsCellTone(totP)}`}>
                         <div className="font-black text-[10.5px] leading-tight">
                           {totP.toFixed(2).replace('.', ',')}%
                         </div>
                         {showVolOnDaily && (
-                          <div className="text-[9px] opacity-75 leading-tight">
-                            {t.dentro}/{t.ped}
+                          <div className="text-[8.5px] opacity-75 leading-tight">
+                            {t.dDentro}/{t.dPed}
                           </div>
                         )}
                       </div>
@@ -1192,39 +1296,39 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
             </tbody>
             <tfoot className="sticky bottom-0 z-20 bg-slate-900 text-white font-black">
               <tr>
-                <td className="sticky left-0 z-30 bg-slate-900 px-3 py-2.5 whitespace-nowrap border-r border-slate-700">
+                <td className="sticky left-0 z-30 bg-slate-900 px-2.5 py-2 whitespace-nowrap border-r border-slate-700">
                   Total Geral
                 </td>
-                {analytics.dailyDates.map(d => {
+                {visibleDailyDates.map(d => {
                   const cell = analytics.dailyTotals.get(d.iso)
                   if (!cell || cell.ped === 0) {
                     return (
-                      <td key={d.iso} className="px-1.5 py-2 text-center text-slate-500 border-r border-slate-800 font-mono">
+                      <td key={d.iso} className="px-1 py-1.5 text-center text-slate-500 border-r border-slate-800 font-mono">
                         -
                       </td>
                     )
                   }
                   const p = pctNum(cell.dentro, cell.ped)
                   return (
-                    <td key={d.iso} className="px-1.5 py-1.5 text-center border-r border-slate-800 font-mono">
+                    <td key={d.iso} className="px-1 py-1.5 text-center border-r border-slate-800 font-mono">
                       <div className={`text-[10.5px] font-black ${p >= 96 ? 'text-emerald-400' : 'text-rose-400'}`}>
                         {p.toFixed(1).replace('.', ',')}%
                       </div>
                       {showVolOnDaily && (
-                        <div className="text-[9px] text-slate-400">
+                        <div className="text-[8.5px] text-slate-400">
                           {cell.dentro}/{cell.ped}
                         </div>
                       )}
                     </td>
                   )
                 })}
-                <td className="sticky right-0 z-30 bg-[#0000cc] px-2 py-2 text-center border-l border-blue-400/30 font-mono">
+                <td className="sticky right-0 z-30 bg-[#0000cc] px-1.5 py-1.5 text-center border-l border-blue-400/30 font-mono">
                   <div className="text-[11px] font-black">
-                    {fmtPct(analytics.total.dentro, analytics.total.ped)}
+                    {fmtPct(dailyGrandTotal.dentro, dailyGrandTotal.ped)}
                   </div>
                   {showVolOnDaily && (
-                    <div className="text-[9px] text-blue-100">
-                      {analytics.total.dentro}/{analytics.total.ped}
+                    <div className="text-[8.5px] text-blue-100">
+                      {dailyGrandTotal.dentro}/{dailyGrandTotal.ped}
                     </div>
                   )}
                 </td>
