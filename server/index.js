@@ -1395,25 +1395,35 @@ app.all('/api/pcp-carga/grade-lotes', async (req, res) => {
   }
   try {
     const DEFAULT_GRADE_URL = 'https://docs.google.com/spreadsheets/d/1ZyYr_e4ylQ0w-3daE3Ji8BGm524mXd7VzzW1nJkX0II/edit?usp=sharing'
+    const DEFAULT_GRADE_GID = '429711062'
+    const GRADE_EXPORT_MAX_ROW = 20000
     let sheetUrl = String(req.body?.sheetUrl || req.query?.sheetUrl || '').trim()
     let loteColumn = String(req.body?.loteColumn || req.query?.loteColumn || '').trim().toUpperCase()
     let reqGid = String(req.body?.gid || req.query?.gid || '').trim()
     let tabName = String(req.body?.tabName || req.query?.tabName || '').trim()
 
-    if (!sheetUrl) {
-      const { data: cfgRow } = await supabase
+    let prevCacheLotes = []
+    let prevCacheSpreadsheetId = ''
+    let prevCacheTabs = null
+    try {
+      const { data: rows } = await supabase
         .from('performance_metrics')
-        .select('value')
-        .eq('cell_key', 'pcp_carga_grade_config')
-        .maybeSingle()
-      if (cfgRow?.value) {
-        try {
-          const parsed = typeof cfgRow.value === 'string' ? JSON.parse(cfgRow.value) : cfgRow.value
-          if (parsed.sheetUrl) sheetUrl = String(parsed.sheetUrl).trim()
+        .select('cell_key, value')
+        .in('cell_key', ['pcp_carga_grade_config', 'pcp_carga_grade_cache'])
+      for (const row of rows || []) {
+        if (row.cell_key === 'pcp_carga_grade_config' && row.value) {
+          const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value
+          if (!sheetUrl && parsed.sheetUrl) sheetUrl = String(parsed.sheetUrl).trim()
           if (!loteColumn && parsed.loteColumn) loteColumn = String(parsed.loteColumn).trim().toUpperCase()
-        } catch {}
+        }
+        if (row.cell_key === 'pcp_carga_grade_cache' && row.value) {
+          const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value
+          if (Array.isArray(parsed.lotes)) prevCacheLotes = parsed.lotes
+          if (parsed.spreadsheetId) prevCacheSpreadsheetId = String(parsed.spreadsheetId)
+          if (parsed.tabs && parsed.tabs.gradeGid) prevCacheTabs = parsed.tabs
+        }
       }
-    }
+    } catch {}
 
     if (!sheetUrl) sheetUrl = DEFAULT_GRADE_URL
     if (!/^[A-Z]{1,2}$/.test(loteColumn)) loteColumn = 'M'
@@ -1426,13 +1436,17 @@ app.all('/api/pcp-carga/grade-lotes', async (req, res) => {
     }
 
     let tabs = GRADE_TABS_CACHE.get(spreadsheetId)
+    if (!tabs && prevCacheSpreadsheetId === spreadsheetId && prevCacheTabs?.gradeGid) {
+      tabs = prevCacheTabs
+      GRADE_TABS_CACHE.set(spreadsheetId, tabs)
+    }
     if (!tabs) {
       if (spreadsheetId === '1ZyYr_e4ylQ0w-3daE3Ji8BGm524mXd7VzzW1nJkX0II') {
-        tabs = { gradeGid: '429711062', gradeTabName: 'GRADE_V1', lotesGid: '636666666' }
+        tabs = { gradeGid: DEFAULT_GRADE_GID, gradeTabName: 'GRADE_V1', lotesGid: '636666666' }
       } else {
-        tabs = { gradeGid: '', gradeTabName: '', lotesGid: '' }
+        tabs = { gradeGid: DEFAULT_GRADE_GID, gradeTabName: 'GRADE_V1', lotesGid: '' }
         try {
-          const htmlRes = await fetchWithTimeout(`https://docs.google.com/spreadsheets/d/${spreadsheetId}/htmlview`, 10000)
+          const htmlRes = await fetchWithTimeout(`https://docs.google.com/spreadsheets/d/${spreadsheetId}/htmlview`, 8000)
           if (htmlRes.ok) {
             const html = await htmlRes.text()
             const matches = [...html.matchAll(/name:\s*"([^"]+)",\s*pageUrl:\s*"[^"]+",\s*gid:\s*"(\d+)"/g)]
@@ -1452,22 +1466,33 @@ app.all('/api/pcp-carga/grade-lotes', async (req, res) => {
     const gid = reqGid || (gidMatch ? gidMatch[1] : '') || tabs.gradeGid
     if (!tabName) tabName = tabs.gradeTabName || (gid ? `gid=${gid}` : 'Padrão')
 
-    const tq = encodeURIComponent(`select ${loteColumn} where ${loteColumn} is not null`)
     const cacheBuster = Date.now()
+    const colRange = `${loteColumn}1:${loteColumn}${GRADE_EXPORT_MAX_ROW}`
+    // /export?format=csv com range limitado inclui TODAS as linhas ocultas/recolhidas por agrupamento!
+    const exportGradeUrl = gid
+      ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${gid}&range=${colRange}&_=${cacheBuster}`
+      : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&range=${colRange}&_=${cacheBuster}`
+
+    const tq = encodeURIComponent(`select ${loteColumn} where ${loteColumn} is not null`)
     const gvizUrl = gid
       ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&gid=${gid}&tq=${tq}&_=${cacheBuster}`
       : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&tq=${tq}&_=${cacheBuster}`
 
     const tasks = [
-      fetchWithTimeout(gvizUrl, 35000).then(async r => {
+      fetchWithTimeout(exportGradeUrl, 35000).then(async r => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`)
+        return await r.text()
+      }),
+      fetchWithTimeout(gvizUrl, 15000).then(async r => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`)
         return await r.text()
       })
     ]
-    if (tabs.lotesGid && tabs.lotesGid !== gid) {
+    const hasLotesTab = Boolean(tabs.lotesGid && tabs.lotesGid !== gid)
+    if (hasLotesTab) {
       const lotesUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${tabs.lotesGid}&_=${cacheBuster}`
       tasks.push(
-        fetchWithTimeout(lotesUrl, 25000).then(async r => {
+        fetchWithTimeout(lotesUrl, 12000).then(async r => {
           if (!r.ok) throw new Error(`HTTP ${r.status}`)
           return await r.text()
         })
@@ -1475,6 +1500,9 @@ app.all('/api/pcp-carga/grade-lotes', async (req, res) => {
     }
 
     const settled = await Promise.allSettled(tasks)
+    const exportOk = settled[0]?.status === 'fulfilled' && Boolean(settled[0].value)
+    const lotesTabOk = hasLotesTab && settled[2]?.status === 'fulfilled' && Boolean(settled[2].value)
+
     const lotesSet = new Set()
     let okCount = 0
     for (const s of settled) {
@@ -1483,6 +1511,9 @@ app.all('/api/pcp-carga/grade-lotes', async (req, res) => {
         extractLotes(s.value, lotesSet)
       }
     }
+    if (okCount > 0 && (!exportOk || (hasLotesTab && !lotesTabOk)) && prevCacheSpreadsheetId === spreadsheetId) {
+      for (const l of prevCacheLotes) lotesSet.add(l)
+    }
     if (okCount === 0) {
       const firstErr = settled.find(s => s.status === 'rejected')
       throw firstErr?.reason || new Error('Não foi possível ler a planilha da Grade.')
@@ -1490,7 +1521,7 @@ app.all('/api/pcp-carga/grade-lotes', async (req, res) => {
 
     const lotes = Array.from(lotesSet)
     const checkedAt = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
-    const labelTab = tabs.lotesGid && settled[1]?.status === 'fulfilled' ? `${tabName} + LOTES` : tabName
+    const labelTab = lotesTabOk ? `${tabName} + LOTES` : tabName
 
     try {
       await supabase
@@ -1498,7 +1529,7 @@ app.all('/api/pcp-carga/grade-lotes', async (req, res) => {
         .upsert(
           {
             cell_key: 'pcp_carga_grade_cache',
-            value: JSON.stringify({ spreadsheetId, lotes, count: lotes.length, tabName: labelTab, checked_at: checkedAt }),
+            value: JSON.stringify({ spreadsheetId, lotes, count: lotes.length, tabName: labelTab, checked_at: checkedAt, tabs }),
             updated_at: new Date().toISOString()
           },
           { onConflict: 'cell_key' }
@@ -1513,7 +1544,8 @@ app.all('/api/pcp-carga/grade-lotes', async (req, res) => {
       gid: gid || '',
       tabName: labelTab,
       loteColumn,
-      checked_at: checkedAt
+      checked_at: checkedAt,
+      includedHiddenRows: exportOk
     })
   } catch (err) {
     const isAbort = err?.name === 'AbortError'
@@ -1521,7 +1553,7 @@ app.all('/api/pcp-carga/grade-lotes', async (req, res) => {
     return res.status(isAbort ? 504 : 500).json({
       success: false,
       error: isAbort
-        ? 'Google Sheets demorou para responder (timeout 12s). Clique em "Verificar Grade" novamente.'
+        ? 'Google Sheets demorou mais de 35s para responder (planilha recalculando fórmulas). Clique em "Verificar Grade" novamente.'
         : (err?.message || 'Erro ao consultar a Grade.')
     })
   }

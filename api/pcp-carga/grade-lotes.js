@@ -6,6 +6,7 @@ const DEFAULT_GRADE_URL = 'https://docs.google.com/spreadsheets/d/1ZyYr_e4ylQ0w-
 const DEFAULT_LOTE_COL = 'M'
 const DEFAULT_GRADE_GID = '429711062'
 const DEFAULT_LOTES_GID = '636666666'
+const GRADE_EXPORT_MAX_ROW = 20000
 
 const TABS_CACHE = new Map()
 
@@ -29,7 +30,7 @@ function parseSheetUrl(url) {
   }
 }
 
-async function discoverSheetTabs(spreadsheetId) {
+async function discoverSheetTabs(spreadsheetId, cachedTabs = null) {
   // Atalho imediato para a planilha padrão (evita baixar /htmlview em cold start)
   if (spreadsheetId === '1ZyYr_e4ylQ0w-3daE3Ji8BGm524mXd7VzzW1nJkX0II') {
     return {
@@ -38,18 +39,22 @@ async function discoverSheetTabs(spreadsheetId) {
       lotesGid: DEFAULT_LOTES_GID
     }
   }
-  const cached = TABS_CACHE.get(spreadsheetId)
-  if (cached) return cached
+  const memCached = TABS_CACHE.get(spreadsheetId)
+  if (memCached?.gradeGid) return memCached
+  if (cachedTabs?.gradeGid) {
+    TABS_CACHE.set(spreadsheetId, cachedTabs)
+    return cachedTabs
+  }
   try {
     const htmlRes = await fetchWithTimeout(
       `https://docs.google.com/spreadsheets/d/${spreadsheetId}/htmlview`,
       { headers: { 'User-Agent': 'Mozilla/5.0' } },
-      10000
+      8000
     )
-    if (!htmlRes.ok) return { gradeGid: '', gradeTabName: '', lotesGid: '' }
+    if (!htmlRes.ok) return { gradeGid: DEFAULT_GRADE_GID, gradeTabName: 'GRADE_V1', lotesGid: '' }
     const html = await htmlRes.text()
     const matches = [...html.matchAll(/name:\s*"([^"]+)",\s*pageUrl:\s*"[^"]+",\s*gid:\s*"(\d+)"/g)]
-    if (matches.length === 0) return { gradeGid: '', gradeTabName: '', lotesGid: '' }
+    if (matches.length === 0) return { gradeGid: DEFAULT_GRADE_GID, gradeTabName: 'GRADE_V1', lotesGid: '' }
     const gradeTab = matches.find(m => /grade/i.test(m[1])) || matches[0]
     const lotesTab = matches.find(m => /^lotes$/i.test(m[1].trim()))
     const info = {
@@ -60,7 +65,7 @@ async function discoverSheetTabs(spreadsheetId) {
     TABS_CACHE.set(spreadsheetId, info)
     return info
   } catch {
-    return { gradeGid: '', gradeTabName: '', lotesGid: '' }
+    return { gradeGid: DEFAULT_GRADE_GID, gradeTabName: 'GRADE_V1', lotesGid: '' }
   }
 }
 
@@ -105,6 +110,7 @@ export default async function handler(req, res) {
     // Carrega config e cache anterior em 1 única consulta ao Supabase
     let prevCacheLotes = []
     let prevCacheSpreadsheetId = ''
+    let prevCacheTabs = null
     try {
       const { data: rows } = await supabase
         .from('performance_metrics')
@@ -121,6 +127,7 @@ export default async function handler(req, res) {
           const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value
           if (Array.isArray(parsed.lotes)) prevCacheLotes = parsed.lotes
           if (parsed.spreadsheetId) prevCacheSpreadsheetId = String(parsed.spreadsheetId)
+          if (parsed.tabs && parsed.tabs.gradeGid) prevCacheTabs = parsed.tabs
         }
       }
     } catch {}
@@ -133,27 +140,39 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'URL da planilha Google Sheets inválida.' })
     }
 
-    const tabs = await discoverSheetTabs(spreadsheetId)
+    const cachedTabsForSheet = prevCacheSpreadsheetId === spreadsheetId ? prevCacheTabs : null
+    const tabs = await discoverSheetTabs(spreadsheetId, cachedTabsForSheet)
     const gid = reqGid || urlGid || tabs.gradeGid
     if (!tabName) tabName = tabs.gradeTabName || (gid ? `gid=${gid}` : 'Padrão')
 
-    const tq = encodeURIComponent(`select ${loteColumn} where ${loteColumn} is not null`)
     const cacheBuster = Date.now()
+    const colRange = `${loteColumn}1:${loteColumn}${GRADE_EXPORT_MAX_ROW}`
+    // /export?format=csv com range limitado inclui TODAS as linhas ocultas/recolhidas por agrupamento!
+    const exportGradeUrl = gid
+      ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${gid}&range=${colRange}&_=${cacheBuster}`
+      : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&range=${colRange}&_=${cacheBuster}`
+
+    // gviz/tq como rede de segurança rápida (caso /export falhe pontualmente)
+    const tq = encodeURIComponent(`select ${loteColumn} where ${loteColumn} is not null`)
     const gvizUrl = gid
       ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&gid=${gid}&tq=${tq}&_=${cacheBuster}`
       : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&tq=${tq}&_=${cacheBuster}`
 
-    // Consulta em paralelo GRADE_V1 (até 35s) e aba LOTES (até 25s)
     const tasks = [
-      fetchWithTimeout(gvizUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 35000).then(async r => {
+      fetchWithTimeout(exportGradeUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 35000).then(async r => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`)
+        return await r.text()
+      }),
+      fetchWithTimeout(gvizUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 15000).then(async r => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`)
         return await r.text()
       })
     ]
-    if (tabs.lotesGid && tabs.lotesGid !== gid) {
+    const hasLotesTab = Boolean(tabs.lotesGid && tabs.lotesGid !== gid)
+    if (hasLotesTab) {
       const lotesUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${tabs.lotesGid}&_=${cacheBuster}`
       tasks.push(
-        fetchWithTimeout(lotesUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 25000).then(async r => {
+        fetchWithTimeout(lotesUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 12000).then(async r => {
           if (!r.ok) throw new Error(`HTTP ${r.status}`)
           return await r.text()
         })
@@ -161,6 +180,10 @@ export default async function handler(req, res) {
     }
 
     const settled = await Promise.allSettled(tasks)
+    const exportOk = settled[0]?.status === 'fulfilled' && Boolean(settled[0].value)
+    const gvizOk = settled[1]?.status === 'fulfilled' && Boolean(settled[1].value)
+    const lotesTabOk = hasLotesTab && settled[2]?.status === 'fulfilled' && Boolean(settled[2].value)
+
     const lotesSet = new Set()
     let okCount = 0
     for (const s of settled) {
@@ -170,8 +193,8 @@ export default async function handler(req, res) {
       }
     }
 
-    // Se a aba LOTES deu timeout no horário de pico, mescla com os lotes históricos do cache da mesma planilha
-    if (okCount > 0 && tabs.lotesGid && settled[1]?.status !== 'fulfilled' && prevCacheSpreadsheetId === spreadsheetId) {
+    // Se /export (linhas ocultas) ou aba LOTES falhou no horário de pico, preserva os lotes históricos do cache da mesma planilha
+    if (okCount > 0 && (!exportOk || (hasLotesTab && !lotesTabOk)) && prevCacheSpreadsheetId === spreadsheetId) {
       for (const l of prevCacheLotes) lotesSet.add(l)
     }
 
@@ -182,9 +205,9 @@ export default async function handler(req, res) {
 
     const lotes = Array.from(lotesSet)
     const checkedAt = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
-    const labelTab = tabs.lotesGid && settled[1]?.status === 'fulfilled' ? `${tabName} + LOTES` : tabName
+    const labelTab = lotesTabOk ? `${tabName} + LOTES` : tabName
 
-    // Atualiza cache no Supabase para carregamento instantâneo na próxima abertura
+    // Atualiza cache no Supabase (incluindo tabs descobertas para evitar /htmlview em cold start)
     try {
       await supabase
         .from('performance_metrics')
@@ -196,7 +219,8 @@ export default async function handler(req, res) {
               lotes,
               count: lotes.length,
               tabName: labelTab,
-              checked_at: checkedAt
+              checked_at: checkedAt,
+              tabs
             }),
             updated_at: new Date().toISOString()
           },
@@ -212,7 +236,8 @@ export default async function handler(req, res) {
       gid: gid || '',
       tabName: labelTab,
       loteColumn,
-      checked_at: checkedAt
+      checked_at: checkedAt,
+      includedHiddenRows: exportOk
     })
   } catch (err) {
     const isAbort = err?.name === 'AbortError'

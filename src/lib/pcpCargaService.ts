@@ -322,7 +322,7 @@ export async function fetchGradeLotes(
   error?: string
 }> {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 40000)
+  const timer = setTimeout(() => controller.abort(), 55000)
   try {
     const res = await fetch('/api/pcp-carga/grade-lotes', {
       method: 'POST',
@@ -359,7 +359,7 @@ export async function fetchGradeLotes(
       count: 0,
       error:
         err?.name === 'AbortError'
-          ? 'Tempo esgotado (40s) aguardando o Google Sheets. Clique em "Verificar Grade" novamente.'
+          ? 'Tempo esgotado (55s) aguardando o Google Sheets. Clique em "Verificar Grade" novamente.'
           : err?.message || 'Erro ao conectar com o verificador da Grade.',
     }
   } finally {
