@@ -90,6 +90,8 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
   const [showVolOnDaily, setShowVolOnDaily] = useState(true)
   const [transpSortKey, setTranspSortKey] = useState<TranspSortKey>('ns')
   const [transpSortDir, setTranspSortDir] = useState<'asc' | 'desc'>('asc')
+  const [dailySortKey, setDailySortKey] = useState<string>('ped') // 'ped' | 'key' | 'total_ns' | '<isoDate>'
+  const [dailySortDir, setDailySortDir] = useState<'asc' | 'desc'>('desc')
 
   // Mapa rápido de colunas
   const colIdx = useMemo(() => {
@@ -374,10 +376,43 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     })
   }, [analytics.transpList, analytics.total.ped, transpSortKey, transpSortDir])
 
-  // Transportadores no Diarizado ordenados por volume (maior volume primeiro)
+  // Transportadores no Diarizado ordenáveis por Transportador, qualquer dia ou Total %NS
   const dailyTranspRows = useMemo(() => {
-    return [...analytics.transpList].sort((a, b) => b.ped - a.ped)
-  }, [analytics.transpList])
+    const dir = dailySortDir === 'asc' ? 1 : -1
+    return [...analytics.transpList].sort((a, b) => {
+      if (dailySortKey === 'ped') return (a.ped - b.ped) * dir
+      if (dailySortKey === 'key') return a.key.localeCompare(b.key, 'pt-BR') * dir
+      if (dailySortKey === 'total_ns') {
+        const cmp = (pctNum(a.dentro, a.ped) - pctNum(b.dentro, b.ped)) * dir
+        return cmp !== 0 ? cmp : b.ped - a.ped
+      }
+      // Ordenação por uma coluna de data específica (sempre mantém quem não teve entrega no dia no final)
+      const cellA = analytics.dailyByTransp.get(a.key)?.get(dailySortKey)
+      const cellB = analytics.dailyByTransp.get(b.key)?.get(dailySortKey)
+      const hasA = !!(cellA && cellA.ped > 0)
+      const hasB = !!(cellB && cellB.ped > 0)
+      if (!hasA && !hasB) return b.ped - a.ped
+      if (!hasA) return 1
+      if (!hasB) return -1
+      const pA = pctNum(cellA!.dentro, cellA!.ped)
+      const pB = pctNum(cellB!.dentro, cellB!.ped)
+      if (pA !== pB) return (pA - pB) * dir
+      return cellB!.ped - cellA!.ped
+    })
+  }, [analytics.transpList, analytics.dailyByTransp, dailySortKey, dailySortDir])
+
+  const handleDailySort = (key: string) => {
+    if (dailySortKey === key) setDailySortDir(d => (d === 'asc' ? 'desc' : 'asc'))
+    else {
+      setDailySortKey(key)
+      setDailySortDir(key === 'key' ? 'asc' : 'desc')
+    }
+  }
+
+  const renderDailySortIcon = (key: string) => {
+    if (dailySortKey !== key) return <ArrowUpDown size={10} className="opacity-40" />
+    return dailySortDir === 'asc' ? <ArrowUp size={11} className="text-cyan-300" /> : <ArrowDown size={11} className="text-cyan-300" />
+  }
 
   const handleTranspSort = (key: TranspSortKey) => {
     if (transpSortKey === key) setTranspSortDir(d => (d === 'asc' ? 'desc' : 'asc'))
@@ -1038,16 +1073,34 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
           <table className="w-full text-[11px] border-collapse">
             <thead className="sticky top-0 z-20 bg-[#0b2545] text-white text-[10px]">
               <tr>
-                <th className="sticky left-0 z-30 bg-[#0b2545] px-3 py-2.5 text-left font-bold whitespace-nowrap border-r border-white/15 min-w-[160px]">
-                  Transportador
+                <th
+                  onClick={() => handleDailySort('key')}
+                  className="sticky left-0 z-30 bg-[#0b2545] hover:bg-[#12335e] px-3 py-2.5 text-left font-bold whitespace-nowrap border-r border-white/15 min-w-[160px] cursor-pointer select-none"
+                >
+                  <span className="inline-flex items-center gap-1">
+                    Transportador {renderDailySortIcon('key')}
+                  </span>
                 </th>
                 {analytics.dailyDates.map(d => (
-                  <th key={d.iso} className="px-2 py-2.5 text-center font-bold whitespace-nowrap border-r border-white/10 min-w-[74px]">
-                    {d.label}
+                  <th
+                    key={d.iso}
+                    onClick={() => handleDailySort(d.iso)}
+                    title={`Ordenar por %NS do dia ${d.label}`}
+                    className="px-2 py-2.5 text-center font-bold whitespace-nowrap border-r border-white/10 min-w-[74px] cursor-pointer select-none hover:bg-[#12335e]"
+                  >
+                    <span className="inline-flex items-center justify-center gap-1">
+                      {d.label} {renderDailySortIcon(d.iso)}
+                    </span>
                   </th>
                 ))}
-                <th className="sticky right-0 z-30 bg-[#0000cc] px-3 py-2.5 text-center font-bold whitespace-nowrap border-l border-white/15 min-w-[84px]">
-                  Total %NS
+                <th
+                  onClick={() => handleDailySort('total_ns')}
+                  title="Ordenar por Total %NS"
+                  className="sticky right-0 z-30 bg-[#0000cc] hover:bg-[#0000a8] px-3 py-2.5 text-center font-bold whitespace-nowrap border-l border-white/15 min-w-[92px] cursor-pointer select-none"
+                >
+                  <span className="inline-flex items-center justify-center gap-1">
+                    Total %NS {renderDailySortIcon('total_ns')}
+                  </span>
                 </th>
               </tr>
             </thead>
