@@ -190,10 +190,10 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     const byFaixa = new Map<string, AggStats>()
     const byOfensor = new Map<string, number>()
 
-    // Diarizado: transportador -> isoDate -> { dentro, fora, ped }
+    // Diarizado: transportador -> isoDate -> { dentro, ped, atrasoCd, atrasoTransp }
     const dailyDatesMap = new Map<string, string>() // iso -> label dd/mm
-    const dailyByTransp = new Map<string, Map<string, { dentro: number; ped: number }>>()
-    const dailyTotals = new Map<string, { dentro: number; ped: number }>()
+    const dailyByTransp = new Map<string, Map<string, { dentro: number; ped: number; atrasoCd: number; atrasoTransp: number }>>()
+    const dailyTotals = new Map<string, { dentro: number; ped: number; atrasoCd: number; atrasoTransp: number }>()
 
     const addTo = (
       bucket: AggStats,
@@ -291,19 +291,23 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         }
         let cell = tdMap.get(dtInfo.iso)
         if (!cell) {
-          cell = { dentro: 0, ped: 0 }
+          cell = { dentro: 0, ped: 0, atrasoCd: 0, atrasoTransp: 0 }
           tdMap.set(dtInfo.iso, cell)
         }
         cell.ped += 1
         if (isDentro) cell.dentro += 1
+        if (isAtrasoCd) cell.atrasoCd += 1
+        if (isAtrasoTransp) cell.atrasoTransp += 1
 
         let totCell = dailyTotals.get(dtInfo.iso)
         if (!totCell) {
-          totCell = { dentro: 0, ped: 0 }
+          totCell = { dentro: 0, ped: 0, atrasoCd: 0, atrasoTransp: 0 }
           dailyTotals.set(dtInfo.iso, totCell)
         }
         totCell.ped += 1
         if (isDentro) totCell.dentro += 1
+        if (isAtrasoCd) totCell.atrasoCd += 1
+        if (isAtrasoTransp) totCell.atrasoTransp += 1
       }
     }
 
@@ -408,19 +412,23 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     const enriched = analytics.transpList
       .map(t => {
         if (!useSubset) {
-          return { ...t, dDentro: t.dentro, dPed: t.ped }
+          return { ...t, dDentro: t.dentro, dPed: t.ped, dAtrasoCd: t.atrasoCd, dAtrasoTransp: t.atrasoTransp }
         }
         const tdMap = analytics.dailyByTransp.get(t.key)
         let dDentro = 0
         let dPed = 0
+        let dAtrasoCd = 0
+        let dAtrasoTransp = 0
         for (const d of visibleDailyDates) {
           const c = tdMap?.get(d.iso)
           if (c) {
             dDentro += c.dentro
             dPed += c.ped
+            dAtrasoCd += c.atrasoCd
+            dAtrasoTransp += c.atrasoTransp
           }
         }
-        return { ...t, dDentro, dPed }
+        return { ...t, dDentro, dPed, dAtrasoCd, dAtrasoTransp }
       })
       .filter(t => t.dPed > 0)
 
@@ -436,6 +444,14 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         const foraA = Math.max(0, a.dPed - a.dDentro)
         const foraB = Math.max(0, b.dPed - b.dDentro)
         if (foraA !== foraB) return (foraA - foraB) * dir
+        return b.dPed - a.dPed
+      }
+      if (dailySortKey === 'imp_cd') {
+        if (a.dAtrasoCd !== b.dAtrasoCd) return (a.dAtrasoCd - b.dAtrasoCd) * dir
+        return b.dPed - a.dPed
+      }
+      if (dailySortKey === 'imp_transp') {
+        if (a.dAtrasoTransp !== b.dAtrasoTransp) return (a.dAtrasoTransp - b.dAtrasoTransp) * dir
         return b.dPed - a.dPed
       }
       const cellA = analytics.dailyByTransp.get(a.key)?.get(dailySortKey)
@@ -455,14 +471,18 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
   const dailyGrandTotal = useMemo(() => {
     let dentro = 0
     let ped = 0
+    let atrasoCd = 0
+    let atrasoTransp = 0
     for (const d of visibleDailyDates) {
       const c = analytics.dailyTotals.get(d.iso)
       if (c) {
         dentro += c.dentro
         ped += c.ped
+        atrasoCd += c.atrasoCd
+        atrasoTransp += c.atrasoTransp
       }
     }
-    return { dentro, ped }
+    return { dentro, ped, atrasoCd, atrasoTransp }
   }, [visibleDailyDates, analytics.dailyTotals])
 
   const toggleDailyDate = (iso: string) => {
@@ -817,6 +837,8 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       }
       rowObj['Total %NS'] = fmtPct(t.dDentro, t.dPed)
       rowObj['% Impacto'] = fmtPct(Math.max(0, t.dPed - t.dDentro), dailyGrandTotal.ped)
+      rowObj['% Imp. CD'] = fmtPct(t.dAtrasoCd, dailyGrandTotal.ped)
+      rowObj['% Imp. Transp.'] = fmtPct(t.dAtrasoTransp, dailyGrandTotal.ped)
       rowObj['Qtd Ped'] = t.dPed
       return rowObj
     })
@@ -827,6 +849,8 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     }
     totRow['Total %NS'] = fmtPct(dailyGrandTotal.dentro, dailyGrandTotal.ped)
     totRow['% Impacto'] = fmtPct(Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro), dailyGrandTotal.ped)
+    totRow['% Imp. CD'] = fmtPct(dailyGrandTotal.atrasoCd, dailyGrandTotal.ped)
+    totRow['% Imp. Transp.'] = fmtPct(dailyGrandTotal.atrasoTransp, dailyGrandTotal.ped)
     totRow['Qtd Ped'] = dailyGrandTotal.ped
     dailySheet.push(totRow)
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dailySheet), 'Diarizado Transportador')
@@ -1515,12 +1539,14 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         <div className={`overflow-x-auto ${focusDaily ? '' : 'max-h-[540px] overflow-y-auto'}`}>
           <table className="w-fit table-fixed text-[11px] border-collapse">
             <colgroup>
-              <col className="w-[175px]" />
+              <col className="w-[170px]" />
               {visibleDailyDates.map(d => (
-                <col key={d.iso} className="w-[82px]" />
+                <col key={d.iso} className="w-[78px]" />
               ))}
-              <col className="w-[92px]" />
-              <col className="w-[86px]" />
+              <col className="w-[88px]" />
+              <col className="w-[80px]" />
+              <col className="w-[76px]" />
+              <col className="w-[84px]" />
             </colgroup>
             <thead className="sticky top-0 z-20 bg-[#0b2545] text-white text-[10px]">
               <tr>
@@ -1547,19 +1573,37 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                 <th
                   onClick={() => handleDailySort('total_ns')}
                   title="Ordenar por Total %NS"
-                  className="bg-[#0000cc] hover:bg-[#0000a8] px-2 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
+                  className="bg-[#0000cc] hover:bg-[#0000a8] px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
                 >
-                  <span className="inline-flex items-center justify-center gap-1">
+                  <span className="inline-flex items-center justify-center gap-0.5">
                     Total %NS {renderDailySortIcon('total_ns')}
                   </span>
                 </th>
                 <th
                   onClick={() => handleDailySort('impacto')}
-                  title="% de impacto negativo causado no %NS Geral (Qtd Fora / Total Geral de Pedidos)"
-                  className="sticky right-0 z-30 bg-[#9b0f2c] hover:bg-[#7f0b23] px-2 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
+                  title="% de impacto negativo total causado no %NS Geral (Qtd Fora / Total Geral de Pedidos)"
+                  className="bg-[#9b0f2c] hover:bg-[#7f0b23] px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
                 >
                   <span className="inline-flex items-center justify-center gap-0.5">
                     % Impacto {renderDailySortIcon('impacto')}
+                  </span>
+                </th>
+                <th
+                  onClick={() => handleDailySort('imp_cd')}
+                  title="Parcela do % de impacto causado por Atraso CD (Qtd Atraso CD / Total Geral de Pedidos)"
+                  className="bg-amber-700 hover:bg-amber-800 px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
+                >
+                  <span className="inline-flex items-center justify-center gap-0.5">
+                    % Imp. CD {renderDailySortIcon('imp_cd')}
+                  </span>
+                </th>
+                <th
+                  onClick={() => handleDailySort('imp_transp')}
+                  title="Parcela do % de impacto causado por Atraso Transporte (Qtd Atraso Transp. / Total Geral de Pedidos)"
+                  className="bg-rose-900 hover:bg-rose-950 px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
+                >
+                  <span className="inline-flex items-center justify-center gap-0.5">
+                    % Imp. Transp. {renderDailySortIcon('imp_transp')}
                   </span>
                 </th>
               </tr>
@@ -1629,8 +1673,8 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                       </div>
                     </td>
                     <td
-                      title={`Impacto no NS Geral: ${Math.max(0, t.dPed - t.dDentro)} ped. fora de ${dailyGrandTotal.ped} totais`}
-                      className="sticky right-0 z-10 bg-rose-50/40 px-1.5 py-1 text-center border-l border-slate-200"
+                      title={`Impacto total no NS Geral: ${Math.max(0, t.dPed - t.dDentro)} ped. fora de ${dailyGrandTotal.ped} totais`}
+                      className="bg-rose-50/40 px-1 py-1 text-center border-l border-slate-200"
                     >
                       {(() => {
                         const dFora = Math.max(0, t.dPed - t.dDentro)
@@ -1643,12 +1687,64 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                                 : 'bg-rose-50 text-rose-700 border-rose-200'
                             }`}
                           >
-                            <div className="font-black text-[10.5px] leading-tight">
+                            <div className="font-black text-[10px] leading-tight">
                               {dFora > 0 ? `-${impP.toFixed(2).replace('.', ',')}%` : '0,00%'}
                             </div>
                             {showVolOnDaily && (
                               <div className="text-[8.5px] opacity-75 leading-tight">
                                 {dFora} fora
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })()}
+                    </td>
+                    <td
+                      title={`Impacto CD: ${t.dAtrasoCd} ped. com Atraso CD de ${dailyGrandTotal.ped} totais`}
+                      className="bg-amber-50/30 px-1 py-1 text-center border-l border-slate-200"
+                    >
+                      {(() => {
+                        const impCd = pctNum(t.dAtrasoCd, dailyGrandTotal.ped)
+                        return (
+                          <div
+                            className={`px-1 py-0.5 rounded border font-mono ${
+                              t.dAtrasoCd === 0
+                                ? 'bg-slate-50 text-slate-400 border-slate-200/70'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                            }`}
+                          >
+                            <div className="font-black text-[10px] leading-tight">
+                              {t.dAtrasoCd > 0 ? `-${impCd.toFixed(2).replace('.', ',')}%` : '0,00%'}
+                            </div>
+                            {showVolOnDaily && (
+                              <div className="text-[8.5px] opacity-75 leading-tight">
+                                {t.dAtrasoCd} cd
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })()}
+                    </td>
+                    <td
+                      title={`Impacto Transporte: ${t.dAtrasoTransp} ped. com Atraso Transporte de ${dailyGrandTotal.ped} totais`}
+                      className="bg-rose-50/20 px-1 py-1 text-center border-l border-slate-200"
+                    >
+                      {(() => {
+                        const impTr = pctNum(t.dAtrasoTransp, dailyGrandTotal.ped)
+                        return (
+                          <div
+                            className={`px-1 py-0.5 rounded border font-mono ${
+                              t.dAtrasoTransp === 0
+                                ? 'bg-slate-50 text-slate-400 border-slate-200/70'
+                                : 'bg-rose-50 text-rose-800 border-rose-200'
+                            }`}
+                          >
+                            <div className="font-black text-[10px] leading-tight">
+                              {t.dAtrasoTransp > 0 ? `-${impTr.toFixed(2).replace('.', ',')}%` : '0,00%'}
+                            </div>
+                            {showVolOnDaily && (
+                              <div className="text-[8.5px] opacity-75 leading-tight">
+                                {t.dAtrasoTransp} transp
                               </div>
                             )}
                           </div>
@@ -1697,13 +1793,33 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                     </div>
                   )}
                 </td>
-                <td className="sticky right-0 z-30 bg-[#9b0f2c] px-1.5 py-1.5 text-center border-l border-rose-400/30 font-mono">
-                  <div className="text-[11px] font-black">
+                <td className="bg-[#9b0f2c] px-1.5 py-1.5 text-center border-l border-rose-400/30 font-mono">
+                  <div className="text-[10.5px] font-black">
                     -{fmtPct(Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro), dailyGrandTotal.ped)}
                   </div>
                   {showVolOnDaily && (
                     <div className="text-[8.5px] text-rose-100">
                       {Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro)} fora
+                    </div>
+                  )}
+                </td>
+                <td className="bg-amber-700 px-1.5 py-1.5 text-center border-l border-amber-400/30 font-mono">
+                  <div className="text-[10.5px] font-black">
+                    -{fmtPct(dailyGrandTotal.atrasoCd, dailyGrandTotal.ped)}
+                  </div>
+                  {showVolOnDaily && (
+                    <div className="text-[8.5px] text-amber-100">
+                      {dailyGrandTotal.atrasoCd} cd
+                    </div>
+                  )}
+                </td>
+                <td className="bg-rose-900 px-1.5 py-1.5 text-center border-l border-rose-400/30 font-mono">
+                  <div className="text-[10.5px] font-black">
+                    -{fmtPct(dailyGrandTotal.atrasoTransp, dailyGrandTotal.ped)}
+                  </div>
+                  {showVolOnDaily && (
+                    <div className="text-[8.5px] text-rose-100">
+                      {dailyGrandTotal.atrasoTransp} transp
                     </div>
                   )}
                 </td>
