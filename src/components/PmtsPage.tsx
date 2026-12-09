@@ -61,6 +61,7 @@ import { PmtProjectionsChartPage } from './PmtProjectionsChartPage'
 import { TableauIndicadoresPage } from './TableauIndicadoresPage'
 import { LookerCarteiraPage } from './LookerCarteiraPage'
 import { PmtRecebimentoPage } from './PmtRecebimentoPage'
+import { NsPage, type NsSubPage } from './NsPage'
 import { supabase } from '../lib/supabase'
 import { getPmtSummaryFromSupabase, parseAndUploadPmtExcel } from '../lib/pmtService'
 import { useAuth, LISTA_SITUACAO_SISTEMA_OPCOES } from '../lib/authContext'
@@ -130,6 +131,15 @@ const PMT_PAGES_CONFIG: PmtPageItem[] = [
     badge: 'Módulo 06',
     slug: 'carteira-cds',
     icon: <Layers size={18} />
+  },
+  {
+    id: 7,
+    label: 'NS',
+    title: 'Nível de Serviço (NS) • NS Cliente & NS Base',
+    description: 'Acompanhamento de Nível de Serviço ao Cliente e base completa importada de CD_RESP_Dados completos_data.csv.',
+    badge: 'Módulo 07',
+    slug: 'ns',
+    icon: <ShieldCheck size={18} />
   }
 ]
 
@@ -270,6 +280,14 @@ export const PmtsPage: React.FC = () => {
       if (page.id === 4) return hasPermission('pmts', 'sub-pmt-promocionais')
       if (page.id === 5) return hasPermission('pmts', 'sub-pmt-tableau')
       if (page.id === 6) return hasPermission('pmts', 'sub-pmt-carteira-cds')
+      if (page.id === 7) {
+        return (
+          hasPermission('pmts', 'sub-pmt-ns') ||
+          hasPermission('pmts', 'sub-pmt-tableau') ||
+          hasPermission('pmts', 'sub-pmt-carteira-cds') ||
+          hasPermission('pmts', 'sub-pmt-expedicao')
+        )
+      }
       return false
     })
   }, [hasPermission])
@@ -324,6 +342,23 @@ export const PmtsPage: React.FC = () => {
     window.addEventListener('magalog_change_pmt_page', handleCustomChange)
     return () => window.removeEventListener('magalog_change_pmt_page', handleCustomChange)
   }, [])
+
+  // Sub-página ativa do menu NS (NS Cliente, NS Base)
+  const [nsSubPage, setNsSubPage] = useState<NsSubPage>(() => {
+    try {
+      const saved = localStorage.getItem('magalog_ns_subpage') as NsSubPage
+      if (saved === 'ns_cliente' || saved === 'ns_base') return saved
+      return 'ns_base'
+    } catch {
+      return 'ns_base'
+    }
+  })
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('magalog_ns_subpage', nsSubPage)
+    } catch {}
+  }, [nsSubPage])
 
   // Sub-página ativa do menu Quadro (Dashboard, Quadro TT, BH, Pg 3, Pg 4, Pg 5)
   const [quadroSubPage, setQuadroSubPage] = useState<'dashboard' | 'pg1' | 'pg2' | 'pg3' | 'pg4' | 'pg5'>(() => {
@@ -2068,6 +2103,39 @@ export const PmtsPage: React.FC = () => {
             </div>
           </div>
         )}
+
+        {/* Sub-páginas do menu NS (NS Cliente, NS Base) */}
+        {activePageId === 7 && (
+          <div className="mt-2 pt-2 border-t border-slate-100 flex items-center gap-2 px-1">
+            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider font-mono mr-1">
+              Sub-páginas:
+            </span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {(
+                [
+                  { id: 'ns_cliente', label: 'NS Cliente' },
+                  { id: 'ns_base', label: 'NS Base' },
+                ] as Array<{ id: NsSubPage; label: string }>
+              ).map(sub => {
+                const isSubActive = nsSubPage === sub.id
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => setNsSubPage(sub.id)}
+                    className={`px-3 py-1 rounded-md text-xs font-bold transition-all duration-150 cursor-pointer border ${
+                      isSubActive
+                        ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                        : 'bg-slate-50 text-slate-600 hover:bg-blue-50/60 hover:text-blue-700 border-slate-200'
+                    }`}
+                  >
+                    {sub.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* =========================================================================
@@ -2076,7 +2144,7 @@ export const PmtsPage: React.FC = () => {
           - Se Recebimento: Cada sub-página gerencia seus próprios filtros operacionais específicos
           - Se Outros PMTs (Expedição): Filtro Ano + Mês, Atualizar e Importar PMT
           ========================================================================= */}
-      {activePageId !== 1 && activePageId !== 2 && activePageId !== 4 && activePageId !== 5 && activePageId !== 6 && (!isQuadro || quadroSubPage === 'pg1' || quadroSubPage === 'dashboard') && (
+      {activePageId !== 1 && activePageId !== 2 && activePageId !== 4 && activePageId !== 5 && activePageId !== 6 && activePageId !== 7 && (!isQuadro || quadroSubPage === 'pg1' || quadroSubPage === 'dashboard') && (
         <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
           {isQuadro ? (
             /* FILTROS ESPECÍFICOS DO QUADRO */
@@ -3341,6 +3409,9 @@ export const PmtsPage: React.FC = () => {
       ) : activePageId === 6 ? (
         /* PÁGINA 6: CARTEIRA CDS (LOOKER STUDIO EMBED / PAINEL OPERACIONAL) */
         <LookerCarteiraPage />
+      ) : activePageId === 7 ? (
+        /* PÁGINA 7: NS (NS CLIENTE & NS BASE) */
+        <NsPage activeSubPage={nsSubPage} />
       ) : (isExpedicao && expedicaoSubPage === 'pg2') ? (
         /* PÁGINA 2 DO PMT EXPEDIÇÃO: GRÁFICO DE BARRAS DE PROJEÇÕES (PMT, LIBERADO, FATURADO E CAPACIDADE) */
         <PmtProjectionsChartPage
