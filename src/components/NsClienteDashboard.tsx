@@ -836,9 +836,9 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         rowObj[d.label] = cell && cell.ped > 0 ? fmtPct(cell.dentro, cell.ped) : '-'
       }
       rowObj['Total %NS'] = fmtPct(t.dDentro, t.dPed)
-      rowObj['% Impacto'] = fmtPct(Math.max(0, t.dPed - t.dDentro), dailyGrandTotal.ped)
       rowObj['% Imp. CD'] = fmtPct(t.dAtrasoCd, dailyGrandTotal.ped)
       rowObj['% Imp. Transp.'] = fmtPct(t.dAtrasoTransp, dailyGrandTotal.ped)
+      rowObj['% Impacto'] = fmtPct(Math.max(0, t.dPed - t.dDentro), dailyGrandTotal.ped)
       rowObj['Qtd Ped'] = t.dPed
       return rowObj
     })
@@ -848,9 +848,9 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       totRow[d.label] = cell && cell.ped > 0 ? fmtPct(cell.dentro, cell.ped) : '-'
     }
     totRow['Total %NS'] = fmtPct(dailyGrandTotal.dentro, dailyGrandTotal.ped)
-    totRow['% Impacto'] = fmtPct(Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro), dailyGrandTotal.ped)
     totRow['% Imp. CD'] = fmtPct(dailyGrandTotal.atrasoCd, dailyGrandTotal.ped)
     totRow['% Imp. Transp.'] = fmtPct(dailyGrandTotal.atrasoTransp, dailyGrandTotal.ped)
+    totRow['% Impacto'] = fmtPct(Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro), dailyGrandTotal.ped)
     totRow['Qtd Ped'] = dailyGrandTotal.ped
     dailySheet.push(totRow)
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dailySheet), 'Diarizado Transportador')
@@ -1544,9 +1544,9 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                 <col key={d.iso} className="w-[78px]" />
               ))}
               <col className="w-[88px]" />
-              <col className="w-[80px]" />
               <col className="w-[76px]" />
               <col className="w-[84px]" />
+              <col className="w-[80px]" />
             </colgroup>
             <thead className="sticky top-0 z-20 bg-[#0b2545] text-white text-[10px]">
               <tr>
@@ -1580,15 +1580,6 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                   </span>
                 </th>
                 <th
-                  onClick={() => handleDailySort('impacto')}
-                  title="% de impacto negativo total causado no %NS Geral (Qtd Fora / Total Geral de Pedidos)"
-                  className="bg-[#9b0f2c] hover:bg-[#7f0b23] px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
-                >
-                  <span className="inline-flex items-center justify-center gap-0.5">
-                    % Impacto {renderDailySortIcon('impacto')}
-                  </span>
-                </th>
-                <th
                   onClick={() => handleDailySort('imp_cd')}
                   title="Parcela do % de impacto causado por Atraso CD (Qtd Atraso CD / Total Geral de Pedidos)"
                   className="bg-amber-700 hover:bg-amber-800 px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
@@ -1604,6 +1595,15 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                 >
                   <span className="inline-flex items-center justify-center gap-0.5">
                     % Imp. Transp. {renderDailySortIcon('imp_transp')}
+                  </span>
+                </th>
+                <th
+                  onClick={() => handleDailySort('impacto')}
+                  title="% de impacto negativo total causado no %NS Geral (Qtd Fora / Total Geral de Pedidos)"
+                  className="sticky right-0 z-30 bg-[#9b0f2c] hover:bg-[#7f0b23] px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
+                >
+                  <span className="inline-flex items-center justify-center gap-0.5">
+                    % Impacto {renderDailySortIcon('impacto')}
                   </span>
                 </th>
               </tr>
@@ -1673,33 +1673,6 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                       </div>
                     </td>
                     <td
-                      title={`Impacto total no NS Geral: ${Math.max(0, t.dPed - t.dDentro)} ped. fora de ${dailyGrandTotal.ped} totais`}
-                      className="bg-rose-50/40 px-1 py-1 text-center border-l border-slate-200"
-                    >
-                      {(() => {
-                        const dFora = Math.max(0, t.dPed - t.dDentro)
-                        const impP = pctNum(dFora, dailyGrandTotal.ped)
-                        return (
-                          <div
-                            className={`px-1 py-0.5 rounded border font-mono ${
-                              dFora === 0
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                : 'bg-rose-50 text-rose-700 border-rose-200'
-                            }`}
-                          >
-                            <div className="font-black text-[10px] leading-tight">
-                              {dFora > 0 ? `-${impP.toFixed(2).replace('.', ',')}%` : '0,00%'}
-                            </div>
-                            {showVolOnDaily && (
-                              <div className="text-[8.5px] opacity-75 leading-tight">
-                                {dFora} fora
-                              </div>
-                            )}
-                          </div>
-                        )
-                      })()}
-                    </td>
-                    <td
                       title={`Impacto CD: ${t.dAtrasoCd} ped. com Atraso CD de ${dailyGrandTotal.ped} totais`}
                       className="bg-amber-50/30 px-1 py-1 text-center border-l border-slate-200"
                     >
@@ -1751,6 +1724,33 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                         )
                       })()}
                     </td>
+                    <td
+                      title={`Impacto total no NS Geral: ${Math.max(0, t.dPed - t.dDentro)} ped. fora de ${dailyGrandTotal.ped} totais`}
+                      className="sticky right-0 z-10 bg-rose-50/40 px-1 py-1 text-center border-l border-slate-200"
+                    >
+                      {(() => {
+                        const dFora = Math.max(0, t.dPed - t.dDentro)
+                        const impP = pctNum(dFora, dailyGrandTotal.ped)
+                        return (
+                          <div
+                            className={`px-1 py-0.5 rounded border font-mono ${
+                              dFora === 0
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-rose-50 text-rose-700 border-rose-200'
+                            }`}
+                          >
+                            <div className="font-black text-[10px] leading-tight">
+                              {dFora > 0 ? `-${impP.toFixed(2).replace('.', ',')}%` : '0,00%'}
+                            </div>
+                            {showVolOnDaily && (
+                              <div className="text-[8.5px] opacity-75 leading-tight">
+                                {dFora} fora
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })()}
+                    </td>
                   </tr>
                 )
               })}
@@ -1793,16 +1793,6 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                     </div>
                   )}
                 </td>
-                <td className="bg-[#9b0f2c] px-1.5 py-1.5 text-center border-l border-rose-400/30 font-mono">
-                  <div className="text-[10.5px] font-black">
-                    -{fmtPct(Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro), dailyGrandTotal.ped)}
-                  </div>
-                  {showVolOnDaily && (
-                    <div className="text-[8.5px] text-rose-100">
-                      {Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro)} fora
-                    </div>
-                  )}
-                </td>
                 <td className="bg-amber-700 px-1.5 py-1.5 text-center border-l border-amber-400/30 font-mono">
                   <div className="text-[10.5px] font-black">
                     -{fmtPct(dailyGrandTotal.atrasoCd, dailyGrandTotal.ped)}
@@ -1820,6 +1810,16 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                   {showVolOnDaily && (
                     <div className="text-[8.5px] text-rose-100">
                       {dailyGrandTotal.atrasoTransp} transp
+                    </div>
+                  )}
+                </td>
+                <td className="sticky right-0 z-30 bg-[#9b0f2c] px-1.5 py-1.5 text-center border-l border-rose-400/30 font-mono">
+                  <div className="text-[10.5px] font-black">
+                    -{fmtPct(Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro), dailyGrandTotal.ped)}
+                  </div>
+                  {showVolOnDaily && (
+                    <div className="text-[8.5px] text-rose-100">
+                      {Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro)} fora
                     </div>
                   )}
                 </td>
