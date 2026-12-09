@@ -20,6 +20,7 @@ import {
   Target,
   TrendingDown,
   MapPin,
+  Zap,
 } from 'lucide-react'
 import type { NsBaseManifest } from '../lib/nsBaseService'
 
@@ -100,6 +101,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
   const [focusDaily, setFocusDaily] = useState(false)
   const [selectedDailyDates, setSelectedDailyDates] = useState<string[]>([])
   const [diagCarrierFocus, setDiagCarrierFocus] = useState<string>('')
+  const [onlyDecisive96, setOnlyDecisive96] = useState(false)
   const [copiedExec, setCopiedExec] = useState(false)
 
   // Mapa rápido de colunas
@@ -568,25 +570,59 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       })
       .sort((a, b) => b.fora - a.fora || a.nsPct - b.nsPct)
 
-    const focusedTotalFora = diagCarrierFocus
-      ? carriers.find(c => c.key === diagCarrierFocus)?.fora || 0
-      : totalForaOff
-    const focusedDenomPed = diagCarrierFocus
-      ? carriers.find(c => c.key === diagCarrierFocus)?.ped || 1
-      : grandPed
-
-    const ofensoresResumo = Array.from(globalOfensores.entries())
-      .map(([name, count]) => ({
-        name,
-        count,
-        sharePct: focusedTotalFora > 0 ? (count / focusedTotalFora) * 100 : 0,
-        impactoPp: (count / focusedDenomPed) * 100,
-      }))
-      .sort((a, b) => b.count - a.count)
-
     const nsGeral = pctNum(dailyGrandTotal.dentro, dailyGrandTotal.ped)
     const gapGeralPp = Math.max(0, 96 - nsGeral)
     const pedidosGeralParaMeta = Math.max(0, Math.ceil(0.96 * dailyGrandTotal.ped) - dailyGrandTotal.dentro)
+
+    // Pareto da Meta 96%: menor conjunto de transportadores (maior impacto) cujos atrasos zerados levam o NS Geral >= 96%
+    const decisiveKeys = new Set<string>()
+    const nsAfterCarrierMap = new Map<string, number>()
+    let cumFora = 0
+    if (pedidosGeralParaMeta > 0) {
+      for (const c of carriers) {
+        if (cumFora >= pedidosGeralParaMeta) break
+        decisiveKeys.add(c.key)
+        cumFora += c.fora
+        nsAfterCarrierMap.set(c.key, pctNum(dailyGrandTotal.dentro + cumFora, dailyGrandTotal.ped))
+      }
+    }
+    const simulatedNsPct = pctNum(dailyGrandTotal.dentro + cumFora, dailyGrandTotal.ped)
+
+    // Recalcula composição de ofensores conforme o modo (Todos, Foco em 1 transp. ou Simular Meta 96%)
+    const scopedOfensoresMap = new Map<string, number>()
+    let scopedTotalFora = 0
+    let scopedDenomPed = grandPed
+
+    if (diagCarrierFocus) {
+      const targetC = carriers.find(c => c.key === diagCarrierFocus)
+      if (targetC) {
+        scopedTotalFora = targetC.fora
+        scopedDenomPed = targetC.ped || 1
+        targetC.ofensoresList.forEach(o => scopedOfensoresMap.set(o.name, o.count))
+      }
+    } else if (onlyDecisive96 && decisiveKeys.size > 0) {
+      scopedDenomPed = grandPed
+      for (const c of carriers) {
+        if (!decisiveKeys.has(c.key)) continue
+        scopedTotalFora += c.fora
+        c.ofensoresList.forEach(o => {
+          scopedOfensoresMap.set(o.name, (scopedOfensoresMap.get(o.name) || 0) + o.count)
+        })
+      }
+    } else {
+      scopedTotalFora = totalForaOff
+      scopedDenomPed = grandPed
+      globalOfensores.forEach((cnt, name) => scopedOfensoresMap.set(name, cnt))
+    }
+
+    const ofensoresResumo = Array.from(scopedOfensoresMap.entries())
+      .map(([name, count]) => ({
+        name,
+        count,
+        sharePct: scopedTotalFora > 0 ? (count / scopedTotalFora) * 100 : 0,
+        impactoPp: (count / scopedDenomPed) * 100,
+      }))
+      .sort((a, b) => b.count - a.count)
 
     return {
       totalCarriers: dailyTranspRows.length,
@@ -597,6 +633,11 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       pedidosGeralParaMeta,
       ofensoresResumo,
       carriers,
+      decisiveKeys,
+      decisiveCount: decisiveKeys.size,
+      decisiveForaSum: cumFora,
+      simulatedNsPct,
+      nsAfterCarrierMap,
     }
   }, [
     dailyTranspRows,
@@ -607,6 +648,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     analytics.dailyDates.length,
     dailyDateSource,
     diagCarrierFocus,
+    onlyDecisive96,
     iTranspGrupo,
     iDtFinal,
     iDtPrev,
@@ -624,6 +666,12 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         ? visibleDailyDates.map(d => d.label).join(', ')
         : `Todos os dias (${visibleDailyDates.length})`
     const baseTxt = dailyDateSource === 'finalizacao' ? 'Data Finalização' : 'Data Prevista Cliente'
+    const visibleCarriers = offTargetDiagnosis.carriers.filter(c => {
+      if (diagCarrierFocus) return c.key === diagCarrierFocus
+      if (onlyDecisive96 && offTargetDiagnosis.decisiveCount > 0) return offTargetDiagnosis.decisiveKeys.has(c.key)
+      return true
+    })
+
     const lines: string[] = [
       `📊 *DIAGNÓSTICO EXECUTIVO NS CLIENTE — CD 994*`,
       `• Período (${baseTxt}): ${diasTxt}`,
@@ -631,18 +679,21 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       offTargetDiagnosis.gapGeralPp > 0
         ? `• Gap para Meta: -${offTargetDiagnosis.gapGeralPp.toFixed(2).replace('.', ',')} p.p. (faltaram ${offTargetDiagnosis.pedidosGeralParaMeta} entregas no prazo)`
         : `• Meta 96,00% ATINGIDA no consolidado`,
-      `• Transportadores fora da meta (<96%): ${offTargetDiagnosis.offCarriersCount} de ${offTargetDiagnosis.totalCarriers} (${offTargetDiagnosis.totalForaOff} ped. fora)`,
+      onlyDecisive96 && offTargetDiagnosis.decisiveCount > 0
+        ? `• Simulação Meta 96%: sem os atrasos dos ${offTargetDiagnosis.decisiveCount} transportadores decisivos (${offTargetDiagnosis.decisiveForaSum} ped.), o NS Geral sobe para ${offTargetDiagnosis.simulatedNsPct.toFixed(2).replace('.', ',')}%`
+        : `• Transportadores fora da meta (<96%): ${offTargetDiagnosis.offCarriersCount} de ${offTargetDiagnosis.totalCarriers} (${offTargetDiagnosis.totalForaOff} ped. fora)`,
       ``,
-      `*Principais Ofensores (Fora da Meta):*`,
+      `*Principais Ofensores${onlyDecisive96 ? ' (Top Decisivos Meta 96%)' : ' (Fora da Meta)'}:*`,
       ...offTargetDiagnosis.ofensoresResumo.map(
         o => `  - ${o.name}: ${o.count} ped. (${o.sharePct.toFixed(1).replace('.', ',')}% dos desvios | -${o.impactoPp.toFixed(2).replace('.', ',')} p.p. no NS)`
       ),
       ``,
-      `*Detalhamento por Transportador (< 96%):*`,
-      ...offTargetDiagnosis.carriers.map(c => {
+      `*Detalhamento por Transportador${onlyDecisive96 ? ' (Decisivos p/ bater 96%)' : ' (< 96%)'}:*`,
+      ...visibleCarriers.map(c => {
         const topOf = c.ofensoresList[0]
         const topCid = c.topCidades.map(([n, q]) => `${n} (${q})`).join(', ')
-        return `  • ${c.key}: ${c.nsPct.toFixed(2).replace('.', ',')}% (${c.dentro}/${c.ped} | -${c.gapPp.toFixed(2).replace('.', ',')} p.p. da meta, faltaram ${c.pedidosParaMeta} ped.) — Causa principal: ${topOf ? `${topOf.name} (${topOf.sharePct.toFixed(0)}%)` : '-'}${topCid ? ` | Cidades: ${topCid}` : ''}`
+        const simAfter = offTargetDiagnosis.nsAfterCarrierMap.get(c.key)
+        return `  • ${c.key}: ${c.nsPct.toFixed(2).replace('.', ',')}% (${c.dentro}/${c.ped} | -${c.gapPp.toFixed(2).replace('.', ',')} p.p. da meta, faltaram ${c.pedidosParaMeta} ped.)${onlyDecisive96 && simAfter ? ` [NS acum.: ${simAfter.toFixed(2).replace('.', ',')}%]` : ''} — Causa principal: ${topOf ? `${topOf.name} (${topOf.sharePct.toFixed(0)}%)` : '-'}${topCid ? ` | Cidades: ${topCid}` : ''}`
       }),
     ]
     navigator.clipboard?.writeText(lines.join('\n')).then(() => {
@@ -1445,14 +1496,24 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
               {dailyTranspRows.map(t => {
                 const tdMap = analytics.dailyByTransp.get(t.key)
                 const totP = pctNum(t.dDentro, t.dPed)
+                const isDecisive = onlyDecisive96 && offTargetDiagnosis.decisiveKeys.has(t.key)
                 return (
-                  <tr key={t.key} className="hover:bg-blue-50/40">
+                  <tr key={t.key} className={isDecisive ? 'bg-amber-50/70 hover:bg-amber-100/70' : 'hover:bg-blue-50/40'}>
                     <td
                       onClick={() => setTranspFilter(prev => (prev === t.key ? '' : t.key))}
-                      className="sticky left-0 z-10 bg-white px-2.5 py-1.5 font-bold text-slate-800 whitespace-nowrap truncate border-r border-slate-200 cursor-pointer hover:text-blue-700"
+                      className={`sticky left-0 z-10 px-2.5 py-1.5 font-bold whitespace-nowrap truncate border-r border-slate-200 cursor-pointer hover:text-blue-700 ${
+                        isDecisive ? 'bg-amber-50 text-amber-950' : 'bg-white text-slate-800'
+                      }`}
                       title={`${t.key} (${t.dPed.toLocaleString('pt-BR')} pedidos)`}
                     >
-                      {t.key}
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="truncate">{t.key}</span>
+                        {isDecisive && (
+                          <span className="px-1 py-0.2 rounded bg-amber-500 text-white text-[8.5px] font-black shrink-0">
+                            96%
+                          </span>
+                        )}
+                      </span>
                     </td>
                     {visibleDailyDates.map(d => {
                       const cell = tdMap?.get(d.iso)
@@ -1561,7 +1622,27 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {offTargetDiagnosis.decisiveCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOnlyDecisive96(v => !v)
+                  setDiagCarrierFocus('')
+                }}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-black inline-flex items-center gap-1.5 cursor-pointer border transition-all ${
+                  onlyDecisive96
+                    ? 'bg-emerald-500 text-white border-emerald-400 shadow-sm'
+                    : 'bg-amber-400/20 hover:bg-amber-400/30 text-amber-200 border-amber-300/40'
+                }`}
+                title="Mostra somente os transportadores que, sem os atrasos, já fariam o %NS Geral bater 96%"
+              >
+                <Zap size={12} />
+                {onlyDecisive96
+                  ? `Decisivos p/ 96% (${offTargetDiagnosis.decisiveCount})`
+                  : `Simular Meta 96% (${offTargetDiagnosis.decisiveCount} transp.)`}
+              </button>
+            )}
             {diagCarrierFocus && (
               <button
                 type="button"
@@ -1596,6 +1677,29 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
             </div>
           ) : (
             <>
+              {/* BANNER DE SIMULAÇÃO META 96% QUANDO ATIVADO */}
+              {onlyDecisive96 && offTargetDiagnosis.decisiveCount > 0 && (
+                <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap">
+                  <div className="text-xs text-emerald-950 font-medium leading-relaxed">
+                    <span className="inline-flex items-center gap-1 font-black text-emerald-800 uppercase mr-1.5">
+                      <Zap size={12} className="text-emerald-600" /> Simulação Meta 96%:
+                    </span>
+                    Sem os atrasos destes <strong>{offTargetDiagnosis.decisiveCount} transportadores</strong> (
+                    <strong>{offTargetDiagnosis.decisiveForaSum.toLocaleString('pt-BR')}</strong> ped. fora), o %NS Geral sobe de{' '}
+                    <strong className="text-rose-700">{offTargetDiagnosis.nsGeral.toFixed(2).replace('.', ',')}%</strong> para{' '}
+                    <strong className="text-emerald-700">{offTargetDiagnosis.simulatedNsPct.toFixed(2).replace('.', ',')}%</strong>{' '}
+                    (Meta ≥ 96,00% atingida).
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setOnlyDecisive96(false)}
+                    className="text-[11px] font-bold text-emerald-800 hover:underline cursor-pointer shrink-0"
+                  >
+                    Ver todos ({offTargetDiagnosis.offCarriersCount})
+                  </button>
+                </div>
+              )}
+
               {/* BLOCO 1: 4 INDICADORES EXECUTIVOS DE IMPACTO */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
                 <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-2.5">
@@ -1609,7 +1713,16 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
+                <button
+                  type="button"
+                  onClick={() => offTargetDiagnosis.decisiveCount > 0 && setOnlyDecisive96(v => !v)}
+                  title="Clique para filtrar apenas os transportadores decisivos para bater 96%"
+                  className={`text-left rounded-xl border p-2.5 transition-all cursor-pointer ${
+                    onlyDecisive96
+                      ? 'border-emerald-400 bg-emerald-50/80 ring-1 ring-emerald-300'
+                      : 'border-slate-200 bg-slate-50/70 hover:border-blue-300'
+                  }`}
+                >
                   <div className="text-[9.5px] font-extrabold text-slate-500 uppercase">Gap p/ Meta (96%)</div>
                   <div className={`text-lg font-black mt-0.5 ${offTargetDiagnosis.gapGeralPp > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
                     {offTargetDiagnosis.gapGeralPp > 0
@@ -1621,9 +1734,18 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                       ? `Faltaram ${offTargetDiagnosis.pedidosGeralParaMeta.toLocaleString('pt-BR')} ped. no prazo`
                       : `NS Geral em ${offTargetDiagnosis.nsGeral.toFixed(2).replace('.', ',')}%`}
                   </div>
-                </div>
+                </button>
 
-                <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-2.5 col-span-2">
+                <button
+                  type="button"
+                  onClick={() => offTargetDiagnosis.decisiveCount > 0 && setOnlyDecisive96(v => !v)}
+                  title="Clique para mostrar somente os transportadores que fariam bater 96%"
+                  className={`text-left rounded-xl border p-2.5 col-span-2 transition-all cursor-pointer ${
+                    onlyDecisive96
+                      ? 'border-amber-400 bg-amber-100/70 ring-1 ring-amber-300'
+                      : 'border-amber-200 bg-amber-50/60 hover:border-amber-400'
+                  }`}
+                >
                   <div className="text-[9.5px] font-extrabold text-amber-800 uppercase flex items-center gap-1">
                     <TrendingDown size={11} /> Principal Ofensor que Puxou Fora da Meta
                   </div>
@@ -1644,7 +1766,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                   ) : (
                     <div className="text-xs text-slate-500 mt-1">-</div>
                   )}
-                </div>
+                </button>
               </div>
 
               {/* BLOCO 2: DISTRIBUIÇÃO DOS OFENSORES (% PARTICIPAÇÃO E IMPACTO EM P.P. NO NS) */}
@@ -1652,7 +1774,12 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-[11px] font-black text-slate-800 uppercase flex items-center gap-1.5">
                     <AlertTriangle size={12} className="text-rose-600" />
-                    Composição dos Ofensores {diagCarrierFocus ? `— ${diagCarrierFocus}` : '(Todos Fora da Meta)'}
+                    Composição dos Ofensores{' '}
+                    {diagCarrierFocus
+                      ? `— ${diagCarrierFocus}`
+                      : onlyDecisive96
+                      ? `(Top ${offTargetDiagnosis.decisiveCount} Decisivos p/ 96%)`
+                      : '(Todos Fora da Meta)'}
                   </span>
                   <span className="text-[10px] text-slate-500 font-semibold">
                     Qtd • % entre ofensores • impacto em p.p. no %NS
@@ -1691,7 +1818,9 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
               <div className="space-y-2 flex-1 flex flex-col min-h-0">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-black text-slate-800 uppercase">
-                    Detalhamento por Transportador Fora da Meta ({offTargetDiagnosis.carriers.length})
+                    {onlyDecisive96 && offTargetDiagnosis.decisiveCount > 0
+                      ? `Transportadores Decisivos p/ Bater 96% (${offTargetDiagnosis.decisiveCount} de ${offTargetDiagnosis.offCarriersCount})`
+                      : `Detalhamento por Transportador Fora da Meta (${offTargetDiagnosis.carriers.length})`}
                   </span>
                   <span className="text-[10px] text-slate-400">
                     Ordenado pelo maior impacto negativo • clique p/ focar ofensores
@@ -1700,10 +1829,17 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
 
                 <div className={`space-y-2 ${focusDaily ? '' : 'max-h-[420px] overflow-y-auto pr-1'}`}>
                   {offTargetDiagnosis.carriers
-                    .filter(c => !diagCarrierFocus || c.key === diagCarrierFocus)
+                    .filter(c => {
+                      if (diagCarrierFocus) return c.key === diagCarrierFocus
+                      if (onlyDecisive96 && offTargetDiagnosis.decisiveCount > 0) {
+                        return offTargetDiagnosis.decisiveKeys.has(c.key)
+                      }
+                      return true
+                    })
                     .map(c => {
                       const topOf = c.ofensoresList[0]
                       const isFocused = diagCarrierFocus === c.key
+                      const simAfter = offTargetDiagnosis.nsAfterCarrierMap.get(c.key)
                       return (
                         <div
                           key={c.key}
@@ -1711,6 +1847,8 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                           className={`rounded-xl border p-3 transition-all cursor-pointer ${
                             isFocused
                               ? 'border-blue-400 bg-blue-50/40 ring-1 ring-blue-300'
+                              : onlyDecisive96
+                              ? 'border-emerald-200 hover:border-emerald-400 bg-white'
                               : 'border-slate-200 hover:border-rose-300 bg-white'
                           }`}
                         >
@@ -1726,7 +1864,18 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                               </span>
                             </div>
 
-                            <div className="flex items-center gap-2 text-[10.5px]">
+                            <div className="flex items-center gap-2 text-[10.5px] flex-wrap">
+                              {onlyDecisive96 && simAfter !== undefined && (
+                                <span
+                                  className={`px-2 py-0.5 rounded font-mono font-black border ${
+                                    simAfter >= 96
+                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                      : 'bg-sky-50 text-sky-800 border-sky-200'
+                                  }`}
+                                >
+                                  NS Acum.: {simAfter.toFixed(2).replace('.', ',')}%
+                                </span>
+                              )}
                               <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold">
                                 Faltaram <strong>{c.pedidosParaMeta}</strong> ped. p/ 96%
                               </span>
