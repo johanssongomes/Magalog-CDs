@@ -15,6 +15,11 @@ import {
   Clock,
   Maximize2,
   Minimize2,
+  Copy,
+  Check,
+  Target,
+  TrendingDown,
+  MapPin,
 } from 'lucide-react'
 import type { NsBaseManifest } from '../lib/nsBaseService'
 
@@ -94,6 +99,8 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
   const [dailySortDir, setDailySortDir] = useState<'asc' | 'desc'>('desc')
   const [focusDaily, setFocusDaily] = useState(false)
   const [selectedDailyDates, setSelectedDailyDates] = useState<string[]>([])
+  const [diagCarrierFocus, setDiagCarrierFocus] = useState<string>('')
+  const [copiedExec, setCopiedExec] = useState(false)
 
   // Mapa rápido de colunas
   const colIdx = useMemo(() => {
@@ -119,6 +126,8 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
   const iOrigem = colIdx['origem venda'] ?? -1
   const iDtFinal = colIdx['data finalização'] ?? colIdx['data finalizacao'] ?? -1
   const iDtPrev = colIdx['data entrega prevista cliente'] ?? -1
+  const iCidadeCli = colIdx['cidade cliente'] ?? -1
+  const iUltimoEvento = colIdx['ultimo_evento'] ?? -1
 
   // Opções únicas para os filtros
   const filterOptions = useMemo(() => {
@@ -445,6 +454,201 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
 
   const toggleDailyDate = (iso: string) => {
     setSelectedDailyDates(prev => (prev.includes(iso) ? prev.filter(x => x !== iso) : [...prev, iso]))
+  }
+
+  // Diagnóstico Executivo dos Transportadores Fora da Meta (< 96%) no período/dias selecionados
+  const offTargetDiagnosis = useMemo(() => {
+    const offCarriers = dailyTranspRows.filter(t => pctNum(t.dDentro, t.dPed) < 96)
+    const offMap = new Map<
+      string,
+      {
+        key: string
+        dentro: number
+        ped: number
+        fora: number
+        nsPct: number
+        gapPp: number
+        pedidosParaMeta: number
+        impactoGeralPp: number
+        ofensores: Map<string, number>
+        cidades: Map<string, number>
+        eventos: Map<string, number>
+      }
+    >()
+
+    const grandPed = dailyGrandTotal.ped || 1
+    for (const t of offCarriers) {
+      const fora = Math.max(0, t.dPed - t.dDentro)
+      const nsPct = pctNum(t.dDentro, t.dPed)
+      const pedidosParaMeta = Math.max(0, Math.ceil(0.96 * t.dPed) - t.dDentro)
+      offMap.set(t.key, {
+        key: t.key,
+        dentro: t.dDentro,
+        ped: t.dPed,
+        fora,
+        nsPct,
+        gapPp: Math.max(0, 96 - nsPct),
+        pedidosParaMeta,
+        impactoGeralPp: (fora / grandPed) * 100,
+        ofensores: new Map(),
+        cidades: new Map(),
+        eventos: new Map(),
+      })
+    }
+
+    const useDateSubset = selectedDailyDates.length > 0 && visibleDailyDates.length < analytics.dailyDates.length
+    const allowedDates = new Set(visibleDailyDates.map(d => d.iso))
+    const globalOfensores = new Map<string, number>()
+    let totalForaOff = 0
+
+    for (let i = 0; i < filteredRows.length; i++) {
+      const r = filteredRows[i]
+      const tKey = (iTranspGrupo >= 0 && r[iTranspGrupo]) || 'SEM TRANSPORTADOR'
+      const entry = offMap.get(tKey)
+      if (!entry) continue
+
+      // Respeita a seleção de dias do Diarizado
+      const rawDt =
+        dailyDateSource === 'finalizacao'
+          ? iDtFinal >= 0
+            ? r[iDtFinal]
+            : ''
+          : iDtPrev >= 0
+          ? r[iDtPrev]
+          : ''
+      const dtInfo = parseBrDateToIso(rawDt)
+      if (!dtInfo) continue
+      if (useDateSubset && !allowedDates.has(dtInfo.iso)) continue
+
+      const stCli = (iStatusCli >= 0 ? r[iStatusCli] : '').toUpperCase()
+      const qD = (iQtdDentro >= 0 ? r[iQtdDentro] : '').toUpperCase()
+      const nsVal = iNs >= 0 ? r[iNs] : ''
+      const isDentro = qD === 'DENTRO' || stCli.includes('DENTRO') || nsVal === '1'
+      if (isDentro) continue
+
+      totalForaOff += 1
+      const ofensor = (iOfensor >= 0 ? r[iOfensor] : '').trim() || 'SEM OFENSOR INFORMADO'
+      entry.ofensores.set(ofensor, (entry.ofensores.get(ofensor) || 0) + 1)
+      if (!diagCarrierFocus || diagCarrierFocus === tKey) {
+        globalOfensores.set(ofensor, (globalOfensores.get(ofensor) || 0) + 1)
+      }
+
+      const cid = (iCidadeCli >= 0 ? r[iCidadeCli] : '').trim()
+      if (cid) entry.cidades.set(cid, (entry.cidades.get(cid) || 0) + 1)
+
+      const ev = (iUltimoEvento >= 0 ? r[iUltimoEvento] : '').trim()
+      if (ev) entry.eventos.set(ev, (entry.eventos.get(ev) || 0) + 1)
+    }
+
+    const carriers = Array.from(offMap.values())
+      .map(c => {
+        const ofensoresList = Array.from(c.ofensores.entries())
+          .map(([name, count]) => ({
+            name,
+            count,
+            sharePct: c.fora > 0 ? (count / c.fora) * 100 : 0,
+            impactoTranspPp: c.ped > 0 ? (count / c.ped) * 100 : 0,
+          }))
+          .sort((a, b) => b.count - a.count)
+
+        const topCidades = Array.from(c.cidades.entries())
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 3)
+
+        const topEventos = Array.from(c.eventos.entries())
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 2)
+
+        return {
+          ...c,
+          ofensoresList,
+          topCidades,
+          topEventos,
+        }
+      })
+      .sort((a, b) => b.fora - a.fora || a.nsPct - b.nsPct)
+
+    const focusedTotalFora = diagCarrierFocus
+      ? carriers.find(c => c.key === diagCarrierFocus)?.fora || 0
+      : totalForaOff
+    const focusedDenomPed = diagCarrierFocus
+      ? carriers.find(c => c.key === diagCarrierFocus)?.ped || 1
+      : grandPed
+
+    const ofensoresResumo = Array.from(globalOfensores.entries())
+      .map(([name, count]) => ({
+        name,
+        count,
+        sharePct: focusedTotalFora > 0 ? (count / focusedTotalFora) * 100 : 0,
+        impactoPp: (count / focusedDenomPed) * 100,
+      }))
+      .sort((a, b) => b.count - a.count)
+
+    const nsGeral = pctNum(dailyGrandTotal.dentro, dailyGrandTotal.ped)
+    const gapGeralPp = Math.max(0, 96 - nsGeral)
+    const pedidosGeralParaMeta = Math.max(0, Math.ceil(0.96 * dailyGrandTotal.ped) - dailyGrandTotal.dentro)
+
+    return {
+      totalCarriers: dailyTranspRows.length,
+      offCarriersCount: carriers.length,
+      totalForaOff,
+      nsGeral,
+      gapGeralPp,
+      pedidosGeralParaMeta,
+      ofensoresResumo,
+      carriers,
+    }
+  }, [
+    dailyTranspRows,
+    dailyGrandTotal,
+    filteredRows,
+    visibleDailyDates,
+    selectedDailyDates.length,
+    analytics.dailyDates.length,
+    dailyDateSource,
+    diagCarrierFocus,
+    iTranspGrupo,
+    iDtFinal,
+    iDtPrev,
+    iStatusCli,
+    iQtdDentro,
+    iNs,
+    iOfensor,
+    iCidadeCli,
+    iUltimoEvento,
+  ])
+
+  const handleCopyExecutiveSummary = () => {
+    const diasTxt =
+      selectedDailyDates.length > 0
+        ? visibleDailyDates.map(d => d.label).join(', ')
+        : `Todos os dias (${visibleDailyDates.length})`
+    const baseTxt = dailyDateSource === 'finalizacao' ? 'Data Finalização' : 'Data Prevista Cliente'
+    const lines: string[] = [
+      `📊 *DIAGNÓSTICO EXECUTIVO NS CLIENTE — CD 994*`,
+      `• Período (${baseTxt}): ${diasTxt}`,
+      `• %NS Geral: ${offTargetDiagnosis.nsGeral.toFixed(2).replace('.', ',')}% (${dailyGrandTotal.dentro}/${dailyGrandTotal.ped}) | Meta: 96,00%`,
+      offTargetDiagnosis.gapGeralPp > 0
+        ? `• Gap para Meta: -${offTargetDiagnosis.gapGeralPp.toFixed(2).replace('.', ',')} p.p. (faltaram ${offTargetDiagnosis.pedidosGeralParaMeta} entregas no prazo)`
+        : `• Meta 96,00% ATINGIDA no consolidado`,
+      `• Transportadores fora da meta (<96%): ${offTargetDiagnosis.offCarriersCount} de ${offTargetDiagnosis.totalCarriers} (${offTargetDiagnosis.totalForaOff} ped. fora)`,
+      ``,
+      `*Principais Ofensores (Fora da Meta):*`,
+      ...offTargetDiagnosis.ofensoresResumo.map(
+        o => `  - ${o.name}: ${o.count} ped. (${o.sharePct.toFixed(1).replace('.', ',')}% dos desvios | -${o.impactoPp.toFixed(2).replace('.', ',')} p.p. no NS)`
+      ),
+      ``,
+      `*Detalhamento por Transportador (< 96%):*`,
+      ...offTargetDiagnosis.carriers.map(c => {
+        const topOf = c.ofensoresList[0]
+        const topCid = c.topCidades.map(([n, q]) => `${n} (${q})`).join(', ')
+        return `  • ${c.key}: ${c.nsPct.toFixed(2).replace('.', ',')}% (${c.dentro}/${c.ped} | -${c.gapPp.toFixed(2).replace('.', ',')} p.p. da meta, faltaram ${c.pedidosParaMeta} ped.) — Causa principal: ${topOf ? `${topOf.name} (${topOf.sharePct.toFixed(0)}%)` : '-'}${topCid ? ` | Cidades: ${topCid}` : ''}`
+      }),
+    ]
+    navigator.clipboard?.writeText(lines.join('\n')).then(() => {
+      setCopiedExec(true)
+      setTimeout(() => setCopiedExec(false), 2200)
+    })
   }
 
   const handleDailySort = (key: string) => {
@@ -1081,8 +1285,9 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       </div>
       )}
 
-      {/* 3. MATRIZ DIARIZADA POR TRANSPORTADOR (%NS DAS ENTREGAS POR DIA × TRANSPORTADOR) */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden w-fit max-w-full">
+      {/* 3. MATRIZ DIARIZADA POR TRANSPORTADOR + CARD EXECUTIVO DE CAUSAS/IMPACTOS (< 96%) LADO A LADO */}
+      <div className="flex flex-col xl:flex-row items-stretch gap-4">
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden w-fit max-w-full shrink-0 flex flex-col">
         <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 space-y-2.5">
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div>
@@ -1336,6 +1541,261 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
             </tfoot>
           </table>
         </div>
+      </div>
+
+      {/* CARD EXECUTIVO LATERAL: CAUSAS, OFENSORES E IMPACTOS DOS TRANSPORTADORES FORA DA META (< 96%) */}
+      <div className="flex-1 min-w-[340px] bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
+        {/* Cabeçalho Executivo */}
+        <div className="bg-gradient-to-r from-[#081e4b] via-[#0d2763] to-[#143775] px-4 py-3 text-white flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Target size={15} className="text-rose-400" />
+              <h3 className="text-xs font-black uppercase tracking-wide">
+                Diagnóstico Executivo — Causas &amp; Impactos Fora da Meta (&lt; 96%)
+              </h3>
+            </div>
+            <p className="text-[10.5px] text-blue-100/80 mt-0.5">
+              {selectedDailyDates.length > 0
+                ? `Dias selecionados: ${visibleDailyDates.map(d => d.label).join(', ')}`
+                : `Consolidado dos ${visibleDailyDates.length} dias (${dailyDateSource === 'finalizacao' ? 'Data Finalização' : 'Data Prevista'})`}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {diagCarrierFocus && (
+              <button
+                type="button"
+                onClick={() => setDiagCarrierFocus('')}
+                className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[10.5px] font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <X size={11} /> Ver Todos
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleCopyExecutiveSummary}
+              className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 border border-white/20 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              {copiedExec ? <Check size={12} className="text-emerald-300" /> : <Copy size={12} />}
+              {copiedExec ? 'Copiado!' : 'Copiar Resumo'}
+            </button>
+          </div>
+        </div>
+
+        {/* Corpo do Diagnóstico Executivo */}
+        <div className="p-4 space-y-4 flex-1 flex flex-col">
+          {offTargetDiagnosis.offCarriersCount === 0 ? (
+            <div className="flex-1 flex flex-col items-center justify-center text-center py-12 space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center">
+                <Check size={24} />
+              </div>
+              <div className="text-sm font-black text-emerald-800">100% dos transportadores dentro da meta (≥ 96%)!</div>
+              <p className="text-xs text-slate-500 max-w-sm">
+                Nenhum transportador ficou abaixo de 96,00% no período e filtros selecionados.
+              </p>
+            </div>
+          ) : (
+            <>
+              {/* BLOCO 1: 4 INDICADORES EXECUTIVOS DE IMPACTO */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-2.5">
+                  <div className="text-[9.5px] font-extrabold text-rose-700 uppercase">Transp. Fora (&lt; 96%)</div>
+                  <div className="text-lg font-black text-rose-800 mt-0.5">
+                    {offTargetDiagnosis.offCarriersCount}
+                    <span className="text-xs font-bold text-rose-500"> / {offTargetDiagnosis.totalCarriers}</span>
+                  </div>
+                  <div className="text-[10px] text-rose-600 font-medium">
+                    {offTargetDiagnosis.totalForaOff.toLocaleString('pt-BR')} ped. fora do prazo
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
+                  <div className="text-[9.5px] font-extrabold text-slate-500 uppercase">Gap p/ Meta (96%)</div>
+                  <div className={`text-lg font-black mt-0.5 ${offTargetDiagnosis.gapGeralPp > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
+                    {offTargetDiagnosis.gapGeralPp > 0
+                      ? `-${offTargetDiagnosis.gapGeralPp.toFixed(2).replace('.', ',')} p.p.`
+                      : 'Meta OK'}
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-medium">
+                    {offTargetDiagnosis.pedidosGeralParaMeta > 0
+                      ? `Faltaram ${offTargetDiagnosis.pedidosGeralParaMeta.toLocaleString('pt-BR')} ped. no prazo`
+                      : `NS Geral em ${offTargetDiagnosis.nsGeral.toFixed(2).replace('.', ',')}%`}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-2.5 col-span-2">
+                  <div className="text-[9.5px] font-extrabold text-amber-800 uppercase flex items-center gap-1">
+                    <TrendingDown size={11} /> Principal Ofensor que Puxou Fora da Meta
+                  </div>
+                  {offTargetDiagnosis.ofensoresResumo[0] ? (
+                    <>
+                      <div className="text-sm font-black text-slate-900 mt-0.5 truncate" title={offTargetDiagnosis.ofensoresResumo[0].name}>
+                        {offTargetDiagnosis.ofensoresResumo[0].name}
+                      </div>
+                      <div className="text-[10.5px] text-amber-900 font-bold mt-0.5">
+                        {offTargetDiagnosis.ofensoresResumo[0].count.toLocaleString('pt-BR')} ped. (
+                        {offTargetDiagnosis.ofensoresResumo[0].sharePct.toFixed(1).replace('.', ',')}% dos desvios •{' '}
+                        <span className="text-rose-700">
+                          -{offTargetDiagnosis.ofensoresResumo[0].impactoPp.toFixed(2).replace('.', ',')} p.p. no NS
+                        </span>
+                        )
+                      </div>
+                    </>
+                  ) : (
+                    <div className="text-xs text-slate-500 mt-1">-</div>
+                  )}
+                </div>
+              </div>
+
+              {/* BLOCO 2: DISTRIBUIÇÃO DOS OFENSORES (% PARTICIPAÇÃO E IMPACTO EM P.P. NO NS) */}
+              <div className="rounded-xl border border-slate-200 p-3 bg-slate-50/40 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11px] font-black text-slate-800 uppercase flex items-center gap-1.5">
+                    <AlertTriangle size={12} className="text-rose-600" />
+                    Composição dos Ofensores {diagCarrierFocus ? `— ${diagCarrierFocus}` : '(Todos Fora da Meta)'}
+                  </span>
+                  <span className="text-[10px] text-slate-500 font-semibold">
+                    Qtd • % entre ofensores • impacto em p.p. no %NS
+                  </span>
+                </div>
+
+                <div className="space-y-1.5">
+                  {offTargetDiagnosis.ofensoresResumo.map((o, idx) => (
+                    <div key={o.name} className="flex items-center gap-2 text-[11px]">
+                      <span className="w-40 font-bold text-slate-700 truncate" title={o.name}>
+                        {o.name}
+                      </span>
+                      <div className="flex-1 h-3.5 bg-slate-200/70 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            idx === 0 ? 'bg-rose-600' : idx === 1 ? 'bg-amber-500' : 'bg-slate-500'
+                          }`}
+                          style={{ width: `${Math.max(3, o.sharePct)}%` }}
+                        />
+                      </div>
+                      <span className="w-10 text-right font-mono font-black text-slate-900">
+                        {o.count.toLocaleString('pt-BR')}
+                      </span>
+                      <span className="w-14 text-right font-mono font-bold text-slate-700">
+                        {o.sharePct.toFixed(1).replace('.', ',')}%
+                      </span>
+                      <span className="w-16 text-right font-mono font-black text-rose-700">
+                        -{o.impactoPp.toFixed(2).replace('.', ',')} p.p.
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* BLOCO 3: DETALHAMENTO EXECUTIVO POR TRANSPORTADOR FORA DA META */}
+              <div className="space-y-2 flex-1 flex flex-col min-h-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-black text-slate-800 uppercase">
+                    Detalhamento por Transportador Fora da Meta ({offTargetDiagnosis.carriers.length})
+                  </span>
+                  <span className="text-[10px] text-slate-400">
+                    Ordenado pelo maior impacto negativo • clique p/ focar ofensores
+                  </span>
+                </div>
+
+                <div className={`space-y-2 ${focusDaily ? '' : 'max-h-[420px] overflow-y-auto pr-1'}`}>
+                  {offTargetDiagnosis.carriers
+                    .filter(c => !diagCarrierFocus || c.key === diagCarrierFocus)
+                    .map(c => {
+                      const topOf = c.ofensoresList[0]
+                      const isFocused = diagCarrierFocus === c.key
+                      return (
+                        <div
+                          key={c.key}
+                          onClick={() => setDiagCarrierFocus(prev => (prev === c.key ? '' : c.key))}
+                          className={`rounded-xl border p-3 transition-all cursor-pointer ${
+                            isFocused
+                              ? 'border-blue-400 bg-blue-50/40 ring-1 ring-blue-300'
+                              : 'border-slate-200 hover:border-rose-300 bg-white'
+                          }`}
+                        >
+                          {/* Linha 1: Transportador + %NS + Gap + Impacto Geral */}
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-xs font-black text-slate-900">{c.key}</span>
+                              <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-mono text-[10.5px] font-black">
+                                {c.nsPct.toFixed(2).replace('.', ',')}% ({c.dentro}/{c.ped})
+                              </span>
+                              <span className="text-[10.5px] font-bold text-rose-600">
+                                -{c.gapPp.toFixed(2).replace('.', ',')} p.p. da meta
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-2 text-[10.5px]">
+                              <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold">
+                                Faltaram <strong>{c.pedidosParaMeta}</strong> ped. p/ 96%
+                              </span>
+                              <span className="px-2 py-0.5 rounded bg-rose-100/80 text-rose-800 font-mono font-black">
+                                Impacto Geral: -{c.impactoGeralPp.toFixed(2).replace('.', ',')} p.p.
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Linha 2: Quebra dos ofensores deste transportador */}
+                          <div className="mt-2 flex items-center gap-1.5 flex-wrap">
+                            {c.ofensoresList.map((of, oIdx) => (
+                              <span
+                                key={of.name}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold ${
+                                  oIdx === 0
+                                    ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                                }`}
+                              >
+                                <span>{of.name}:</span>
+                                <span className="font-mono font-black">{of.count}</span>
+                                <span className="font-mono opacity-80">({of.sharePct.toFixed(1).replace('.', ',')}%)</span>
+                              </span>
+                            ))}
+                          </div>
+
+                          {/* Linha 3: Resumo Executivo + Cidades/Evento */}
+                          <div className="mt-2 pt-1.5 border-t border-slate-100 text-[10.5px] text-slate-600 leading-relaxed flex flex-col gap-1">
+                            <div>
+                              <strong className="text-slate-800">Causa Raiz:</strong>{' '}
+                              {topOf ? (
+                                <>
+                                  <strong>{topOf.name}</strong> representou{' '}
+                                  <strong className="text-rose-700">{topOf.sharePct.toFixed(1).replace('.', ',')}%</strong> dos atrasos (
+                                  {topOf.count} de {c.fora} ped. fora), puxando{' '}
+                                  <strong className="text-rose-700">-{topOf.impactoTranspPp.toFixed(2).replace('.', ',')} p.p.</strong> do NS deste transportador.
+                                </>
+                              ) : (
+                                'Sem ofensor detalhado na base.'
+                              )}
+                            </div>
+                            {(c.topCidades.length > 0 || c.topEventos.length > 0) && (
+                              <div className="flex items-center gap-3 flex-wrap text-[10px] text-slate-500">
+                                {c.topCidades.length > 0 && (
+                                  <span className="inline-flex items-center gap-1">
+                                    <MapPin size={10} className="text-slate-400" />
+                                    <strong>Cidades:</strong>{' '}
+                                    {c.topCidades.map(([nm, qt]) => `${nm} (${qt})`).join(', ')}
+                                  </span>
+                                )}
+                                {c.topEventos.length > 0 && (
+                                  <span>
+                                    <strong>Últ. Evento:</strong>{' '}
+                                    {c.topEventos.map(([ev, qt]) => `${ev} (${qt})`).join(' • ')}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
       </div>
     </div>
   )
