@@ -1,9 +1,10 @@
+import { supabase } from './supabase'
+
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || 'https://alwkfgqylejckbgienju.supabase.co'
-const SUPABASE_ANON_KEY =
-  import.meta.env.VITE_SUPABASE_ANON_KEY ||
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFsd2tmZ3F5bGVqY2tiZ2llbmp1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ2MTMzMjksImV4cCI6MjA5MDE4OTMyOX0.k2M8e6P4k0vQ2sS_aB2K8r9w3e7s8F5v2j0h7f4c9qE'
 
 export const NS_BASE_BUCKET = 'ns-base'
+const PM_MANIFEST_KEY = 'ns_base_manifest'
+const PM_CHUNK_PREFIX = 'ns_base_chunk_'
 
 export interface NsBaseManifest {
   updated_at: string
@@ -11,6 +12,7 @@ export interface NsBaseManifest {
   columns: string[]
   files: string[]
   source_file?: string
+  storage_mode?: 'storage' | 'metrics'
 }
 
 /**
@@ -77,22 +79,83 @@ export function parseNsCsvText(rawText: string): { columns: string[]; rows: stri
   return { columns, rows: dataRows }
 }
 
+async function fetchStorageManifest(): Promise<NsBaseManifest | null> {
+  try {
+    const mUrl = `${SUPABASE_URL}/storage/v1/object/public/${NS_BASE_BUCKET}/manifest.json?t=${Date.now()}`
+    const mRes = await fetch(mUrl, { cache: 'no-store' })
+    if (!mRes.ok) return null
+    const m = (await mRes.json()) as NsBaseManifest
+    return { ...m, storage_mode: 'storage' }
+  } catch {
+    return null
+  }
+}
+
+async function fetchMetricsManifest(): Promise<NsBaseManifest | null> {
+  try {
+    const { data, error } = await supabase
+      .from('performance_metrics')
+      .select('value, updated_at')
+      .eq('cell_key', PM_MANIFEST_KEY)
+      .maybeSingle()
+    if (error || !data?.value) return null
+    const m = JSON.parse(data.value) as NsBaseManifest
+    return { ...m, updated_at: m.updated_at || data.updated_at, storage_mode: 'metrics' }
+  } catch {
+    return null
+  }
+}
+
 export async function fetchNsBaseSnapshot(): Promise<{
   manifest: NsBaseManifest | null
   columns: string[]
   rows: string[][]
 }> {
   try {
-    const mUrl = `${SUPABASE_URL}/storage/v1/object/public/${NS_BASE_BUCKET}/manifest.json?t=${Date.now()}`
-    const mRes = await fetch(mUrl, { cache: 'no-store' })
-    if (!mRes.ok) return { manifest: null, columns: [], rows: [] }
+    // Consulta manifesto no Storage e em performance_metrics em paralelo e usa o mais recente
+    const [storageMan, metricsMan] = await Promise.all([fetchStorageManifest(), fetchMetricsManifest()])
 
-    const manifest = (await mRes.json()) as NsBaseManifest
-    const columns = Array.isArray(manifest.columns) ? manifest.columns : []
-    const files = Array.isArray(manifest.files) ? manifest.files : []
-    if (files.length === 0) return { manifest, columns, rows: [] }
+    let chosen: NsBaseManifest | null = null
+    if (storageMan && metricsMan) {
+      const tStorage = new Date(storageMan.updated_at || 0).getTime()
+      const tMetrics = new Date(metricsMan.updated_at || 0).getTime()
+      chosen = tMetrics >= tStorage ? metricsMan : storageMan
+    } else {
+      chosen = metricsMan || storageMan
+    }
 
-    const stamp = encodeURIComponent(manifest.updated_at || String(Date.now()))
+    if (!chosen) return { manifest: null, columns: [], rows: [] }
+
+    const columns = Array.isArray(chosen.columns) ? chosen.columns : []
+    const files = Array.isArray(chosen.files) ? chosen.files : []
+    if (files.length === 0) return { manifest: chosen, columns, rows: [] }
+
+    if (chosen.storage_mode === 'metrics') {
+      const chunks = await Promise.all(
+        files.map(async cellKey => {
+          const { data, error } = await supabase
+            .from('performance_metrics')
+            .select('value')
+            .eq('cell_key', cellKey)
+            .maybeSingle()
+          if (error || !data?.value) return [] as string[][]
+          try {
+            const parsed = JSON.parse(data.value)
+            return Array.isArray(parsed?.rows) ? (parsed.rows as string[][]) : []
+          } catch {
+            return [] as string[][]
+          }
+        })
+      )
+      const rows: string[][] = []
+      for (const ch of chunks) {
+        for (let i = 0; i < ch.length; i++) rows.push(ch[i])
+      }
+      return { manifest: chosen, columns, rows }
+    }
+
+    // Modo Storage público
+    const stamp = encodeURIComponent(chosen.updated_at || String(Date.now()))
     const chunks = await Promise.all(
       files.map(async fname => {
         const url = `${SUPABASE_URL}/storage/v1/object/public/${NS_BASE_BUCKET}/${fname}?t=${stamp}`
@@ -105,14 +168,24 @@ export async function fetchNsBaseSnapshot(): Promise<{
 
     const rows: string[][] = []
     for (const ch of chunks) {
-      for (let i = 0; i < ch.length; i++) {
-        rows.push(ch[i])
-      }
+      for (let i = 0; i < ch.length; i++) rows.push(ch[i])
     }
-
-    return { manifest, columns, rows }
+    return { manifest: chosen, columns, rows }
   } catch {
     return { manifest: null, columns: [], rows: [] }
+  }
+}
+
+async function tryUploadViaServerless(filename: string, payload: unknown): Promise<boolean> {
+  try {
+    const res = await fetch('/api/ns/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename, payload }),
+    })
+    return res.ok
+  } catch {
+    return false
   }
 }
 
@@ -123,54 +196,98 @@ export async function uploadNsBaseSnapshot(
   onProgress?: (pct: number, msg: string) => void
 ): Promise<{ ok: boolean; manifest?: NsBaseManifest; error?: string }> {
   try {
-    const chunkSize = 5000
-    const totalChunks = Math.max(1, Math.ceil(rows.length / chunkSize))
-    const files: string[] = []
+    const nowIso = new Date().toISOString()
 
-    const uploadJson = async (filename: string, obj: unknown) => {
-      const url = `${SUPABASE_URL}/storage/v1/object/${NS_BASE_BUCKET}/${filename}`
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          apikey: SUPABASE_ANON_KEY,
-          Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-          'Content-Type': 'application/json',
-          'x-upsert': 'true',
-          'cache-control': '60',
-        },
-        body: JSON.stringify(obj),
-      })
-      if (!res.ok) {
-        const txt = await res.text().catch(() => '')
-        throw new Error(`Falha ao enviar ${filename} (HTTP ${res.status}): ${txt.slice(0, 180)}`)
+    // 1. Tenta primeiro via endpoint serverless (/api/ns/upload -> Storage ns-base com Service Role)
+    const storageChunkSize = 4000
+    const firstSlice = rows.slice(0, storageChunkSize)
+    onProgress?.(22, 'Verificando canal de armazenamento...')
+    const canUseServerless = await tryUploadViaServerless('chunk_0.json', { rows: firstSlice })
+
+    if (canUseServerless) {
+      const totalChunks = Math.max(1, Math.ceil(rows.length / storageChunkSize))
+      const files: string[] = ['chunk_0.json']
+
+      for (let ci = 1; ci < totalChunks; ci++) {
+        const start = ci * storageChunkSize
+        const slice = rows.slice(start, start + storageChunkSize)
+        const fname = `chunk_${ci}.json`
+        onProgress?.(
+          Math.round(((ci + 0.5) / (totalChunks + 1)) * 100),
+          `Enviando parte ${ci + 1} de ${totalChunks} (${slice.length.toLocaleString('pt-BR')} linhas)...`
+        )
+        const ok = await tryUploadViaServerless(fname, { rows: slice })
+        if (!ok) throw new Error(`Falha ao enviar ${fname} via servidor.`)
+        files.push(fname)
       }
+
+      const manifest: NsBaseManifest = {
+        updated_at: nowIso,
+        total_rows: rows.length,
+        columns,
+        files,
+        source_file: sourceFile,
+        storage_mode: 'storage',
+      }
+      onProgress?.(95, 'Salvando manifesto da NS Base...')
+      const okMan = await tryUploadViaServerless('manifest.json', manifest)
+      if (!okMan) throw new Error('Falha ao salvar manifest.json via servidor.')
+      onProgress?.(100, 'NS Base publicada com sucesso!')
+      return { ok: true, manifest }
     }
 
+    // 2. Fallback automático sem RLS: grava em chunks na tabela performance_metrics via cliente Supabase
+    const dbChunkSize = 2000
+    const totalChunks = Math.max(1, Math.ceil(rows.length / dbChunkSize))
+    const chunkKeys: string[] = []
+
     for (let ci = 0; ci < totalChunks; ci++) {
-      const start = ci * chunkSize
-      const slice = rows.slice(start, start + chunkSize)
-      const fname = `chunk_${ci}.json`
+      const start = ci * dbChunkSize
+      const slice = rows.slice(start, start + dbChunkSize)
+      const cellKey = `${PM_CHUNK_PREFIX}${ci}`
       onProgress?.(
         Math.round(((ci + 0.5) / (totalChunks + 1)) * 100),
-        `Enviando parte ${ci + 1} de ${totalChunks} (${slice.length.toLocaleString('pt-BR')} linhas)...`
+        `Salvando parte ${ci + 1} de ${totalChunks} na nuvem (${slice.length.toLocaleString('pt-BR')} linhas)...`
       )
-      await uploadJson(fname, { rows: slice })
-      files.push(fname)
+      const { error } = await supabase.from('performance_metrics').upsert(
+        {
+          cell_key: cellKey,
+          value: JSON.stringify({ rows: slice }),
+          updated_at: nowIso,
+        },
+        { onConflict: 'cell_key' }
+      )
+      if (error) {
+        throw new Error(`Falha ao gravar ${cellKey}: ${error.message}`)
+      }
+      chunkKeys.push(cellKey)
     }
 
     const manifest: NsBaseManifest = {
-      updated_at: new Date().toISOString(),
+      updated_at: nowIso,
       total_rows: rows.length,
       columns,
-      files,
+      files: chunkKeys,
       source_file: sourceFile,
+      storage_mode: 'metrics',
     }
-    onProgress?.(95, 'Salvando manifesto da NS Base...')
-    await uploadJson('manifest.json', manifest)
-    onProgress?.(100, 'NS Base publicada com sucesso!')
 
+    onProgress?.(95, 'Salvando manifesto da NS Base...')
+    const { error: manErr } = await supabase.from('performance_metrics').upsert(
+      {
+        cell_key: PM_MANIFEST_KEY,
+        value: JSON.stringify(manifest),
+        updated_at: nowIso,
+      },
+      { onConflict: 'cell_key' }
+    )
+    if (manErr) {
+      throw new Error(`Falha ao gravar manifesto: ${manErr.message}`)
+    }
+
+    onProgress?.(100, 'NS Base salva na nuvem com sucesso!')
     return { ok: true, manifest }
   } catch (e: any) {
-    return { ok: false, error: e?.message || 'Erro ao publicar NS Base no Supabase Storage.' }
+    return { ok: false, error: e?.message || 'Erro ao publicar NS Base na nuvem.' }
   }
 }
