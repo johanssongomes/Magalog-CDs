@@ -839,6 +839,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       rowObj['% Imp. CD'] = fmtPct(t.dAtrasoCd, dailyGrandTotal.ped)
       rowObj['% Imp. Transp.'] = fmtPct(t.dAtrasoTransp, dailyGrandTotal.ped)
       rowObj['% Impacto'] = fmtPct(Math.max(0, t.dPed - t.dDentro), dailyGrandTotal.ped)
+      rowObj['Qtd Fora'] = Math.max(0, t.dPed - t.dDentro)
       rowObj['Qtd Ped'] = t.dPed
       return rowObj
     })
@@ -851,6 +852,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     totRow['% Imp. CD'] = fmtPct(dailyGrandTotal.atrasoCd, dailyGrandTotal.ped)
     totRow['% Imp. Transp.'] = fmtPct(dailyGrandTotal.atrasoTransp, dailyGrandTotal.ped)
     totRow['% Impacto'] = fmtPct(Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro), dailyGrandTotal.ped)
+    totRow['Qtd Fora'] = Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro)
     totRow['Qtd Ped'] = dailyGrandTotal.ped
     dailySheet.push(totRow)
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dailySheet), 'Diarizado Transportador')
@@ -1547,6 +1549,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
               <col className="w-[76px]" />
               <col className="w-[84px]" />
               <col className="w-[80px]" />
+              <col className="w-[68px]" />
             </colgroup>
             <thead className="sticky top-0 z-20 bg-[#0b2545] text-white text-[10px]">
               <tr>
@@ -1600,10 +1603,19 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                 <th
                   onClick={() => handleDailySort('impacto')}
                   title="% de impacto negativo total causado no %NS Geral (Qtd Fora / Total Geral de Pedidos)"
-                  className="sticky right-0 z-30 bg-[#9b0f2c] hover:bg-[#7f0b23] px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
+                  className="bg-[#9b0f2c] hover:bg-[#7f0b23] px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
                 >
                   <span className="inline-flex items-center justify-center gap-0.5">
                     % Impacto {renderDailySortIcon('impacto')}
+                  </span>
+                </th>
+                <th
+                  onClick={() => handleDailySort('impacto')}
+                  title="Quantidade total de pedidos fora do prazo nos dias selecionados"
+                  className="sticky right-0 z-30 bg-slate-800 hover:bg-slate-700 px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
+                >
+                  <span className="inline-flex items-center justify-center gap-0.5">
+                    Qtd Fora {renderDailySortIcon('impacto')}
                   </span>
                 </th>
               </tr>
@@ -1726,7 +1738,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                     </td>
                     <td
                       title={`Impacto total no NS Geral: ${Math.max(0, t.dPed - t.dDentro)} ped. fora de ${dailyGrandTotal.ped} totais`}
-                      className="sticky right-0 z-10 bg-rose-50/40 px-1 py-1 text-center border-l border-slate-200"
+                      className="bg-rose-50/40 px-1 py-1 text-center border-l border-slate-200"
                     >
                       {(() => {
                         const dFora = Math.max(0, t.dPed - t.dDentro)
@@ -1748,6 +1760,16 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                               </div>
                             )}
                           </div>
+                        )
+                      })()}
+                    </td>
+                    <td className="sticky right-0 z-10 bg-slate-50 px-1.5 py-1 text-center border-l border-slate-200 font-mono font-black">
+                      {(() => {
+                        const dFora = Math.max(0, t.dPed - t.dDentro)
+                        return (
+                          <span className={dFora > 0 ? 'text-rose-700 text-[11px]' : 'text-emerald-600 text-[11px]'}>
+                            {dFora.toLocaleString('pt-BR')}
+                          </span>
                         )
                       })()}
                     </td>
@@ -1813,7 +1835,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                     </div>
                   )}
                 </td>
-                <td className="sticky right-0 z-30 bg-[#9b0f2c] px-1.5 py-1.5 text-center border-l border-rose-400/30 font-mono">
+                <td className="bg-[#9b0f2c] px-1.5 py-1.5 text-center border-l border-rose-400/30 font-mono">
                   <div className="text-[10.5px] font-black">
                     -{fmtPct(Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro), dailyGrandTotal.ped)}
                   </div>
@@ -1822,6 +1844,9 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                       {Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro)} fora
                     </div>
                   )}
+                </td>
+                <td className="sticky right-0 z-30 bg-slate-800 px-1.5 py-1.5 text-center border-l border-slate-600 font-mono text-[11px] font-black text-rose-300">
+                  {Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro).toLocaleString('pt-BR')}
                 </td>
               </tr>
             </tfoot>
