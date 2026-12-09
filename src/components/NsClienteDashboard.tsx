@@ -251,6 +251,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
   const [dailySortDir, setDailySortDir] = useState<'asc' | 'desc'>('desc')
   const [focusDaily, setFocusDaily] = useState(false)
   const [selectedDailyDates, setSelectedDailyDates] = useState<string[]>([])
+  const [dailyMetaFilter, setDailyMetaFilter] = useState<'all' | 'dentro' | 'fora'>('all')
   const [diagCarrierFocus, setDiagCarrierFocus] = useState<string>('')
   const [onlyDecisive96, setOnlyDecisive96] = useState(false)
   const [copiedExec, setCopiedExec] = useState(false)
@@ -655,6 +656,24 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     return { dentro, ped, atrasoCd, atrasoTransp }
   }, [visibleDailyDates, analytics.dailyTotals])
 
+  const dailyMetaCounts = useMemo(() => {
+    let dentro = 0
+    let fora = 0
+    for (const t of dailyTranspRows) {
+      if (pctNum(t.dDentro, t.dPed) >= 96) dentro++
+      else fora++
+    }
+    return { dentro, fora }
+  }, [dailyTranspRows])
+
+  const visibleDailyTranspRows = useMemo(() => {
+    if (dailyMetaFilter === 'all') return dailyTranspRows
+    return dailyTranspRows.filter(t => {
+      const p = pctNum(t.dDentro, t.dPed)
+      return dailyMetaFilter === 'dentro' ? p >= 96 : p < 96
+    })
+  }, [dailyTranspRows, dailyMetaFilter])
+
   const toggleDailyDate = (iso: string) => {
     setSelectedDailyDates(prev => (prev.includes(iso) ? prev.filter(x => x !== iso) : [...prev, iso]))
   }
@@ -1004,7 +1023,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     )
 
     // Aba 4: Diarizado por Transportador
-    const dailySheet = dailyTranspRows.map(t => {
+    const dailySheet = visibleDailyTranspRows.map(t => {
       const rowObj: Record<string, any> = { Transportador: t.key }
       const tdMap = analytics.dailyByTransp.get(t.key)
       for (const d of visibleDailyDates) {
@@ -1537,7 +1556,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
             <div>
               <h3 className="text-xs font-black text-slate-900 uppercase flex items-center gap-1.5">
                 <Calendar size={14} className="text-blue-700" />
-                Diarizado por Transportador — % Nível de Serviço ({visibleDailyDates.length}/{analytics.dailyDates.length} dias • {dailyTranspRows.length} transp.)
+                Diarizado por Transportador — % Nível de Serviço ({visibleDailyDates.length}/{analytics.dailyDates.length} dias • {visibleDailyTranspRows.length} transp.)
               </h3>
               <p className="text-[11px] text-slate-500 mt-0.5">
                 Meta: <span className="text-emerald-700 font-bold">≥ 96,00% Verde</span> •{' '}
@@ -1686,6 +1705,44 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                   )}
                 </div>
               )}
+
+              {/* FILTRO DE META: TODOS / DENTRO (>= 96%) / FORA (< 96%) */}
+              <div className="flex items-center gap-1.5 flex-wrap pl-3 border-l border-slate-200">
+                <span className="text-[10px] font-black text-slate-500 uppercase mr-0.5">Meta:</span>
+                <button
+                  type="button"
+                  onClick={() => setDailyMetaFilter('all')}
+                  className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
+                    dailyMetaFilter === 'all'
+                      ? 'bg-[#0b2545] text-white border-[#0b2545]'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  Todos ({dailyTranspRows.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDailyMetaFilter(prev => (prev === 'dentro' ? 'all' : 'dentro'))}
+                  className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
+                    dailyMetaFilter === 'dentro'
+                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                      : 'bg-white text-emerald-700 border-emerald-200 hover:bg-emerald-50'
+                  }`}
+                >
+                  Dentro ({dailyMetaCounts.dentro})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDailyMetaFilter(prev => (prev === 'fora' ? 'all' : 'fora'))}
+                  className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
+                    dailyMetaFilter === 'fora'
+                      ? 'bg-rose-600 text-white border-rose-600 shadow-2xs'
+                      : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
+                  }`}
+                >
+                  Fora ({dailyMetaCounts.fora})
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -1793,7 +1850,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {dailyTranspRows.map(t => {
+              {visibleDailyTranspRows.map(t => {
                 const tdMap = analytics.dailyByTransp.get(t.key)
                 const totP = pctNum(t.dDentro, t.dPed)
                 const isDecisive = onlyDecisive96 && offTargetDiagnosis.decisiveKeys.has(t.key)
