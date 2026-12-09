@@ -19,8 +19,6 @@ import {
   Package,
   Clock,
   Activity,
-  Hammer,
-  UserCheck,
   Database,
   AlertCircle,
 } from 'lucide-react'
@@ -30,6 +28,7 @@ import {
   uploadNsBaseSnapshot,
   type NsBaseManifest,
 } from '../lib/nsBaseService'
+import { NsClienteDashboard } from './NsClienteDashboard'
 
 export type NsSubPage = 'ns_cliente' | 'ns_base'
 
@@ -390,33 +389,15 @@ export const NsPage: React.FC<NsPageProps> = ({ activeSubPage }) => {
     return columns.filter(c => c.toUpperCase().includes(q))
   }, [columns, colSearch])
 
-  // SUBPÁGINA 1: NS CLIENTE (EM CONSTRUÇÃO)
+  // SUBPÁGINA 1: NS CLIENTE (PAINEL EXECUTIVO + DIARIZADO POR TRANSPORTADOR)
   if (activeSubPage === 'ns_cliente') {
     return (
-      <div className="bg-white rounded-2xl border border-slate-200 p-10 sm:p-14 shadow-xs flex flex-col items-center justify-center text-center space-y-5 min-h-[440px]">
-        <div className="relative">
-          <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-blue-50 to-indigo-100 border border-blue-200 flex items-center justify-center text-blue-600 shadow-inner">
-            <UserCheck size={36} />
-          </div>
-          <span className="absolute -bottom-2 -right-2 w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-md border-2 border-white">
-            <Hammer size={15} />
-          </span>
-        </div>
-
-        <div className="space-y-2 max-w-md">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-bold uppercase tracking-wide">
-            <Clock size={12} /> Em Construção
-          </div>
-          <h2 className="text-xl font-black text-slate-900 tracking-tight">NS — NS Cliente</h2>
-          <p className="text-sm text-slate-500 leading-relaxed">
-            Painel executivo de Nível de Serviço ao Cliente (metas, farol, ofensores e curva por transportador/modal) conectado à <strong>NS Base</strong>.
-          </p>
-        </div>
-
-        <div className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 max-w-md">
-          Base carregada e pronta: <strong className="text-slate-800">{rows.length.toLocaleString('pt-BR')}</strong> registros disponíveis na <strong>NS Base</strong>.
-        </div>
-      </div>
+      <NsClienteDashboard
+        columns={columns}
+        rows={rows}
+        manifest={manifest}
+        loading={loading}
+      />
     )
   }
 

@@ -1,0 +1,1157 @@
+import React, { useState, useMemo } from 'react'
+import * as XLSX from 'xlsx'
+import {
+  Filter,
+  X,
+  FileSpreadsheet,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
+  Calendar,
+  Truck,
+  BarChart3,
+  AlertTriangle,
+  RefreshCw,
+  Clock,
+} from 'lucide-react'
+import type { NsBaseManifest } from '../lib/nsBaseService'
+
+interface NsClienteDashboardProps {
+  columns: string[]
+  rows: string[][]
+  manifest: NsBaseManifest | null
+  loading: boolean
+}
+
+interface AggStats {
+  key: string
+  dentro: number
+  fora: number
+  ped: number
+  atrasoCd: number
+  atrasoTransp: number
+  prazoSum: number
+  prazoCount: number
+}
+
+function createAgg(key: string): AggStats {
+  return { key, dentro: 0, fora: 0, ped: 0, atrasoCd: 0, atrasoTransp: 0, prazoSum: 0, prazoCount: 0 }
+}
+
+function parseBrDateToIso(raw: string): { iso: string; label: string } | null {
+  const s = (raw || '').trim()
+  if (!s) return null
+  const m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/)
+  if (m) {
+    return { iso: `${m[3]}-${m[2]}-${m[1]}`, label: `${m[1]}/${m[2]}` }
+  }
+  const m2 = s.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (m2) {
+    return { iso: `${m2[1]}-${m2[2]}-${m2[3]}`, label: `${m2[3]}/${m2[2]}` }
+  }
+  return null
+}
+
+function fmtPct(num: number, den: number): string {
+  if (!den) return '0,00%'
+  return `${((num / den) * 100).toFixed(2).replace('.', ',')}%`
+}
+
+function pctNum(num: number, den: number): number {
+  return den > 0 ? (num / den) * 100 : 0
+}
+
+function getNsCellTone(pct: number): string {
+  if (pct >= 95) return 'bg-emerald-50 text-emerald-800 border-emerald-200'
+  if (pct >= 90) return 'bg-sky-50 text-sky-800 border-sky-200'
+  if (pct >= 80) return 'bg-amber-50 text-amber-800 border-amber-200'
+  return 'bg-rose-50 text-rose-700 border-rose-200'
+}
+
+const FAIXA_ORDER = ['D1', 'D2', 'D3', 'D4', 'D5', 'Maior D5']
+
+type TranspSortKey = 'key' | 'dentro' | 'fora' | 'ped' | 'ns' | 'atrasoCd' | 'atrasoTransp' | 'impacto'
+
+export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
+  columns,
+  rows,
+  manifest,
+  loading,
+}) => {
+  // Filtros interativos
+  const [semanaFilter, setSemanaFilter] = useState('')
+  const [modalFilter, setModalFilter] = useState('')
+  const [transpFilter, setTranspFilter] = useState('')
+  const [ofensorFilter, setOfensorFilter] = useState('')
+  const [origemFilter, setOrigemFilter] = useState('')
+
+  // Controles do Diarizado e Tabela Transportador
+  const [dailyDateSource, setDailyDateSource] = useState<'finalizacao' | 'prevista'>('finalizacao')
+  const [showVolOnDaily, setShowVolOnDaily] = useState(true)
+  const [transpSortKey, setTranspSortKey] = useState<TranspSortKey>('ns')
+  const [transpSortDir, setTranspSortDir] = useState<'asc' | 'desc'>('asc')
+
+  // Mapa rápido de colunas
+  const colIdx = useMemo(() => {
+    const map: Record<string, number> = {}
+    columns.forEach((c, i) => {
+      map[c.trim().toLowerCase()] = i
+    })
+    return map
+  }, [columns])
+
+  const iTranspGrupo = colIdx['transportador (grupo)'] ?? colIdx['transportador'] ?? -1
+  const iModalTransp = colIdx['modal transp'] ?? -1
+  const iSemana = colIdx['semana prometida'] ?? -1
+  const iFaixa = colIdx['prazo_cliente (grupo)'] ?? -1
+  const iPrazo = colIdx['prazo_cliente'] ?? -1
+  const iStatusCli = colIdx['status_cliente'] ?? -1
+  const iQtdDentro = colIdx['qtd dentro'] ?? -1
+  const iQtdFora = colIdx['qtd fora'] ?? -1
+  const iNs = colIdx['ns'] ?? -1
+  const iAtrasoCd = colIdx['% atraso cd'] ?? -1
+  const iAtrasoTransp = colIdx['% atraso transporte'] ?? -1
+  const iOfensor = colIdx['ofensor ns'] ?? -1
+  const iOrigem = colIdx['origem venda'] ?? -1
+  const iDtFinal = colIdx['data finalização'] ?? colIdx['data finalizacao'] ?? -1
+  const iDtPrev = colIdx['data entrega prevista cliente'] ?? -1
+
+  // Opções únicas para os filtros
+  const filterOptions = useMemo(() => {
+    const semanas = new Set<string>()
+    const modais = new Set<string>()
+    const transps = new Set<string>()
+    const ofensores = new Set<string>()
+    const origens = new Set<string>()
+
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i]
+      if (iSemana >= 0 && r[iSemana]) semanas.add(r[iSemana])
+      if (iModalTransp >= 0 && r[iModalTransp]) modais.add(r[iModalTransp])
+      if (iTranspGrupo >= 0 && r[iTranspGrupo]) transps.add(r[iTranspGrupo])
+      if (iOfensor >= 0 && r[iOfensor]) ofensores.add(r[iOfensor])
+      if (iOrigem >= 0 && r[iOrigem]) origens.add(r[iOrigem])
+    }
+
+    const sortPt = (s: Set<string>) => Array.from(s).sort((a, b) => a.localeCompare(b, 'pt-BR'))
+    return {
+      semanas: sortPt(semanas),
+      modais: sortPt(modais),
+      transps: sortPt(transps),
+      ofensores: sortPt(ofensores),
+      origens: sortPt(origens),
+    }
+  }, [rows, iSemana, iModalTransp, iTranspGrupo, iOfensor, iOrigem])
+
+  // Linhas filtradas
+  const filteredRows = useMemo(() => {
+    if (!semanaFilter && !modalFilter && !transpFilter && !ofensorFilter && !origemFilter) {
+      return rows
+    }
+    const out: string[][] = []
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i]
+      if (semanaFilter && iSemana >= 0 && r[iSemana] !== semanaFilter) continue
+      if (modalFilter && iModalTransp >= 0 && r[iModalTransp] !== modalFilter) continue
+      if (transpFilter && iTranspGrupo >= 0 && r[iTranspGrupo] !== transpFilter) continue
+      if (ofensorFilter && iOfensor >= 0 && r[iOfensor] !== ofensorFilter) continue
+      if (origemFilter && iOrigem >= 0 && r[iOrigem] !== origemFilter) continue
+      out.push(r)
+    }
+    return out
+  }, [rows, semanaFilter, modalFilter, transpFilter, ofensorFilter, origemFilter, iSemana, iModalTransp, iTranspGrupo, iOfensor, iOrigem])
+
+  // Agregação completa em 1 única passada ultrarrápida
+  const analytics = useMemo(() => {
+    const total = createAgg('Total geral')
+    const byTransp = new Map<string, AggStats>()
+    const byModal = new Map<string, AggStats>()
+    const bySemana = new Map<string, AggStats>()
+    const byFaixa = new Map<string, AggStats>()
+    const byOfensor = new Map<string, number>()
+
+    // Diarizado: transportador -> isoDate -> { dentro, fora, ped }
+    const dailyDatesMap = new Map<string, string>() // iso -> label dd/mm
+    const dailyByTransp = new Map<string, Map<string, { dentro: number; ped: number }>>()
+    const dailyTotals = new Map<string, { dentro: number; ped: number }>()
+
+    const addTo = (
+      bucket: AggStats,
+      isDentro: boolean,
+      isFora: boolean,
+      isAtrasoCd: boolean,
+      isAtrasoTransp: boolean,
+      prazoVal: number | null
+    ) => {
+      bucket.ped += 1
+      if (isDentro) bucket.dentro += 1
+      else if (isFora) bucket.fora += 1
+      if (isAtrasoCd) bucket.atrasoCd += 1
+      if (isAtrasoTransp) bucket.atrasoTransp += 1
+      if (prazoVal !== null) {
+        bucket.prazoSum += prazoVal
+        bucket.prazoCount += 1
+      }
+    }
+
+    for (let i = 0; i < filteredRows.length; i++) {
+      const r = filteredRows[i]
+
+      const stCli = (iStatusCli >= 0 ? r[iStatusCli] : '').toUpperCase()
+      const qD = (iQtdDentro >= 0 ? r[iQtdDentro] : '').toUpperCase()
+      const qF = (iQtdFora >= 0 ? r[iQtdFora] : '').toUpperCase()
+      const nsVal = iNs >= 0 ? r[iNs] : ''
+
+      const isDentro = qD === 'DENTRO' || stCli.includes('DENTRO') || nsVal === '1'
+      const isFora = !isDentro && (qF === 'FORA' || stCli.includes('FORA') || nsVal === '0')
+      const isAtrasoCd = iAtrasoCd >= 0 && (r[iAtrasoCd] === '1' || Number(r[iAtrasoCd]) === 1)
+      const isAtrasoTransp = iAtrasoTransp >= 0 && (r[iAtrasoTransp] === '1' || Number(r[iAtrasoTransp]) === 1)
+
+      let prazoVal: number | null = null
+      if (iPrazo >= 0 && r[iPrazo]) {
+        const n = Number(r[iPrazo].replace(',', '.'))
+        if (Number.isFinite(n)) prazoVal = n
+      }
+
+      addTo(total, isDentro, isFora, isAtrasoCd, isAtrasoTransp, prazoVal)
+
+      // 1. Transportador
+      const tKey = (iTranspGrupo >= 0 && r[iTranspGrupo]) || 'SEM TRANSPORTADOR'
+      let tAgg = byTransp.get(tKey)
+      if (!tAgg) {
+        tAgg = createAgg(tKey)
+        byTransp.set(tKey, tAgg)
+      }
+      addTo(tAgg, isDentro, isFora, isAtrasoCd, isAtrasoTransp, prazoVal)
+
+      // 2. Modal Transp
+      const mKey = (iModalTransp >= 0 && r[iModalTransp]) || 'OUTROS'
+      let mAgg = byModal.get(mKey)
+      if (!mAgg) {
+        mAgg = createAgg(mKey)
+        byModal.set(mKey, mAgg)
+      }
+      addTo(mAgg, isDentro, isFora, isAtrasoCd, isAtrasoTransp, prazoVal)
+
+      // 3. Semana Prometida
+      const sKey = (iSemana >= 0 && r[iSemana]) || 'Sem Semana'
+      let sAgg = bySemana.get(sKey)
+      if (!sAgg) {
+        sAgg = createAgg(sKey)
+        bySemana.set(sKey, sAgg)
+      }
+      addTo(sAgg, isDentro, isFora, isAtrasoCd, isAtrasoTransp, prazoVal)
+
+      // 4. Faixa Ofertado Cliente
+      const fKey = (iFaixa >= 0 && r[iFaixa]) || 'Outros'
+      let fAgg = byFaixa.get(fKey)
+      if (!fAgg) {
+        fAgg = createAgg(fKey)
+        byFaixa.set(fKey, fAgg)
+      }
+      addTo(fAgg, isDentro, isFora, isAtrasoCd, isAtrasoTransp, prazoVal)
+
+      // 5. Ofensores
+      const ofKey = iOfensor >= 0 ? (r[iOfensor] || '').trim() : ''
+      if (ofKey) {
+        byOfensor.set(ofKey, (byOfensor.get(ofKey) || 0) + 1)
+      }
+
+      // 6. Diarizado por Transportador
+      const rawDt = dailyDateSource === 'finalizacao'
+        ? (iDtFinal >= 0 ? r[iDtFinal] : '')
+        : (iDtPrev >= 0 ? r[iDtPrev] : '')
+      const dtInfo = parseBrDateToIso(rawDt)
+      if (dtInfo) {
+        dailyDatesMap.set(dtInfo.iso, dtInfo.label)
+        let tdMap = dailyByTransp.get(tKey)
+        if (!tdMap) {
+          tdMap = new Map()
+          dailyByTransp.set(tKey, tdMap)
+        }
+        let cell = tdMap.get(dtInfo.iso)
+        if (!cell) {
+          cell = { dentro: 0, ped: 0 }
+          tdMap.set(dtInfo.iso, cell)
+        }
+        cell.ped += 1
+        if (isDentro) cell.dentro += 1
+
+        let totCell = dailyTotals.get(dtInfo.iso)
+        if (!totCell) {
+          totCell = { dentro: 0, ped: 0 }
+          dailyTotals.set(dtInfo.iso, totCell)
+        }
+        totCell.ped += 1
+        if (isDentro) totCell.dentro += 1
+      }
+    }
+
+    const modalList = Array.from(byModal.values()).sort((a, b) => a.key.localeCompare(b.key, 'pt-BR'))
+    const modalHeroOrder = ['MICRO', 'COURIER', 'RODO']
+    const modalHeroList = [...modalList].sort((a, b) => {
+      const ia = modalHeroOrder.indexOf(a.key.toUpperCase())
+      const ib = modalHeroOrder.indexOf(b.key.toUpperCase())
+      if (ia !== -1 || ib !== -1) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib)
+      return b.ped - a.ped
+    })
+
+    const semanaList = Array.from(bySemana.values()).sort((a, b) => a.key.localeCompare(b.key, 'pt-BR'))
+
+    const faixaList = Array.from(byFaixa.values()).sort((a, b) => {
+      const ia = FAIXA_ORDER.indexOf(a.key)
+      const ib = FAIXA_ORDER.indexOf(b.key)
+      if (ia !== -1 || ib !== -1) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib)
+      return a.key.localeCompare(b.key, 'pt-BR')
+    })
+
+    const ofensorList = Array.from(byOfensor.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count)
+
+    const dailyDates = Array.from(dailyDatesMap.entries())
+      .map(([iso, label]) => ({ iso, label }))
+      .sort((a, b) => a.iso.localeCompare(b.iso))
+
+    // Curva sparkline diária para o Hero Card
+    const sparklinePoints = dailyDates.map(d => {
+      const tot = dailyTotals.get(d.iso)
+      return {
+        label: d.label,
+        pct: tot ? pctNum(tot.dentro, tot.ped) : 0,
+      }
+    })
+
+    return {
+      total,
+      transpList: Array.from(byTransp.values()),
+      modalList,
+      modalHeroList,
+      semanaList,
+      faixaList,
+      ofensorList,
+      dailyDates,
+      dailyByTransp,
+      dailyTotals,
+      sparklinePoints,
+    }
+  }, [
+    filteredRows,
+    dailyDateSource,
+    iStatusCli,
+    iQtdDentro,
+    iQtdFora,
+    iNs,
+    iAtrasoCd,
+    iAtrasoTransp,
+    iPrazo,
+    iTranspGrupo,
+    iModalTransp,
+    iSemana,
+    iFaixa,
+    iOfensor,
+    iDtFinal,
+    iDtPrev,
+  ])
+
+  // Ordenação da tabela Por Transportador
+  const sortedTranspList = useMemo(() => {
+    const dir = transpSortDir === 'asc' ? 1 : -1
+    const totPed = analytics.total.ped || 1
+    return [...analytics.transpList].sort((a, b) => {
+      let cmp = 0
+      if (transpSortKey === 'key') cmp = a.key.localeCompare(b.key, 'pt-BR') * dir
+      else if (transpSortKey === 'dentro') cmp = (a.dentro - b.dentro) * dir
+      else if (transpSortKey === 'fora') cmp = (a.fora - b.fora) * dir
+      else if (transpSortKey === 'ped') cmp = (a.ped - b.ped) * dir
+      else if (transpSortKey === 'ns') cmp = (pctNum(a.dentro, a.ped) - pctNum(b.dentro, b.ped)) * dir
+      else if (transpSortKey === 'atrasoCd') cmp = (pctNum(a.atrasoCd, a.ped) - pctNum(b.atrasoCd, b.ped)) * dir
+      else if (transpSortKey === 'atrasoTransp') cmp = (pctNum(a.atrasoTransp, a.ped) - pctNum(b.atrasoTransp, b.ped)) * dir
+      else if (transpSortKey === 'impacto') cmp = ((a.fora / totPed) - (b.fora / totPed)) * dir
+
+      if (cmp !== 0) return cmp
+      return b.ped - a.ped
+    })
+  }, [analytics.transpList, analytics.total.ped, transpSortKey, transpSortDir])
+
+  // Transportadores no Diarizado ordenados por volume (maior volume primeiro)
+  const dailyTranspRows = useMemo(() => {
+    return [...analytics.transpList].sort((a, b) => b.ped - a.ped)
+  }, [analytics.transpList])
+
+  const handleTranspSort = (key: TranspSortKey) => {
+    if (transpSortKey === key) setTranspSortDir(d => (d === 'asc' ? 'desc' : 'asc'))
+    else {
+      setTranspSortKey(key)
+      setTranspSortDir(key === 'ns' || key === 'key' ? 'asc' : 'desc')
+    }
+  }
+
+  const renderSortIcon = (key: TranspSortKey) => {
+    if (transpSortKey !== key) return <ArrowUpDown size={10} className="opacity-40" />
+    return transpSortDir === 'asc' ? <ArrowUp size={11} className="text-cyan-300" /> : <ArrowDown size={11} className="text-cyan-300" />
+  }
+
+  const hasFilters = !!(semanaFilter || modalFilter || transpFilter || ofensorFilter || origemFilter)
+  const clearFilters = () => {
+    setSemanaFilter('')
+    setModalFilter('')
+    setTranspFilter('')
+    setOfensorFilter('')
+    setOrigemFilter('')
+  }
+
+  const handleExportExcel = () => {
+    if (analytics.total.ped === 0) return
+    const totPed = analytics.total.ped
+    const wb = XLSX.utils.book_new()
+
+    // Aba 1: Por Transportador
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.json_to_sheet(
+        sortedTranspList.map(t => ({
+          Transportador: t.key,
+          'Qtd Dentro': t.dentro,
+          'Qtd Fora': t.fora,
+          'Qtd Ped': t.ped,
+          '%NS': fmtPct(t.dentro, t.ped),
+          '% Atraso CD': fmtPct(t.atrasoCd, t.ped),
+          '% Atraso Transp.': fmtPct(t.atrasoTransp, t.ped),
+          '% Impacto': fmtPct(t.fora, totPed),
+        }))
+      ),
+      'Por Transportador'
+    )
+
+    // Aba 2: Por Modal
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.json_to_sheet(
+        [...analytics.modalList, analytics.total].map(m => ({
+          'Modal Transp': m.key,
+          'Qtd Dentro': m.dentro,
+          'Qtd Fora': m.fora,
+          'Qtd Ped': m.ped,
+          '%NS': fmtPct(m.dentro, m.ped),
+          'Méd Prazo': m.prazoCount > 0 ? (m.prazoSum / m.prazoCount).toFixed(1).replace('.', ',') : '-',
+          '% Atraso CD': fmtPct(m.atrasoCd, m.ped),
+          '% Atraso Transp.': fmtPct(m.atrasoTransp, m.ped),
+        }))
+      ),
+      'Por Modal'
+    )
+
+    // Aba 3: Por Semana
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.json_to_sheet(
+        [...analytics.semanaList, analytics.total].map(s => ({
+          'Semana Prometida': s.key,
+          'Qtd Dentro': s.dentro,
+          'Qtd Fora': s.fora,
+          'Qtd Ped': s.ped,
+          '%NS': fmtPct(s.dentro, s.ped),
+          'Méd Prazo': s.prazoCount > 0 ? (s.prazoSum / s.prazoCount).toFixed(1).replace('.', ',') : '-',
+          '% Atraso CD': fmtPct(s.atrasoCd, s.ped),
+          '% Atraso Transp.': fmtPct(s.atrasoTransp, s.ped),
+        }))
+      ),
+      'Por Semana'
+    )
+
+    // Aba 4: Diarizado por Transportador
+    const dailySheet = dailyTranspRows.map(t => {
+      const rowObj: Record<string, any> = { Transportador: t.key }
+      const tdMap = analytics.dailyByTransp.get(t.key)
+      for (const d of analytics.dailyDates) {
+        const cell = tdMap?.get(d.iso)
+        rowObj[d.label] = cell && cell.ped > 0 ? fmtPct(cell.dentro, cell.ped) : '-'
+      }
+      rowObj['Total %NS'] = fmtPct(t.dentro, t.ped)
+      rowObj['Qtd Ped'] = t.ped
+      return rowObj
+    })
+    const totRow: Record<string, any> = { Transportador: 'Total Geral' }
+    for (const d of analytics.dailyDates) {
+      const cell = analytics.dailyTotals.get(d.iso)
+      totRow[d.label] = cell && cell.ped > 0 ? fmtPct(cell.dentro, cell.ped) : '-'
+    }
+    totRow['Total %NS'] = fmtPct(analytics.total.dentro, analytics.total.ped)
+    totRow['Qtd Ped'] = analytics.total.ped
+    dailySheet.push(totRow)
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dailySheet), 'Diarizado Transportador')
+
+    // Aba 5: Ofensores
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.json_to_sheet(analytics.ofensorList.map(o => ({ 'Ofensor NS': o.name, Quantidade: o.count }))),
+      'Ofensores'
+    )
+
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[^0-9]/g, '')
+    XLSX.writeFile(wb, `NS_Cliente_CD994_${stamp}.xlsx`)
+  }
+
+  // SVG Sparkline do Card Hero %NS
+  const sparklinePath = useMemo(() => {
+    const pts = analytics.sparklinePoints
+    if (pts.length < 2) return ''
+    const w = 240
+    const h = 90
+    const minP = Math.min(...pts.map(p => p.pct), 75)
+    const maxP = 100
+    const range = Math.max(1, maxP - minP)
+    const coords = pts.map((p, idx) => {
+      const x = (idx / (pts.length - 1)) * w
+      const y = h - ((p.pct - minP) / range) * (h - 14) - 6
+      return `${x.toFixed(1)},${y.toFixed(1)}`
+    })
+    return `M0,${h} L${coords.join(' L')} L${w},${h} Z`
+  }, [analytics.sparklinePoints])
+
+  const maxOfensorCount = analytics.ofensorList[0]?.count || 1
+
+  if (loading) {
+    return (
+      <div className="bg-white rounded-2xl border border-slate-200 py-20 flex flex-col items-center justify-center text-slate-400 gap-2">
+        <RefreshCw size={24} className="animate-spin text-blue-600" />
+        <span className="text-xs font-medium">Carregando indicadores do NS Cliente...</span>
+      </div>
+    )
+  }
+
+  if (rows.length === 0) {
+    return (
+      <div className="bg-white rounded-2xl border border-slate-200 py-16 px-6 text-center space-y-2">
+        <h3 className="text-sm font-black text-slate-800">NS Base ainda não carregada</h3>
+        <p className="text-xs text-slate-500">
+          Importe a planilha na subpágina <strong>NS Base</strong> para alimentar automaticamente o painel <strong>NS Cliente</strong>.
+        </p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* BARRA DE FILTROS INTERATIVOS + EXPORTAÇÃO */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-black text-slate-800 uppercase flex items-center gap-1.5">
+              <Filter size={13} className="text-blue-600" /> Painel NS Cliente — CD 994
+            </span>
+            {manifest?.updated_at && (
+              <span className="text-[11px] text-slate-400 inline-flex items-center gap-1">
+                <Clock size={11} /> Base: {new Date(manifest.updated_at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {hasFilters && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <X size={12} /> Limpar Filtros
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <FileSpreadsheet size={13} /> Exportar Painel (.xlsx)
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          <div>
+            <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Semana Prometida</label>
+            <select
+              value={semanaFilter}
+              onChange={e => setSemanaFilter(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white text-slate-800"
+            >
+              <option value="">Todas ({filterOptions.semanas.length})</option>
+              {filterOptions.semanas.map(v => <option key={v} value={v}>{v}</option>)}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Modal Transp</label>
+            <select
+              value={modalFilter}
+              onChange={e => setModalFilter(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white text-slate-800"
+            >
+              <option value="">Todos ({filterOptions.modais.length})</option>
+              {filterOptions.modais.map(v => <option key={v} value={v}>{v}</option>)}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Transportador</label>
+            <select
+              value={transpFilter}
+              onChange={e => setTranspFilter(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white text-slate-800"
+            >
+              <option value="">Todos ({filterOptions.transps.length})</option>
+              {filterOptions.transps.map(v => <option key={v} value={v}>{v}</option>)}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Ofensor NS</label>
+            <select
+              value={ofensorFilter}
+              onChange={e => setOfensorFilter(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white text-slate-800"
+            >
+              <option value="">Todos ({filterOptions.ofensores.length})</option>
+              {filterOptions.ofensores.map(v => <option key={v} value={v}>{v}</option>)}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Origem Venda</label>
+            <select
+              value={origemFilter}
+              onChange={e => setOrigemFilter(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white text-slate-800"
+            >
+              <option value="">Todas ({filterOptions.origens.length})</option>
+              {filterOptions.origens.map(v => <option key={v} value={v}>{v}</option>)}
+            </select>
+          </div>
+        </div>
+      </div>
+
+      {/* 1. FAIXA SUPERIOR EXECUTIVA: HERO %NS | MODAL TRANSPORTADOR | FAIXA OFERTADO CLIENTE | OFENSORES */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+        {/* CARD 1: HERO %NS GERAL */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs relative overflow-hidden flex flex-col justify-between min-h-[168px]">
+          {sparklinePath && (
+            <svg
+              viewBox="0 0 240 90"
+              preserveAspectRatio="none"
+              className="absolute inset-x-0 bottom-0 w-full h-28 pointer-events-none opacity-65"
+            >
+              <defs>
+                <linearGradient id="nsHeroGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#60a5fa" stopOpacity="0.45" />
+                  <stop offset="100%" stopColor="#dbeafe" stopOpacity="0.15" />
+                </linearGradient>
+              </defs>
+              <path d={sparklinePath} fill="url(#nsHeroGrad)" />
+            </svg>
+          )}
+          <div className="relative z-10 flex items-center justify-between">
+            <span className="text-[11px] font-black text-slate-600 uppercase tracking-wide">Nível de Serviço (%NS)</span>
+            <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold">
+              {analytics.total.ped.toLocaleString('pt-BR')} ped.
+            </span>
+          </div>
+          <div className="relative z-10 my-2 text-center">
+            <div className="text-4xl font-black tracking-tight text-slate-900">
+              {fmtPct(analytics.total.dentro, analytics.total.ped)}
+            </div>
+          </div>
+          <div className="relative z-10 flex items-center justify-between text-[11px] font-bold">
+            <span className="text-emerald-700">Dentro: {analytics.total.dentro.toLocaleString('pt-BR')}</span>
+            <span className="text-rose-700">Fora: {analytics.total.fora.toLocaleString('pt-BR')}</span>
+          </div>
+        </div>
+
+        {/* CARD 2: MODAL TRANSPORTADOR */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-col justify-between">
+          <div className="text-xs font-black text-slate-700 text-center uppercase tracking-wide mb-2">
+            Modal Transportador
+          </div>
+          <div className="space-y-2.5 flex-1 flex flex-col justify-center">
+            {analytics.modalHeroList.map(m => {
+              const p = pctNum(m.dentro, m.ped)
+              const dotSize = Math.max(10, Math.min(18, Math.round(10 + (m.ped / Math.max(1, analytics.total.ped)) * 10)))
+              const isSelected = modalFilter === m.key
+              return (
+                <button
+                  key={m.key}
+                  type="button"
+                  onClick={() => setModalFilter(prev => (prev === m.key ? '' : m.key))}
+                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl transition-colors cursor-pointer ${
+                    isSelected ? 'bg-blue-50 ring-1 ring-blue-300' : 'hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="text-xs font-bold text-slate-600 w-24 text-left">{m.key}</span>
+                  <div className="flex items-center gap-2 flex-1">
+                    <span
+                      className="rounded-full bg-[#0018c7] inline-block shrink-0"
+                      style={{ width: dotSize, height: dotSize }}
+                    />
+                    <span className="text-xs font-black text-slate-900 font-mono">
+                      {p.toFixed(2).replace('.', ',')}%
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-mono text-slate-400">{m.ped.toLocaleString('pt-BR')}</span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {/* CARD 3: FAIXA OFERTADO CLIENTE */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-col justify-between">
+          <div className="text-xs font-black text-slate-700 text-center uppercase tracking-wide mb-2">
+            Faixa Ofertado Cliente
+          </div>
+          <div className="space-y-1.5 flex-1 flex flex-col justify-center">
+            {analytics.faixaList.map(f => {
+              const p = pctNum(f.dentro, f.ped)
+              const barW = Math.max(8, Math.min(100, Math.round((f.ped / Math.max(1, analytics.total.ped)) * 180)))
+              return (
+                <div key={f.key} className="flex items-center gap-2 text-xs">
+                  <span className="w-16 text-slate-500 font-bold text-[11px] truncate">{f.key}</span>
+                  <div className="w-14 flex items-center">
+                    <span
+                      className="h-2 rounded-full bg-[#0018c7] inline-block"
+                      style={{ width: `${Math.max(18, barW)}%` }}
+                    />
+                  </div>
+                  <span className="font-mono font-black text-slate-900 text-[11.5px]">
+                    {p.toFixed(2).replace('.', ',')}%
+                  </span>
+                  <span className="ml-auto text-[10px] font-mono text-slate-400">
+                    {f.ped.toLocaleString('pt-BR')}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+
+        {/* CARD 4: OFENSORES */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-col justify-between">
+          <div className="text-xs font-black text-slate-700 text-center uppercase tracking-wide mb-2 flex items-center justify-center gap-1.5">
+            <AlertTriangle size={12} className="text-rose-600" /> Ofensores
+          </div>
+          <div className="space-y-2 flex-1 flex flex-col justify-center">
+            {analytics.ofensorList.length === 0 ? (
+              <div className="text-center text-xs text-slate-400">Sem ofensores na seleção</div>
+            ) : (
+              analytics.ofensorList.slice(0, 6).map((o, idx) => {
+                const wPct = Math.max(4, Math.round((o.count / maxOfensorCount) * 100))
+                const isSel = ofensorFilter === o.name
+                return (
+                  <button
+                    key={o.name}
+                    type="button"
+                    onClick={() => setOfensorFilter(prev => (prev === o.name ? '' : o.name))}
+                    className={`w-full flex items-center gap-2 text-left rounded-lg px-1 py-0.5 transition-colors cursor-pointer ${
+                      isSel ? 'bg-rose-50 ring-1 ring-rose-300' : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="w-28 text-[10px] font-bold text-slate-600 truncate" title={o.name}>
+                      {o.name}
+                    </span>
+                    <div className="flex-1 h-4 bg-slate-100 rounded overflow-hidden">
+                      <div
+                        className={`h-full rounded transition-all ${idx === 0 ? 'bg-[#9b0f2c]' : 'bg-[#f48c72]'}`}
+                        style={{ width: `${wPct}%` }}
+                      />
+                    </div>
+                    <span className="w-10 text-right font-mono text-[11px] font-black text-slate-800">
+                      {o.count.toLocaleString('pt-BR')}
+                    </span>
+                  </button>
+                )
+              })
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* 2. TABELAS CONSOLIDADAS: TRANSPORTADOR (ESQUERDA) + MODAL & SEMANA (DIREITA) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+        {/* TABELA 1: POR TRANSPORTADOR */}
+        <div className="xl:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
+            <span className="text-xs font-black text-slate-800 uppercase flex items-center gap-1.5">
+              <Truck size={13} className="text-blue-700" /> NS por Transportador ({sortedTranspList.length})
+            </span>
+            <span className="text-[10.5px] text-slate-400">Clique no transportador para filtrar</span>
+          </div>
+          <div className="overflow-x-auto max-h-[470px] overflow-y-auto">
+            <table className="w-full text-[11px] border-collapse">
+              <thead className="sticky top-0 z-10 bg-[#0000cc] text-white text-[10px]">
+                <tr>
+                  <th onClick={() => handleTranspSort('key')} className="px-2.5 py-2 text-left font-bold cursor-pointer whitespace-nowrap hover:bg-[#0000a8]">
+                    <span className="inline-flex items-center gap-1">Transportador {renderSortIcon('key')}</span>
+                  </th>
+                  <th onClick={() => handleTranspSort('dentro')} className="px-2 py-2 text-right font-bold cursor-pointer whitespace-nowrap hover:bg-[#0000a8]">
+                    <span className="inline-flex items-center gap-1">Qtd Dentro {renderSortIcon('dentro')}</span>
+                  </th>
+                  <th onClick={() => handleTranspSort('fora')} className="px-2 py-2 text-right font-bold cursor-pointer whitespace-nowrap hover:bg-[#0000a8]">
+                    <span className="inline-flex items-center gap-1">Qtd Fora {renderSortIcon('fora')}</span>
+                  </th>
+                  <th onClick={() => handleTranspSort('ped')} className="px-2 py-2 text-right font-bold cursor-pointer whitespace-nowrap hover:bg-[#0000a8]">
+                    <span className="inline-flex items-center gap-1">Qtd Ped {renderSortIcon('ped')}</span>
+                  </th>
+                  <th onClick={() => handleTranspSort('ns')} className="px-2 py-2 text-right font-bold cursor-pointer whitespace-nowrap hover:bg-[#0000a8]">
+                    <span className="inline-flex items-center gap-1">%NS {renderSortIcon('ns')}</span>
+                  </th>
+                  <th onClick={() => handleTranspSort('atrasoCd')} className="px-2 py-2 text-right font-bold cursor-pointer whitespace-nowrap hover:bg-[#0000a8]">
+                    <span className="inline-flex items-center gap-1">% Atraso CD {renderSortIcon('atrasoCd')}</span>
+                  </th>
+                  <th onClick={() => handleTranspSort('atrasoTransp')} className="px-2 py-2 text-right font-bold cursor-pointer whitespace-nowrap hover:bg-[#0000a8]">
+                    <span className="inline-flex items-center gap-1">% Atraso Transp. {renderSortIcon('atrasoTransp')}</span>
+                  </th>
+                  <th onClick={() => handleTranspSort('impacto')} className="px-2 py-2 text-right font-bold cursor-pointer whitespace-nowrap hover:bg-[#0000a8]">
+                    <span className="inline-flex items-center gap-1">% Impacto {renderSortIcon('impacto')}</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {sortedTranspList.map((t, idx) => {
+                  const nsP = pctNum(t.dentro, t.ped)
+                  const isSel = transpFilter === t.key
+                  return (
+                    <tr
+                      key={t.key}
+                      onClick={() => setTranspFilter(prev => (prev === t.key ? '' : t.key))}
+                      className={`cursor-pointer transition-colors ${
+                        isSel ? 'bg-blue-100/70' : idx % 2 === 1 ? 'bg-slate-50/60 hover:bg-blue-50/50' : 'hover:bg-blue-50/50'
+                      }`}
+                    >
+                      <td className="px-2.5 py-1.5 font-bold text-slate-800 whitespace-nowrap max-w-[170px] truncate" title={t.key}>
+                        {t.key}
+                      </td>
+                      <td className="px-2 py-1.5 text-right font-mono text-slate-700">{t.dentro.toLocaleString('pt-BR')}</td>
+                      <td className="px-2 py-1.5 text-right font-mono text-slate-700">{t.fora.toLocaleString('pt-BR')}</td>
+                      <td className="px-2 py-1.5 text-right font-mono font-bold text-slate-900">{t.ped.toLocaleString('pt-BR')}</td>
+                      <td className={`px-2 py-1.5 text-right font-mono font-black ${nsP >= 95 ? 'text-emerald-700' : nsP >= 90 ? 'text-blue-700' : 'text-rose-700'}`}>
+                        {fmtPct(t.dentro, t.ped)}
+                      </td>
+                      <td className="px-2 py-1.5 text-right font-mono text-slate-700">{fmtPct(t.atrasoCd, t.ped)}</td>
+                      <td className="px-2 py-1.5 text-right font-mono text-slate-700">{fmtPct(t.atrasoTransp, t.ped)}</td>
+                      <td className="px-2 py-1.5 text-right font-mono font-bold text-rose-700">
+                        {fmtPct(t.fora, analytics.total.ped)}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+              <tfoot className="bg-slate-100 border-t-2 border-slate-300 font-black text-slate-900">
+                <tr>
+                  <td className="px-2.5 py-2">Total geral</td>
+                  <td className="px-2 py-2 text-right font-mono">{analytics.total.dentro.toLocaleString('pt-BR')}</td>
+                  <td className="px-2 py-2 text-right font-mono">{analytics.total.fora.toLocaleString('pt-BR')}</td>
+                  <td className="px-2 py-2 text-right font-mono">{analytics.total.ped.toLocaleString('pt-BR')}</td>
+                  <td className="px-2 py-2 text-right font-mono text-blue-800">{fmtPct(analytics.total.dentro, analytics.total.ped)}</td>
+                  <td className="px-2 py-2 text-right font-mono">{fmtPct(analytics.total.atrasoCd, analytics.total.ped)}</td>
+                  <td className="px-2 py-2 text-right font-mono">{fmtPct(analytics.total.atrasoTransp, analytics.total.ped)}</td>
+                  <td className="px-2 py-2 text-right font-mono text-rose-700">{fmtPct(analytics.total.fora, analytics.total.ped)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+
+        {/* COLUNA DIREITA: TABELA MODAL TRANSP + TABELA SEMANA PROMETIDA */}
+        <div className="xl:col-span-5 space-y-4">
+          {/* TABELA 2: MODAL TRANSP */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 flex items-center gap-1.5">
+              <BarChart3 size={13} className="text-blue-700" />
+              <span className="text-xs font-black text-slate-800 uppercase">NS por Modal Transp</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-[11px] border-collapse">
+                <thead className="bg-[#0000cc] text-white text-[10px]">
+                  <tr>
+                    <th className="px-2.5 py-2 text-left font-bold whitespace-nowrap">Modal Transp</th>
+                    <th className="px-2 py-2 text-right font-bold whitespace-nowrap">Qtd Dentro</th>
+                    <th className="px-2 py-2 text-right font-bold whitespace-nowrap">Qtd Fora</th>
+                    <th className="px-2 py-2 text-right font-bold whitespace-nowrap">Qtd Ped</th>
+                    <th className="px-2 py-2 text-right font-bold whitespace-nowrap">%NS</th>
+                    <th className="px-2 py-2 text-right font-bold whitespace-nowrap">Méd Prazo</th>
+                    <th className="px-2 py-2 text-right font-bold whitespace-nowrap">% Atraso CD</th>
+                    <th className="px-2 py-2 text-right font-bold whitespace-nowrap">% Atraso Transp.</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {analytics.modalList.map((m, idx) => (
+                    <tr
+                      key={m.key}
+                      onClick={() => setModalFilter(prev => (prev === m.key ? '' : m.key))}
+                      className={`cursor-pointer ${
+                        modalFilter === m.key ? 'bg-blue-100/70' : idx % 2 === 1 ? 'bg-slate-50/60 hover:bg-blue-50/40' : 'hover:bg-blue-50/40'
+                      }`}
+                    >
+                      <td className="px-2.5 py-1.5 font-bold text-slate-800 whitespace-nowrap">{m.key}</td>
+                      <td className="px-2 py-1.5 text-right font-mono text-slate-700">{m.dentro.toLocaleString('pt-BR')}</td>
+                      <td className="px-2 py-1.5 text-right font-mono text-slate-700">{m.fora.toLocaleString('pt-BR')}</td>
+                      <td className="px-2 py-1.5 text-right font-mono font-bold text-slate-900">{m.ped.toLocaleString('pt-BR')}</td>
+                      <td className="px-2 py-1.5 text-right font-mono font-black text-blue-800">{fmtPct(m.dentro, m.ped)}</td>
+                      <td className="px-2 py-1.5 text-right font-mono text-slate-700">
+                        {m.prazoCount > 0 ? (m.prazoSum / m.prazoCount).toFixed(1).replace('.', ',') : '-'}
+                      </td>
+                      <td className="px-2 py-1.5 text-right font-mono text-slate-700">{fmtPct(m.atrasoCd, m.ped)}</td>
+                      <td className="px-2 py-1.5 text-right font-mono text-slate-700">{fmtPct(m.atrasoTransp, m.ped)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot className="bg-slate-100 border-t-2 border-slate-300 font-black text-slate-900">
+                  <tr>
+                    <td className="px-2.5 py-2">Total geral</td>
+                    <td className="px-2 py-2 text-right font-mono">{analytics.total.dentro.toLocaleString('pt-BR')}</td>
+                    <td className="px-2 py-2 text-right font-mono">{analytics.total.fora.toLocaleString('pt-BR')}</td>
+                    <td className="px-2 py-2 text-right font-mono">{analytics.total.ped.toLocaleString('pt-BR')}</td>
+                    <td className="px-2 py-2 text-right font-mono text-blue-800">{fmtPct(analytics.total.dentro, analytics.total.ped)}</td>
+                    <td className="px-2 py-2 text-right font-mono">
+                      {analytics.total.prazoCount > 0 ? (analytics.total.prazoSum / analytics.total.prazoCount).toFixed(1).replace('.', ',') : '-'}
+                    </td>
+                    <td className="px-2 py-2 text-right font-mono">{fmtPct(analytics.total.atrasoCd, analytics.total.ped)}</td>
+                    <td className="px-2 py-2 text-right font-mono">{fmtPct(analytics.total.atrasoTransp, analytics.total.ped)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+
+          {/* TABELA 3: SEMANA PROMETIDA */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 flex items-center gap-1.5">
+              <Calendar size={13} className="text-blue-700" />
+              <span className="text-xs font-black text-slate-800 uppercase">NS por Semana Prometida</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-[11px] border-collapse">
+                <thead className="bg-[#0000cc] text-white text-[10px]">
+                  <tr>
+                    <th className="px-2.5 py-2 text-left font-bold whitespace-nowrap">Semana Prometida</th>
+                    <th className="px-2 py-2 text-right font-bold whitespace-nowrap">Qtd Dentro</th>
+                    <th className="px-2 py-2 text-right font-bold whitespace-nowrap">Qtd Fora</th>
+                    <th className="px-2 py-2 text-right font-bold whitespace-nowrap">Qtd Ped</th>
+                    <th className="px-2 py-2 text-right font-bold whitespace-nowrap">%NS</th>
+                    <th className="px-2 py-2 text-right font-bold whitespace-nowrap">Méd Prazo</th>
+                    <th className="px-2 py-2 text-right font-bold whitespace-nowrap">% Atraso CD</th>
+                    <th className="px-2 py-2 text-right font-bold whitespace-nowrap">% Atraso Transp.</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {analytics.semanaList.map((s, idx) => (
+                    <tr
+                      key={s.key}
+                      onClick={() => setSemanaFilter(prev => (prev === s.key ? '' : s.key))}
+                      className={`cursor-pointer ${
+                        semanaFilter === s.key ? 'bg-blue-100/70' : idx % 2 === 1 ? 'bg-slate-50/60 hover:bg-blue-50/40' : 'hover:bg-blue-50/40'
+                      }`}
+                    >
+                      <td className="px-2.5 py-1.5 font-bold text-slate-800 whitespace-nowrap">{s.key}</td>
+                      <td className="px-2 py-1.5 text-right font-mono text-slate-700">{s.dentro.toLocaleString('pt-BR')}</td>
+                      <td className="px-2 py-1.5 text-right font-mono text-slate-700">{s.fora.toLocaleString('pt-BR')}</td>
+                      <td className="px-2 py-1.5 text-right font-mono font-bold text-slate-900">{s.ped.toLocaleString('pt-BR')}</td>
+                      <td className="px-2 py-1.5 text-right font-mono font-black text-blue-800">{fmtPct(s.dentro, s.ped)}</td>
+                      <td className="px-2 py-1.5 text-right font-mono text-slate-700">
+                        {s.prazoCount > 0 ? (s.prazoSum / s.prazoCount).toFixed(1).replace('.', ',') : '-'}
+                      </td>
+                      <td className="px-2 py-1.5 text-right font-mono text-slate-700">{fmtPct(s.atrasoCd, s.ped)}</td>
+                      <td className="px-2 py-1.5 text-right font-mono text-slate-700">{fmtPct(s.atrasoTransp, s.ped)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot className="bg-slate-100 border-t-2 border-slate-300 font-black text-slate-900">
+                  <tr>
+                    <td className="px-2.5 py-2">Total geral</td>
+                    <td className="px-2 py-2 text-right font-mono">{analytics.total.dentro.toLocaleString('pt-BR')}</td>
+                    <td className="px-2 py-2 text-right font-mono">{analytics.total.fora.toLocaleString('pt-BR')}</td>
+                    <td className="px-2 py-2 text-right font-mono">{analytics.total.ped.toLocaleString('pt-BR')}</td>
+                    <td className="px-2 py-2 text-right font-mono text-blue-800">{fmtPct(analytics.total.dentro, analytics.total.ped)}</td>
+                    <td className="px-2 py-2 text-right font-mono">
+                      {analytics.total.prazoCount > 0 ? (analytics.total.prazoSum / analytics.total.prazoCount).toFixed(1).replace('.', ',') : '-'}
+                    </td>
+                    <td className="px-2 py-2 text-right font-mono">{fmtPct(analytics.total.atrasoCd, analytics.total.ped)}</td>
+                    <td className="px-2 py-2 text-right font-mono">{fmtPct(analytics.total.atrasoTransp, analytics.total.ped)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 3. MATRIZ DIARIZADA POR TRANSPORTADOR (%NS DAS ENTREGAS POR DIA × TRANSPORTADOR) */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3 flex-wrap">
+          <div>
+            <h3 className="text-xs font-black text-slate-900 uppercase flex items-center gap-1.5">
+              <Calendar size={14} className="text-blue-700" />
+              Diarizado por Transportador — % Nível de Serviço por Dia ({analytics.dailyDates.length} dias)
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Farol: <span className="text-emerald-700 font-bold">≥ 95%</span> •{' '}
+              <span className="text-sky-700 font-bold">90%–94,9%</span> •{' '}
+              <span className="text-amber-700 font-bold">80%–89,9%</span> •{' '}
+              <span className="text-rose-700 font-bold">&lt; 80%</span>
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setDailyDateSource('finalizacao')}
+                className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                  dailyDateSource === 'finalizacao' ? 'bg-[#0000cc] text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Data Finalização (Realizadas)
+              </button>
+              <button
+                type="button"
+                onClick={() => setDailyDateSource('prevista')}
+                className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                  dailyDateSource === 'prevista' ? 'bg-[#0000cc] text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Data Prevista Cliente
+              </button>
+            </div>
+
+            <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 cursor-pointer select-none px-2 py-1 rounded-lg border border-slate-200 bg-white">
+              <input
+                type="checkbox"
+                checked={showVolOnDaily}
+                onChange={e => setShowVolOnDaily(e.target.checked)}
+                className="rounded border-slate-300 text-blue-600"
+              />
+              Mostrar volume (Dentro/Ped)
+            </label>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto max-h-[540px] overflow-y-auto">
+          <table className="w-full text-[11px] border-collapse">
+            <thead className="sticky top-0 z-20 bg-[#0b2545] text-white text-[10px]">
+              <tr>
+                <th className="sticky left-0 z-30 bg-[#0b2545] px-3 py-2.5 text-left font-bold whitespace-nowrap border-r border-white/15 min-w-[160px]">
+                  Transportador
+                </th>
+                {analytics.dailyDates.map(d => (
+                  <th key={d.iso} className="px-2 py-2.5 text-center font-bold whitespace-nowrap border-r border-white/10 min-w-[74px]">
+                    {d.label}
+                  </th>
+                ))}
+                <th className="sticky right-0 z-30 bg-[#0000cc] px-3 py-2.5 text-center font-bold whitespace-nowrap border-l border-white/15 min-w-[84px]">
+                  Total %NS
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {dailyTranspRows.map(t => {
+                const tdMap = analytics.dailyByTransp.get(t.key)
+                const totP = pctNum(t.dentro, t.ped)
+                return (
+                  <tr key={t.key} className="hover:bg-blue-50/40">
+                    <td
+                      onClick={() => setTranspFilter(prev => (prev === t.key ? '' : t.key))}
+                      className="sticky left-0 z-10 bg-white px-3 py-2 font-bold text-slate-800 whitespace-nowrap border-r border-slate-200 cursor-pointer hover:text-blue-700"
+                      title={`${t.key} (${t.ped.toLocaleString('pt-BR')} pedidos)`}
+                    >
+                      {t.key}
+                    </td>
+                    {analytics.dailyDates.map(d => {
+                      const cell = tdMap?.get(d.iso)
+                      if (!cell || cell.ped === 0) {
+                        return (
+                          <td key={d.iso} className="px-1.5 py-1.5 text-center text-slate-300 border-r border-slate-100 font-mono">
+                            -
+                          </td>
+                        )
+                      }
+                      const p = pctNum(cell.dentro, cell.ped)
+                      return (
+                        <td
+                          key={d.iso}
+                          title={`${t.key} • ${d.label}: ${cell.dentro}/${cell.ped} (${p.toFixed(2).replace('.', ',')}%)`}
+                          className="px-1 py-1 text-center border-r border-slate-100"
+                        >
+                          <div className={`px-1.5 py-0.5 rounded border font-mono ${getNsCellTone(p)}`}>
+                            <div className="font-black text-[10.5px] leading-tight">
+                              {p.toFixed(1).replace('.', ',')}%
+                            </div>
+                            {showVolOnDaily && (
+                              <div className="text-[9px] opacity-75 leading-tight">
+                                {cell.dentro}/{cell.ped}
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                      )
+                    })}
+                    <td className="sticky right-0 z-10 bg-slate-50 px-2 py-1.5 text-center border-l border-slate-200">
+                      <div className={`px-1.5 py-0.5 rounded border font-mono ${getNsCellTone(totP)}`}>
+                        <div className="font-black text-[10.5px] leading-tight">
+                          {totP.toFixed(2).replace('.', ',')}%
+                        </div>
+                        {showVolOnDaily && (
+                          <div className="text-[9px] opacity-75 leading-tight">
+                            {t.dentro}/{t.ped}
+                          </div>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+            <tfoot className="sticky bottom-0 z-20 bg-slate-900 text-white font-black">
+              <tr>
+                <td className="sticky left-0 z-30 bg-slate-900 px-3 py-2.5 whitespace-nowrap border-r border-slate-700">
+                  Total Geral
+                </td>
+                {analytics.dailyDates.map(d => {
+                  const cell = analytics.dailyTotals.get(d.iso)
+                  if (!cell || cell.ped === 0) {
+                    return (
+                      <td key={d.iso} className="px-1.5 py-2 text-center text-slate-500 border-r border-slate-800 font-mono">
+                        -
+                      </td>
+                    )
+                  }
+                  const p = pctNum(cell.dentro, cell.ped)
+                  return (
+                    <td key={d.iso} className="px-1.5 py-1.5 text-center border-r border-slate-800 font-mono">
+                      <div className={`text-[10.5px] font-black ${p >= 95 ? 'text-emerald-400' : p >= 90 ? 'text-sky-300' : 'text-amber-300'}`}>
+                        {p.toFixed(1).replace('.', ',')}%
+                      </div>
+                      {showVolOnDaily && (
+                        <div className="text-[9px] text-slate-400">
+                          {cell.dentro}/{cell.ped}
+                        </div>
+                      )}
+                    </td>
+                  )
+                })}
+                <td className="sticky right-0 z-30 bg-[#0000cc] px-2 py-2 text-center border-l border-blue-400/30 font-mono">
+                  <div className="text-[11px] font-black">
+                    {fmtPct(analytics.total.dentro, analytics.total.ped)}
+                  </div>
+                  {showVolOnDaily && (
+                    <div className="text-[9px] text-blue-100">
+                      {analytics.total.dentro}/{analytics.total.ped}
+                    </div>
+                  )}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}
