@@ -86,10 +86,14 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
 }) => {
   // Filtros interativos
   const [semanaFilter, setSemanaFilter] = useState('')
-  const [modalFilter, setModalFilter] = useState('')
+  const [selectedModais, setSelectedModais] = useState<string[]>([])
   const [transpFilter, setTranspFilter] = useState('')
   const [ofensorFilter, setOfensorFilter] = useState('')
   const [origemFilter, setOrigemFilter] = useState('')
+
+  const toggleModalFilter = (m: string) => {
+    setSelectedModais(prev => (prev.includes(m) ? prev.filter(x => x !== m) : [...prev, m]))
+  }
 
   // Controles do Diarizado e Tabela Transportador
   const [dailyDateSource, setDailyDateSource] = useState<'finalizacao' | 'prevista'>('finalizacao')
@@ -160,21 +164,22 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
 
   // Linhas filtradas
   const filteredRows = useMemo(() => {
-    if (!semanaFilter && !modalFilter && !transpFilter && !ofensorFilter && !origemFilter) {
+    if (!semanaFilter && selectedModais.length === 0 && !transpFilter && !ofensorFilter && !origemFilter) {
       return rows
     }
+    const modalSet = new Set(selectedModais)
     const out: string[][] = []
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i]
       if (semanaFilter && iSemana >= 0 && r[iSemana] !== semanaFilter) continue
-      if (modalFilter && iModalTransp >= 0 && r[iModalTransp] !== modalFilter) continue
+      if (modalSet.size > 0 && iModalTransp >= 0 && !modalSet.has(r[iModalTransp])) continue
       if (transpFilter && iTranspGrupo >= 0 && r[iTranspGrupo] !== transpFilter) continue
       if (ofensorFilter && iOfensor >= 0 && r[iOfensor] !== ofensorFilter) continue
       if (origemFilter && iOrigem >= 0 && r[iOrigem] !== origemFilter) continue
       out.push(r)
     }
     return out
-  }, [rows, semanaFilter, modalFilter, transpFilter, ofensorFilter, origemFilter, iSemana, iModalTransp, iTranspGrupo, iOfensor, iOrigem])
+  }, [rows, semanaFilter, selectedModais, transpFilter, ofensorFilter, origemFilter, iSemana, iModalTransp, iTranspGrupo, iOfensor, iOrigem])
 
   // Agregação completa em 1 única passada ultrarrápida
   const analytics = useMemo(() => {
@@ -734,10 +739,10 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     return transpSortDir === 'asc' ? <ArrowUp size={11} className="text-cyan-300" /> : <ArrowDown size={11} className="text-cyan-300" />
   }
 
-  const hasFilters = !!(semanaFilter || modalFilter || transpFilter || ofensorFilter || origemFilter)
+  const hasFilters = !!(semanaFilter || selectedModais.length > 0 || transpFilter || ofensorFilter || origemFilter)
   const clearFilters = () => {
     setSemanaFilter('')
-    setModalFilter('')
+    setSelectedModais([])
     setTranspFilter('')
     setOfensorFilter('')
     setOrigemFilter('')
@@ -940,11 +945,13 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
           <div>
             <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Modal Transp</label>
             <select
-              value={modalFilter}
-              onChange={e => setModalFilter(e.target.value)}
+              value={selectedModais.length === 1 ? selectedModais[0] : ''}
+              onChange={e => setSelectedModais(e.target.value ? [e.target.value] : [])}
               className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white text-slate-800"
             >
-              <option value="">Todos ({filterOptions.modais.length})</option>
+              <option value="">
+                {selectedModais.length > 1 ? `${selectedModais.length} selecionados` : `Todos (${filterOptions.modais.length})`}
+              </option>
               {filterOptions.modais.map(v => <option key={v} value={v}>{v}</option>)}
             </select>
           </div>
@@ -1033,12 +1040,12 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
             {analytics.modalHeroList.map(m => {
               const p = pctNum(m.dentro, m.ped)
               const dotSize = Math.max(10, Math.min(18, Math.round(10 + (m.ped / Math.max(1, analytics.total.ped)) * 10)))
-              const isSelected = modalFilter === m.key
+              const isSelected = selectedModais.includes(m.key)
               return (
                 <button
                   key={m.key}
                   type="button"
-                  onClick={() => setModalFilter(prev => (prev === m.key ? '' : m.key))}
+                  onClick={() => toggleModalFilter(m.key)}
                   className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl transition-colors cursor-pointer ${
                     isSelected ? 'bg-blue-50 ring-1 ring-blue-300' : 'hover:bg-slate-50'
                   }`}
@@ -1245,9 +1252,9 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                   {analytics.modalList.map((m, idx) => (
                     <tr
                       key={m.key}
-                      onClick={() => setModalFilter(prev => (prev === m.key ? '' : m.key))}
+                      onClick={() => toggleModalFilter(m.key)}
                       className={`cursor-pointer ${
-                        modalFilter === m.key ? 'bg-blue-100/70' : idx % 2 === 1 ? 'bg-slate-50/60 hover:bg-blue-50/40' : 'hover:bg-blue-50/40'
+                        selectedModais.includes(m.key) ? 'bg-blue-100/70' : idx % 2 === 1 ? 'bg-slate-50/60 hover:bg-blue-50/40' : 'hover:bg-blue-50/40'
                       }`}
                     >
                       <td className="px-2.5 py-1.5 font-bold text-slate-800 whitespace-nowrap">{m.key}</td>
@@ -1413,46 +1420,93 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
             </div>
           </div>
 
-          {/* FILTRO DE DATAS COM MÚLTIPLA SELEÇÃO */}
-          {analytics.dailyDates.length > 0 && (
-            <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-slate-200/70">
-              <span className="text-[10px] font-black text-slate-500 uppercase mr-1">Dias:</span>
-              <button
-                type="button"
-                onClick={() => setSelectedDailyDates([])}
-                className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
-                  selectedDailyDates.length === 0
-                    ? 'bg-[#0b2545] text-white border-[#0b2545]'
-                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                Todos ({analytics.dailyDates.length})
-              </button>
-              {analytics.dailyDates.map(d => {
-                const isSel = selectedDailyDates.includes(d.iso)
-                return (
+          {/* FILTRO DE DATAS + SEGMENTAÇÃO DE MODAL COM MÚLTIPLA SELEÇÃO */}
+          {(analytics.dailyDates.length > 0 || filterOptions.modais.length > 0) && (
+            <div className="flex items-center gap-3 flex-wrap pt-2 border-t border-slate-200/70">
+              {analytics.dailyDates.length > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[10px] font-black text-slate-500 uppercase mr-0.5">Dias:</span>
                   <button
-                    key={d.iso}
                     type="button"
-                    onClick={() => toggleDailyDate(d.iso)}
-                    className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-bold border transition-colors cursor-pointer ${
-                      isSel
-                        ? 'bg-[#0000cc] text-white border-[#0000cc] shadow-2xs'
-                        : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300 hover:bg-blue-50/50'
+                    onClick={() => setSelectedDailyDates([])}
+                    className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
+                      selectedDailyDates.length === 0
+                        ? 'bg-[#0b2545] text-white border-[#0b2545]'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                     }`}
                   >
-                    {d.label}
+                    Todos ({analytics.dailyDates.length})
                   </button>
-                )
-              })}
-              {selectedDailyDates.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedDailyDates([])}
-                  className="ml-1 text-[10.5px] font-bold text-rose-600 hover:text-rose-800 inline-flex items-center gap-0.5 cursor-pointer"
-                >
-                  <X size={11} /> Limpar dias
-                </button>
+                  {analytics.dailyDates.map(d => {
+                    const isSel = selectedDailyDates.includes(d.iso)
+                    return (
+                      <button
+                        key={d.iso}
+                        type="button"
+                        onClick={() => toggleDailyDate(d.iso)}
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-bold border transition-colors cursor-pointer ${
+                          isSel
+                            ? 'bg-[#0000cc] text-white border-[#0000cc] shadow-2xs'
+                            : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300 hover:bg-blue-50/50'
+                        }`}
+                      >
+                        {d.label}
+                      </button>
+                    )
+                  })}
+                  {selectedDailyDates.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDailyDates([])}
+                      className="ml-0.5 text-[10.5px] font-bold text-rose-600 hover:text-rose-800 inline-flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <X size={11} /> Limpar dias
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {filterOptions.modais.length > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap pl-3 border-l border-slate-200">
+                  <span className="text-[10px] font-black text-slate-500 uppercase mr-0.5">Modal:</span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedModais([])}
+                    className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
+                      selectedModais.length === 0
+                        ? 'bg-[#0b2545] text-white border-[#0b2545]'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    Todos
+                  </button>
+                  {filterOptions.modais.map(m => {
+                    const isSel = selectedModais.includes(m)
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => toggleModalFilter(m)}
+                        className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
+                          isSel
+                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                            : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/50'
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    )
+                  })}
+                  {selectedModais.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedModais([])}
+                      className="ml-0.5 text-[10.5px] font-bold text-rose-600 hover:text-rose-800 inline-flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <X size={11} /> Limpar
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}
