@@ -18,6 +18,7 @@ import {
   MapPin,
   Search,
   ChevronDown,
+  ChevronRight,
 } from 'lucide-react'
 import type { NsBaseManifest } from '../lib/nsBaseService'
 
@@ -241,6 +242,7 @@ interface SavedNsFilters {
   citySortDir?: 'asc' | 'desc'
   cityMetaFilter?: 'all' | 'dentro' | 'fora'
   citySearch?: string
+  expandedLocs?: string[]
 }
 
 function loadSavedNsFilters(): SavedNsFilters {
@@ -322,6 +324,9 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
   const [citySearch, setCitySearch] = useState<string>(() =>
     typeof initialSaved.citySearch === 'string' ? initialSaved.citySearch : ''
   )
+  const [expandedLocs, setExpandedLocs] = useState<string[]>(() =>
+    Array.isArray(initialSaved.expandedLocs) ? initialSaved.expandedLocs : []
+  )
 
   // Persiste automaticamente todos os filtros e opções ao alterar
   useEffect(() => {
@@ -345,6 +350,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         citySortDir,
         cityMetaFilter,
         citySearch,
+        expandedLocs,
       }
       localStorage.setItem(NS_FILTERS_STORAGE_KEY, JSON.stringify(payload))
     } catch {}
@@ -367,6 +373,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     citySortDir,
     cityMetaFilter,
     citySearch,
+    expandedLocs,
   ])
 
   // Mapa rápido de colunas
@@ -393,6 +400,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
   const iOrigem = colIdx['origem venda'] ?? -1
   const iDtPrev = colIdx['data entrega prevista cliente'] ?? -1
   const iCidadeCli = colIdx['cidade cliente'] ?? -1
+  const iLocCom = colIdx['localizacao_comercial'] ?? -1
 
   // Opções únicas para os filtros
   const filterOptions = useMemo(() => {
@@ -466,16 +474,18 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
   const analytics = useMemo(() => {
     const total = createAgg('Total geral')
     const byTransp = new Map<string, AggStats>()
-    const byCity = new Map<string, AggStats>()
+    const byLoc = new Map<string, AggStats>()
+    const byLocCity = new Map<string, Map<string, AggStats>>()
     const byModal = new Map<string, AggStats>()
     const bySemana = new Map<string, AggStats>()
     const byFaixa = new Map<string, AggStats>()
     const byOfensor = new Map<string, number>()
 
-    // Diarizado: transportador / cidade -> isoDate -> { dentro, ped, atrasoCd, atrasoTransp }
+    // Diarizado: transportador / localização / cidade -> isoDate -> { dentro, ped, atrasoCd, atrasoTransp }
     const dailyDatesMap = new Map<string, string>() // iso -> label dd/mm
     const dailyByTransp = new Map<string, Map<string, { dentro: number; ped: number; atrasoCd: number; atrasoTransp: number }>>()
-    const dailyByCity = new Map<string, Map<string, { dentro: number; ped: number; atrasoCd: number; atrasoTransp: number }>>()
+    const dailyByLoc = new Map<string, Map<string, { dentro: number; ped: number; atrasoCd: number; atrasoTransp: number }>>()
+    const dailyByLocCity = new Map<string, Map<string, Map<string, { dentro: number; ped: number; atrasoCd: number; atrasoTransp: number }>>>()
     const dailyTotals = new Map<string, { dentro: number; ped: number; atrasoCd: number; atrasoTransp: number }>()
 
     const addTo = (
@@ -527,12 +537,25 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       }
       addTo(tAgg, isDentro, isFora, isAtrasoCd, isAtrasoTransp, prazoVal)
 
-      // 1b. Cidade Cliente
+      // 1b. Localização Comercial -> Cidade Cliente
+      const locKey = (iLocCom >= 0 && (r[iLocCom] || '').trim()) || 'SEM LOCALIZAÇÃO'
+      let locAgg = byLoc.get(locKey)
+      if (!locAgg) {
+        locAgg = createAgg(locKey)
+        byLoc.set(locKey, locAgg)
+      }
+      addTo(locAgg, isDentro, isFora, isAtrasoCd, isAtrasoTransp, prazoVal)
+
       const cKey = (iCidadeCli >= 0 && (r[iCidadeCli] || '').trim()) || 'SEM CIDADE'
-      let cAgg = byCity.get(cKey)
+      let locCitiesMap = byLocCity.get(locKey)
+      if (!locCitiesMap) {
+        locCitiesMap = new Map()
+        byLocCity.set(locKey, locCitiesMap)
+      }
+      let cAgg = locCitiesMap.get(cKey)
       if (!cAgg) {
         cAgg = createAgg(cKey)
-        byCity.set(cKey, cAgg)
+        locCitiesMap.set(cKey, cAgg)
       }
       addTo(cAgg, isDentro, isFora, isAtrasoCd, isAtrasoTransp, prazoVal)
 
@@ -589,10 +612,30 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         if (isAtrasoCd) cell.atrasoCd += 1
         if (isAtrasoTransp) cell.atrasoTransp += 1
 
-        let cdMap = dailyByCity.get(cKey)
+        let ldMap = dailyByLoc.get(locKey)
+        if (!ldMap) {
+          ldMap = new Map()
+          dailyByLoc.set(locKey, ldMap)
+        }
+        let lCell = ldMap.get(dtInfo.iso)
+        if (!lCell) {
+          lCell = { dentro: 0, ped: 0, atrasoCd: 0, atrasoTransp: 0 }
+          ldMap.set(dtInfo.iso, lCell)
+        }
+        lCell.ped += 1
+        if (isDentro) lCell.dentro += 1
+        if (isAtrasoCd) lCell.atrasoCd += 1
+        if (isAtrasoTransp) lCell.atrasoTransp += 1
+
+        let locDailyCities = dailyByLocCity.get(locKey)
+        if (!locDailyCities) {
+          locDailyCities = new Map()
+          dailyByLocCity.set(locKey, locDailyCities)
+        }
+        let cdMap = locDailyCities.get(cKey)
         if (!cdMap) {
           cdMap = new Map()
-          dailyByCity.set(cKey, cdMap)
+          locDailyCities.set(cKey, cdMap)
         }
         let cCell = cdMap.get(dtInfo.iso)
         if (!cCell) {
@@ -654,7 +697,8 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     return {
       total,
       transpList: Array.from(byTransp.values()),
-      cityList: Array.from(byCity.values()),
+      locList: Array.from(byLoc.values()),
+      byLocCity,
       modalList,
       modalHeroList,
       semanaList,
@@ -662,7 +706,8 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       ofensorList,
       dailyDates,
       dailyByTransp,
-      dailyByCity,
+      dailyByLoc,
+      dailyByLocCity,
       dailyTotals,
       sparklinePoints,
     }
@@ -677,6 +722,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     iPrazo,
     iTranspGrupo,
     iCidadeCli,
+    iLocCom,
     iModalTransp,
     iSemana,
     iFaixa,
@@ -814,91 +860,174 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     setSelectedDailyDates(prev => (prev.includes(iso) ? prev.filter(x => x !== iso) : [...prev, iso]))
   }
 
-  // Totais por Cidade Cliente considerando os dias selecionados (Diarizado / Acumulado)
-  const dailyCityRows = useMemo(() => {
+  // Totais agrupados por Localização Comercial -> Cidade Cliente (Diarizado / Acumulado)
+  const dailyLocGroups = useMemo(() => {
     const useSubset = selectedDailyDates.length > 0 && visibleDailyDates.length < analytics.dailyDates.length
-    const enriched = analytics.cityList
-      .map(c => {
-        if (!useSubset) {
-          return { ...c, dDentro: c.dentro, dPed: c.ped, dAtrasoCd: c.atrasoCd, dAtrasoTransp: c.atrasoTransp }
+    const dir = citySortDir === 'asc' ? 1 : -1
+
+    const sortEntries = <
+      T extends { key: string; dDentro: number; dPed: number; dAtrasoCd: number; dAtrasoTransp: number }
+    >(
+      arr: T[],
+      getDailyMap: (key: string) => Map<string, { dentro: number; ped: number; atrasoCd: number; atrasoTransp: number }> | undefined
+    ) => {
+      return arr.sort((a, b) => {
+        if (citySortKey === 'ped') return (a.dPed - b.dPed) * dir
+        if (citySortKey === 'dentro') return (a.dDentro - b.dDentro) * dir
+        if (citySortKey === 'key') return a.key.localeCompare(b.key, 'pt-BR') * dir
+        if (citySortKey === 'total_ns') {
+          const cmp = (pctNum(a.dDentro, a.dPed) - pctNum(b.dDentro, b.dPed)) * dir
+          return cmp !== 0 ? cmp : b.dPed - a.dPed
         }
-        const cdMap = analytics.dailyByCity.get(c.key)
-        let dDentro = 0
-        let dPed = 0
-        let dAtrasoCd = 0
-        let dAtrasoTransp = 0
-        for (const d of visibleDailyDates) {
-          const cell = cdMap?.get(d.iso)
-          if (cell) {
-            dDentro += cell.dentro
-            dPed += cell.ped
-            dAtrasoCd += cell.atrasoCd
-            dAtrasoTransp += cell.atrasoTransp
+        if (citySortKey === 'impacto') {
+          const foraA = Math.max(0, a.dPed - a.dDentro)
+          const foraB = Math.max(0, b.dPed - b.dDentro)
+          if (foraA !== foraB) return (foraA - foraB) * dir
+          return b.dPed - a.dPed
+        }
+        if (citySortKey === 'imp_cd') {
+          if (a.dAtrasoCd !== b.dAtrasoCd) return (a.dAtrasoCd - b.dAtrasoCd) * dir
+          return b.dPed - a.dPed
+        }
+        if (citySortKey === 'imp_transp') {
+          if (a.dAtrasoTransp !== b.dAtrasoTransp) return (a.dAtrasoTransp - b.dAtrasoTransp) * dir
+          return b.dPed - a.dPed
+        }
+        const cellA = getDailyMap(a.key)?.get(citySortKey)
+        const cellB = getDailyMap(b.key)?.get(citySortKey)
+        const hasA = !!(cellA && cellA.ped > 0)
+        const hasB = !!(cellB && cellB.ped > 0)
+        if (!hasA && !hasB) return b.dPed - a.dPed
+        if (!hasA) return 1
+        if (!hasB) return -1
+        const pA = pctNum(cellA!.dentro, cellA!.ped)
+        const pB = pctNum(cellB!.dentro, cellB!.ped)
+        if (pA !== pB) return (pA - pB) * dir
+        return cellB!.ped - cellA!.ped
+      })
+    }
+
+    const groups = analytics.locList
+      .map(loc => {
+        const ldMap = analytics.dailyByLoc.get(loc.key)
+        let dDentro = loc.dentro
+        let dPed = loc.ped
+        let dAtrasoCd = loc.atrasoCd
+        let dAtrasoTransp = loc.atrasoTransp
+        if (useSubset) {
+          dDentro = 0
+          dPed = 0
+          dAtrasoCd = 0
+          dAtrasoTransp = 0
+          for (const d of visibleDailyDates) {
+            const cell = ldMap?.get(d.iso)
+            if (cell) {
+              dDentro += cell.dentro
+              dPed += cell.ped
+              dAtrasoCd += cell.atrasoCd
+              dAtrasoTransp += cell.atrasoTransp
+            }
           }
         }
-        return { ...c, dDentro, dPed, dAtrasoCd, dAtrasoTransp }
+
+        const locCitiesMap = analytics.byLocCity.get(loc.key)
+        const locDailyCities = analytics.dailyByLocCity.get(loc.key)
+        const citiesRaw = locCitiesMap
+          ? Array.from(locCitiesMap.values())
+              .map(c => {
+                if (!useSubset) {
+                  return { ...c, dDentro: c.dentro, dPed: c.ped, dAtrasoCd: c.atrasoCd, dAtrasoTransp: c.atrasoTransp }
+                }
+                const cdMap = locDailyCities?.get(c.key)
+                let cDentro = 0
+                let cPed = 0
+                let cCd = 0
+                let cTr = 0
+                for (const d of visibleDailyDates) {
+                  const cell = cdMap?.get(d.iso)
+                  if (cell) {
+                    cDentro += cell.dentro
+                    cPed += cell.ped
+                    cCd += cell.atrasoCd
+                    cTr += cell.atrasoTransp
+                  }
+                }
+                return { ...c, dDentro: cDentro, dPed: cPed, dAtrasoCd: cCd, dAtrasoTransp: cTr }
+              })
+              .filter(c => c.dPed > 0)
+          : []
+
+        const cities = sortEntries(citiesRaw, cKey => locDailyCities?.get(cKey))
+        return { ...loc, dDentro, dPed, dAtrasoCd, dAtrasoTransp, cities }
       })
-      .filter(c => c.dPed > 0)
+      .filter(g => g.dPed > 0)
 
-    const dir = citySortDir === 'asc' ? 1 : -1
-    return enriched.sort((a, b) => {
-      if (citySortKey === 'ped') return (a.dPed - b.dPed) * dir
-      if (citySortKey === 'dentro') return (a.dDentro - b.dDentro) * dir
-      if (citySortKey === 'key') return a.key.localeCompare(b.key, 'pt-BR') * dir
-      if (citySortKey === 'total_ns') {
-        const cmp = (pctNum(a.dDentro, a.dPed) - pctNum(b.dDentro, b.dPed)) * dir
-        return cmp !== 0 ? cmp : b.dPed - a.dPed
-      }
-      if (citySortKey === 'impacto') {
-        const foraA = Math.max(0, a.dPed - a.dDentro)
-        const foraB = Math.max(0, b.dPed - b.dDentro)
-        if (foraA !== foraB) return (foraA - foraB) * dir
-        return b.dPed - a.dPed
-      }
-      if (citySortKey === 'imp_cd') {
-        if (a.dAtrasoCd !== b.dAtrasoCd) return (a.dAtrasoCd - b.dAtrasoCd) * dir
-        return b.dPed - a.dPed
-      }
-      if (citySortKey === 'imp_transp') {
-        if (a.dAtrasoTransp !== b.dAtrasoTransp) return (a.dAtrasoTransp - b.dAtrasoTransp) * dir
-        return b.dPed - a.dPed
-      }
-      const cellA = analytics.dailyByCity.get(a.key)?.get(citySortKey)
-      const cellB = analytics.dailyByCity.get(b.key)?.get(citySortKey)
-      const hasA = !!(cellA && cellA.ped > 0)
-      const hasB = !!(cellB && cellB.ped > 0)
-      if (!hasA && !hasB) return b.dPed - a.dPed
-      if (!hasA) return 1
-      if (!hasB) return -1
-      const pA = pctNum(cellA!.dentro, cellA!.ped)
-      const pB = pctNum(cellB!.dentro, cellB!.ped)
-      if (pA !== pB) return (pA - pB) * dir
-      return cellB!.ped - cellA!.ped
-    })
-  }, [analytics.cityList, analytics.dailyByCity, analytics.dailyDates.length, visibleDailyDates, selectedDailyDates.length, citySortKey, citySortDir])
+    return sortEntries(groups, lKey => analytics.dailyByLoc.get(lKey))
+  }, [
+    analytics.locList,
+    analytics.byLocCity,
+    analytics.dailyByLoc,
+    analytics.dailyByLocCity,
+    analytics.dailyDates.length,
+    visibleDailyDates,
+    selectedDailyDates.length,
+    citySortKey,
+    citySortDir,
+  ])
 
-  const cityMetaCounts = useMemo(() => {
+  const locMetaCounts = useMemo(() => {
     let dentro = 0
     let fora = 0
-    for (const c of dailyCityRows) {
-      if (pctNum(c.dDentro, c.dPed) >= 96) dentro++
+    for (const g of dailyLocGroups) {
+      if (pctNum(g.dDentro, g.dPed) >= 96) dentro++
       else fora++
     }
     return { dentro, fora }
-  }, [dailyCityRows])
+  }, [dailyLocGroups])
 
-  const visibleDailyCityRows = useMemo(() => {
+  const visibleLocGroups = useMemo(() => {
     const q = citySearch.trim().toUpperCase()
-    return dailyCityRows.filter(c => {
-      if (cityMetaFilter !== 'all') {
-        const p = pctNum(c.dDentro, c.dPed)
-        if (cityMetaFilter === 'dentro' && p < 96) return false
-        if (cityMetaFilter === 'fora' && p >= 96) return false
-      }
-      if (q && !c.key.toUpperCase().includes(q)) return false
-      return true
-    })
-  }, [dailyCityRows, cityMetaFilter, citySearch])
+    return dailyLocGroups
+      .filter(g => {
+        if (cityMetaFilter !== 'all') {
+          const p = pctNum(g.dDentro, g.dPed)
+          if (cityMetaFilter === 'dentro' && p < 96) return false
+          if (cityMetaFilter === 'fora' && p >= 96) return false
+        }
+        if (!q) return true
+        if (g.key.toUpperCase().includes(q)) return true
+        return g.cities.some(c => c.key.toUpperCase().includes(q))
+      })
+      .map(g => {
+        if (!q || g.key.toUpperCase().includes(q)) return { ...g, forceExpand: false }
+        return {
+          ...g,
+          cities: g.cities.filter(c => c.key.toUpperCase().includes(q)),
+          forceExpand: true,
+        }
+      })
+  }, [dailyLocGroups, cityMetaFilter, citySearch])
+
+  const totalVisibleCities = useMemo(
+    () => visibleLocGroups.reduce((acc, g) => acc + g.cities.length, 0),
+    [visibleLocGroups]
+  )
+
+  const expandedLocSet = useMemo(() => new Set(expandedLocs), [expandedLocs])
+  const allVisibleLocsExpanded =
+    visibleLocGroups.length > 0 && visibleLocGroups.every(g => expandedLocSet.has(g.key))
+
+  const toggleLocExpand = (locKey: string) => {
+    setExpandedLocs(prev => (prev.includes(locKey) ? prev.filter(x => x !== locKey) : [...prev, locKey]))
+  }
+
+  const toggleExpandAllLocs = () => {
+    if (allVisibleLocsExpanded) {
+      setExpandedLocs([])
+    } else {
+      setExpandedLocs(visibleLocGroups.map(g => g.key))
+    }
+  }
 
   const handleCitySort = (key: string) => {
     if (citySortKey === key) setCitySortDir(d => (d === 'asc' ? 'desc' : 'asc'))
@@ -1045,26 +1174,35 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     dailySheet.push(totRow)
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dailySheet), 'Diarizado Transportador')
 
-    // Aba 5: Por Cidade Cliente
-    const citySheet = visibleDailyCityRows.map(c => {
-      const rowObj: Record<string, any> = { 'Cidade Cliente': c.key }
-      if (cityViewMode === 'diarizado') {
-        const cdMap = analytics.dailyByCity.get(c.key)
-        for (const d of visibleDailyDates) {
-          const cell = cdMap?.get(d.iso)
-          rowObj[d.label] = cell && cell.ped > 0 ? fmtPct(cell.dentro, cell.ped) : '-'
+    // Aba 5: Por Localização / Cidade Cliente
+    const citySheet: Record<string, any>[] = []
+    for (const g of visibleLocGroups) {
+      for (const c of g.cities) {
+        const rowObj: Record<string, any> = {
+          'Localização Comercial': g.key,
+          'Cidade Cliente': c.key,
         }
+        if (cityViewMode === 'diarizado') {
+          const cdMap = analytics.dailyByLocCity.get(g.key)?.get(c.key)
+          for (const d of visibleDailyDates) {
+            const cell = cdMap?.get(d.iso)
+            rowObj[d.label] = cell && cell.ped > 0 ? fmtPct(cell.dentro, cell.ped) : '-'
+          }
+        }
+        rowObj['Total %NS'] = fmtPct(c.dDentro, c.dPed)
+        rowObj['% Imp. CD'] = fmtPct(c.dAtrasoCd, dailyGrandTotal.ped)
+        rowObj['% Imp. Transp.'] = fmtPct(c.dAtrasoTransp, dailyGrandTotal.ped)
+        rowObj['% Impacto'] = fmtPct(Math.max(0, c.dPed - c.dDentro), dailyGrandTotal.ped)
+        rowObj['Qtd Dentro'] = c.dDentro
+        rowObj['Qtd Fora'] = Math.max(0, c.dPed - c.dDentro)
+        rowObj['TT Geral'] = c.dPed
+        citySheet.push(rowObj)
       }
-      rowObj['Total %NS'] = fmtPct(c.dDentro, c.dPed)
-      rowObj['% Imp. CD'] = fmtPct(c.dAtrasoCd, dailyGrandTotal.ped)
-      rowObj['% Imp. Transp.'] = fmtPct(c.dAtrasoTransp, dailyGrandTotal.ped)
-      rowObj['% Impacto'] = fmtPct(Math.max(0, c.dPed - c.dDentro), dailyGrandTotal.ped)
-      rowObj['Qtd Dentro'] = c.dDentro
-      rowObj['Qtd Fora'] = Math.max(0, c.dPed - c.dDentro)
-      rowObj['TT Geral'] = c.dPed
-      return rowObj
-    })
-    const cityTotRow: Record<string, any> = { 'Cidade Cliente': 'Total Geral' }
+    }
+    const cityTotRow: Record<string, any> = {
+      'Localização Comercial': 'Total Geral',
+      'Cidade Cliente': '',
+    }
     if (cityViewMode === 'diarizado') {
       for (const d of visibleDailyDates) {
         const cell = analytics.dailyTotals.get(d.iso)
@@ -2103,60 +2241,69 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         </div>
       </div>
 
-      {/* PAINEL LATERAL: POR CIDADE CLIENTE (DIARIZADO / ACUMULADO) */}
+      {/* PAINEL LATERAL: POR LOCALIZAÇÃO COMERCIAL / CIDADE CLIENTE (DIARIZADO / ACUMULADO) */}
       <div className="flex-1 min-w-[340px] bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
-        {/* Cabeçalho do Painel por Cidade Cliente */}
+        {/* Cabeçalho do Painel por Localização / Cidade Cliente */}
         <div className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2 flex-wrap bg-slate-50/70">
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <MapPin size={15} className="text-blue-700" />
               <h3 className="text-xs font-black text-slate-900 uppercase tracking-wide">
                 {cityViewMode === 'diarizado'
-                  ? `Diarizado por Cidade Cliente (${visibleDailyDates.length}/${analytics.dailyDates.length} dias • ${visibleDailyCityRows.length} cidades)`
-                  : `Acumulado por Cidade Cliente (${visibleDailyDates.length}/${analytics.dailyDates.length} dias • ${visibleDailyCityRows.length} cidades)`}
+                  ? `Diarizado por Localização / Cidade (${visibleDailyDates.length}/${analytics.dailyDates.length} dias • ${visibleLocGroups.length} loc. • ${totalVisibleCities} cid.)`
+                  : `Acumulado por Localização / Cidade (${visibleDailyDates.length}/${analytics.dailyDates.length} dias • ${visibleLocGroups.length} loc. • ${totalVisibleCities} cid.)`}
               </h3>
             </div>
             <p className="text-[10.5px] text-slate-500 mt-0.5">
-              Meta: <span className="font-bold text-emerald-700">≥ 96,00% Verde</span> •{' '}
-              <span className="font-bold text-rose-700">≤ 95,99% Vermelho</span>
+              Agrupado por <span className="font-bold text-slate-700">Localização Comercial</span> • Clique na localização para abrir as cidades
             </p>
           </div>
 
-          <div className="flex items-center gap-1 bg-slate-200/70 p-0.5 rounded-lg">
+          <div className="flex items-center gap-1.5 flex-wrap">
             <button
               type="button"
-              onClick={() => setCityViewMode('diarizado')}
-              className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
-                cityViewMode === 'diarizado'
-                  ? 'bg-[#0000cc] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              onClick={toggleExpandAllLocs}
+              className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer transition-colors"
             >
-              Diarizado
+              {allVisibleLocsExpanded ? 'Recolher Tudo' : 'Expandir Tudo'}
             </button>
-            <button
-              type="button"
-              onClick={() => setCityViewMode('acumulado')}
-              className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
-                cityViewMode === 'acumulado'
-                  ? 'bg-[#0000cc] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Acumulado
-            </button>
+
+            <div className="flex items-center gap-1 bg-slate-200/70 p-0.5 rounded-lg">
+              <button
+                type="button"
+                onClick={() => setCityViewMode('diarizado')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                  cityViewMode === 'diarizado'
+                    ? 'bg-[#0000cc] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Diarizado
+              </button>
+              <button
+                type="button"
+                onClick={() => setCityViewMode('acumulado')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                  cityViewMode === 'acumulado'
+                    ? 'bg-[#0000cc] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Acumulado
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Barra de Busca e Filtro Meta das Cidades */}
+        {/* Barra de Busca e Filtro Meta das Localizações */}
         <div className="px-4 py-2 border-b border-slate-100 bg-white flex items-center justify-between gap-2 flex-wrap">
-          <div className="relative flex-1 min-w-[160px] max-w-[260px]">
+          <div className="relative flex-1 min-w-[160px] max-w-[270px]">
             <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
               value={citySearch}
               onChange={e => setCitySearch(e.target.value)}
-              placeholder="Buscar cidade cliente..."
+              placeholder="Buscar localização ou cidade..."
               className="w-full pl-7 pr-6 py-1 text-[11px] rounded-lg border border-slate-200 bg-slate-50/70 text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-blue-400 focus:bg-white"
             />
             {citySearch && (
@@ -2181,7 +2328,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                   : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
               }`}
             >
-              Todos ({dailyCityRows.length})
+              Todos ({dailyLocGroups.length})
             </button>
             <button
               type="button"
@@ -2192,7 +2339,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                   : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
               }`}
             >
-              Dentro ({cityMetaCounts.dentro})
+              Dentro ({locMetaCounts.dentro})
             </button>
             <button
               type="button"
@@ -2203,23 +2350,23 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                   : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
               }`}
             >
-              Fora ({cityMetaCounts.fora})
+              Fora ({locMetaCounts.fora})
             </button>
           </div>
         </div>
 
-        {/* Tabela Por Cidade Cliente */}
+        {/* Tabela Agrupada por Localização Comercial -> Cidade Cliente */}
         <div className={`overflow-x-auto flex-1 ${focusDaily ? 'max-h-[calc(100vh-230px)] overflow-y-auto' : 'max-h-[640px] overflow-y-auto'}`}>
           <table className="w-full text-[11px] border-collapse">
             <thead className="sticky top-0 z-20">
               <tr className="bg-[#0b2545] text-white">
                 <th
                   onClick={() => handleCitySort('key')}
-                  title="Ordenar por Cidade Cliente"
-                  className="sticky left-0 z-30 bg-[#0b2545] hover:bg-[#12335e] px-2.5 py-2 text-left font-bold whitespace-nowrap border-r border-white/15 w-[155px] max-w-[175px] cursor-pointer select-none"
+                  title="Ordenar por Localização / Cidade"
+                  className="sticky left-0 z-30 bg-[#0b2545] hover:bg-[#12335e] px-2.5 py-2 text-left font-bold whitespace-nowrap border-r border-white/15 w-[185px] max-w-[210px] cursor-pointer select-none"
                 >
                   <span className="inline-flex items-center gap-1">
-                    Cidade Cliente {renderCitySortIcon('key')}
+                    Localização / Cidade {renderCitySortIcon('key')}
                   </span>
                 </th>
                 {cityViewMode === 'diarizado' &&
@@ -2301,148 +2448,204 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {visibleDailyCityRows.length === 0 ? (
+              {visibleLocGroups.length === 0 ? (
                 <tr>
                   <td
                     colSpan={(cityViewMode === 'diarizado' ? visibleDailyDates.length : 0) + 8}
                     className="py-10 text-center text-xs text-slate-400"
                   >
-                    Nenhuma cidade encontrada para os filtros selecionados.
+                    Nenhuma localização ou cidade encontrada para os filtros selecionados.
                   </td>
                 </tr>
               ) : (
-                visibleDailyCityRows.map(c => {
-                  const cdMap = analytics.dailyByCity.get(c.key)
-                  const totP = pctNum(c.dDentro, c.dPed)
-                  const dFora = Math.max(0, c.dPed - c.dDentro)
-                  const impCd = pctNum(c.dAtrasoCd, dailyGrandTotal.ped)
-                  const impTr = pctNum(c.dAtrasoTransp, dailyGrandTotal.ped)
-                  const impP = pctNum(dFora, dailyGrandTotal.ped)
-                  return (
-                    <tr key={c.key} className="hover:bg-blue-50/40">
-                      <td
-                        className="sticky left-0 z-10 bg-white px-2.5 py-1.5 font-bold text-slate-800 whitespace-nowrap truncate max-w-[175px] border-r border-slate-200"
-                        title={`${c.key} (${c.dPed.toLocaleString('pt-BR')} pedidos)`}
-                      >
-                        {c.key}
-                      </td>
-                      {cityViewMode === 'diarizado' &&
-                        visibleDailyDates.map(d => {
-                          const cell = cdMap?.get(d.iso)
-                          if (!cell || cell.ped === 0) {
+                visibleLocGroups.map(g => {
+                  const isExpanded = g.forceExpand || expandedLocSet.has(g.key)
+                  const ldMap = analytics.dailyByLoc.get(g.key)
+                  const renderMetricCells = (
+                    label: string,
+                    dDentro: number,
+                    dPed: number,
+                    dAtrasoCd: number,
+                    dAtrasoTransp: number,
+                    dayMap: Map<string, { dentro: number; ped: number; atrasoCd: number; atrasoTransp: number }> | undefined,
+                    isGroupRow: boolean
+                  ) => {
+                    const totP = pctNum(dDentro, dPed)
+                    const dFora = Math.max(0, dPed - dDentro)
+                    const impCd = pctNum(dAtrasoCd, dailyGrandTotal.ped)
+                    const impTr = pctNum(dAtrasoTransp, dailyGrandTotal.ped)
+                    const impP = pctNum(dFora, dailyGrandTotal.ped)
+                    return (
+                      <>
+                        {cityViewMode === 'diarizado' &&
+                          visibleDailyDates.map(d => {
+                            const cell = dayMap?.get(d.iso)
+                            if (!cell || cell.ped === 0) {
+                              return (
+                                <td key={d.iso} className="px-1 py-1 text-center text-slate-300 border-r border-slate-100 font-mono">
+                                  -
+                                </td>
+                              )
+                            }
+                            const p = pctNum(cell.dentro, cell.ped)
                             return (
-                              <td key={d.iso} className="px-1 py-1 text-center text-slate-300 border-r border-slate-100 font-mono">
-                                -
+                              <td
+                                key={d.iso}
+                                title={`${label} • ${d.label}: ${cell.dentro}/${cell.ped} (${p.toFixed(2).replace('.', ',')}%)`}
+                                className="px-1 py-1 text-center border-r border-slate-100"
+                              >
+                                <div className={`px-1 py-0.5 rounded border font-mono ${getNsCellTone(p)}`}>
+                                  <div className="font-black text-[10.5px] leading-tight">
+                                    {p.toFixed(1).replace('.', ',')}%
+                                  </div>
+                                  {showVolOnDaily && (
+                                    <div className="text-[8.5px] opacity-75 leading-tight">
+                                      {cell.dentro}/{cell.ped}
+                                    </div>
+                                  )}
+                                </div>
                               </td>
                             )
-                          }
-                          const p = pctNum(cell.dentro, cell.ped)
-                          return (
-                            <td
-                              key={d.iso}
-                              title={`${c.key} • ${d.label}: ${cell.dentro}/${cell.ped} (${p.toFixed(2).replace('.', ',')}%)`}
-                              className="px-1 py-1 text-center border-r border-slate-100"
-                            >
-                              <div className={`px-1 py-0.5 rounded border font-mono ${getNsCellTone(p)}`}>
-                                <div className="font-black text-[10.5px] leading-tight">
-                                  {p.toFixed(1).replace('.', ',')}%
-                                </div>
-                                {showVolOnDaily && (
-                                  <div className="text-[8.5px] opacity-75 leading-tight">
-                                    {cell.dentro}/{cell.ped}
-                                  </div>
-                                )}
+                          })}
+                        <td className={`${isGroupRow ? 'bg-slate-100/80' : 'bg-slate-50'} px-1.5 py-1 text-center border-l border-slate-200`}>
+                          <div className={`px-1 py-0.5 rounded border font-mono ${getNsCellTone(totP)}`}>
+                            <div className="font-black text-[10.5px] leading-tight">
+                              {totP.toFixed(2).replace('.', ',')}%
+                            </div>
+                            {showVolOnDaily && (
+                              <div className="text-[8.5px] opacity-75 leading-tight">
+                                {dDentro}/{dPed}
                               </div>
-                            </td>
+                            )}
+                          </div>
+                        </td>
+                        <td
+                          title={`Impacto CD: ${dAtrasoCd} ped. com Atraso CD de ${dailyGrandTotal.ped} totais`}
+                          className="bg-amber-50/30 px-1 py-1 text-center border-l border-slate-200"
+                        >
+                          <div
+                            className={`px-1 py-0.5 rounded border font-mono ${
+                              dAtrasoCd === 0
+                                ? 'bg-slate-50 text-slate-400 border-slate-200/70'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                            }`}
+                          >
+                            <div className="font-black text-[10px] leading-tight">
+                              {dAtrasoCd > 0 ? `-${impCd.toFixed(2).replace('.', ',')}%` : '0,00%'}
+                            </div>
+                            {showVolOnDaily && (
+                              <div className="text-[8.5px] opacity-75 leading-tight">
+                                {dAtrasoCd} cd
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                        <td
+                          title={`Impacto Transporte: ${dAtrasoTransp} ped. com Atraso Transporte de ${dailyGrandTotal.ped} totais`}
+                          className="bg-rose-50/20 px-1 py-1 text-center border-l border-slate-200"
+                        >
+                          <div
+                            className={`px-1 py-0.5 rounded border font-mono ${
+                              dAtrasoTransp === 0
+                                ? 'bg-slate-50 text-slate-400 border-slate-200/70'
+                                : 'bg-rose-50 text-rose-800 border-rose-200'
+                            }`}
+                          >
+                            <div className="font-black text-[10px] leading-tight">
+                              {dAtrasoTransp > 0 ? `-${impTr.toFixed(2).replace('.', ',')}%` : '0,00%'}
+                            </div>
+                            {showVolOnDaily && (
+                              <div className="text-[8.5px] opacity-75 leading-tight">
+                                {dAtrasoTransp} transp
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                        <td
+                          title={`Impacto total no NS Geral: ${dFora} ped. fora de ${dailyGrandTotal.ped} totais`}
+                          className="bg-rose-50/40 px-1 py-1 text-center border-l border-slate-200"
+                        >
+                          <div
+                            className={`px-1 py-0.5 rounded border font-mono ${
+                              dFora === 0
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-rose-50 text-rose-700 border-rose-200'
+                            }`}
+                          >
+                            <div className="font-black text-[10px] leading-tight">
+                              {dFora > 0 ? `-${impP.toFixed(2).replace('.', ',')}%` : '0,00%'}
+                            </div>
+                            {showVolOnDaily && (
+                              <div className="text-[8.5px] opacity-75 leading-tight">
+                                {dFora} fora
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                        <td className="bg-emerald-50/30 px-1.5 py-1 text-center border-l border-slate-200 font-mono font-bold text-emerald-700 text-[11px]">
+                          {dDentro.toLocaleString('pt-BR')}
+                        </td>
+                        <td className="bg-slate-50 px-1.5 py-1 text-center border-l border-slate-200 font-mono font-black">
+                          <span className={dFora > 0 ? 'text-rose-700 text-[11px]' : 'text-emerald-600 text-[11px]'}>
+                            {dFora.toLocaleString('pt-BR')}
+                          </span>
+                        </td>
+                        <td className={`sticky right-0 z-10 ${isGroupRow ? 'bg-slate-200/80' : 'bg-slate-100'} px-1.5 py-1 text-center border-l border-slate-200 font-mono font-black text-slate-900 text-[11px]`}>
+                          {dPed.toLocaleString('pt-BR')}
+                        </td>
+                      </>
+                    )
+                  }
+
+                  return (
+                    <React.Fragment key={g.key}>
+                      <tr
+                        onClick={() => toggleLocExpand(g.key)}
+                        className="bg-slate-50/90 hover:bg-blue-50/60 cursor-pointer border-t border-slate-200/80"
+                      >
+                        <td
+                          className="sticky left-0 z-10 bg-slate-50 hover:bg-blue-50/60 px-2 py-1.5 font-black text-slate-900 whitespace-nowrap max-w-[210px] border-r border-slate-200"
+                          title={`${g.key} (${g.cities.length} cidades • ${g.dPed.toLocaleString('pt-BR')} pedidos)`}
+                        >
+                          <div className="flex items-center gap-1.5">
+                            {isExpanded ? (
+                              <ChevronDown size={13} className="text-blue-700 shrink-0" />
+                            ) : (
+                              <ChevronRight size={13} className="text-slate-400 shrink-0" />
+                            )}
+                            <span className="truncate">{g.key}</span>
+                            <span className="ml-auto px-1.5 py-0.2 rounded-full bg-blue-100/80 text-blue-800 text-[9px] font-extrabold shrink-0">
+                              {g.cities.length}
+                            </span>
+                          </div>
+                        </td>
+                        {renderMetricCells(g.key, g.dDentro, g.dPed, g.dAtrasoCd, g.dAtrasoTransp, ldMap, true)}
+                      </tr>
+
+                      {isExpanded &&
+                        g.cities.map(c => {
+                          const cdMap = analytics.dailyByLocCity.get(g.key)?.get(c.key)
+                          return (
+                            <tr key={`${g.key}__${c.key}`} className="bg-white hover:bg-blue-50/30">
+                              <td
+                                className="sticky left-0 z-10 bg-white pl-7 pr-2 py-1.5 font-semibold text-slate-700 whitespace-nowrap truncate max-w-[210px] border-r border-slate-200 border-l-2 border-l-blue-400"
+                                title={`${g.key} → ${c.key} (${c.dPed.toLocaleString('pt-BR')} pedidos)`}
+                              >
+                                {c.key}
+                              </td>
+                              {renderMetricCells(
+                                `${g.key} • ${c.key}`,
+                                c.dDentro,
+                                c.dPed,
+                                c.dAtrasoCd,
+                                c.dAtrasoTransp,
+                                cdMap,
+                                false
+                              )}
+                            </tr>
                           )
                         })}
-                      <td className="bg-slate-50 px-1.5 py-1 text-center border-l border-slate-200">
-                        <div className={`px-1 py-0.5 rounded border font-mono ${getNsCellTone(totP)}`}>
-                          <div className="font-black text-[10.5px] leading-tight">
-                            {totP.toFixed(2).replace('.', ',')}%
-                          </div>
-                          {showVolOnDaily && (
-                            <div className="text-[8.5px] opacity-75 leading-tight">
-                              {c.dDentro}/{c.dPed}
-                            </div>
-                          )}
-                        </div>
-                      </td>
-                      <td
-                        title={`Impacto CD: ${c.dAtrasoCd} ped. com Atraso CD de ${dailyGrandTotal.ped} totais`}
-                        className="bg-amber-50/30 px-1 py-1 text-center border-l border-slate-200"
-                      >
-                        <div
-                          className={`px-1 py-0.5 rounded border font-mono ${
-                            c.dAtrasoCd === 0
-                              ? 'bg-slate-50 text-slate-400 border-slate-200/70'
-                              : 'bg-amber-50 text-amber-800 border-amber-200'
-                          }`}
-                        >
-                          <div className="font-black text-[10px] leading-tight">
-                            {c.dAtrasoCd > 0 ? `-${impCd.toFixed(2).replace('.', ',')}%` : '0,00%'}
-                          </div>
-                          {showVolOnDaily && (
-                            <div className="text-[8.5px] opacity-75 leading-tight">
-                              {c.dAtrasoCd} cd
-                            </div>
-                          )}
-                        </div>
-                      </td>
-                      <td
-                        title={`Impacto Transporte: ${c.dAtrasoTransp} ped. com Atraso Transporte de ${dailyGrandTotal.ped} totais`}
-                        className="bg-rose-50/20 px-1 py-1 text-center border-l border-slate-200"
-                      >
-                        <div
-                          className={`px-1 py-0.5 rounded border font-mono ${
-                            c.dAtrasoTransp === 0
-                              ? 'bg-slate-50 text-slate-400 border-slate-200/70'
-                              : 'bg-rose-50 text-rose-800 border-rose-200'
-                          }`}
-                        >
-                          <div className="font-black text-[10px] leading-tight">
-                            {c.dAtrasoTransp > 0 ? `-${impTr.toFixed(2).replace('.', ',')}%` : '0,00%'}
-                          </div>
-                          {showVolOnDaily && (
-                            <div className="text-[8.5px] opacity-75 leading-tight">
-                              {c.dAtrasoTransp} transp
-                            </div>
-                          )}
-                        </div>
-                      </td>
-                      <td
-                        title={`Impacto total no NS Geral: ${dFora} ped. fora de ${dailyGrandTotal.ped} totais`}
-                        className="bg-rose-50/40 px-1 py-1 text-center border-l border-slate-200"
-                      >
-                        <div
-                          className={`px-1 py-0.5 rounded border font-mono ${
-                            dFora === 0
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                              : 'bg-rose-50 text-rose-700 border-rose-200'
-                          }`}
-                        >
-                          <div className="font-black text-[10px] leading-tight">
-                            {dFora > 0 ? `-${impP.toFixed(2).replace('.', ',')}%` : '0,00%'}
-                          </div>
-                          {showVolOnDaily && (
-                            <div className="text-[8.5px] opacity-75 leading-tight">
-                              {dFora} fora
-                            </div>
-                          )}
-                        </div>
-                      </td>
-                      <td className="bg-emerald-50/30 px-1.5 py-1 text-center border-l border-slate-200 font-mono font-bold text-emerald-700 text-[11px]">
-                        {c.dDentro.toLocaleString('pt-BR')}
-                      </td>
-                      <td className="bg-slate-50 px-1.5 py-1 text-center border-l border-slate-200 font-mono font-black">
-                        <span className={dFora > 0 ? 'text-rose-700 text-[11px]' : 'text-emerald-600 text-[11px]'}>
-                          {dFora.toLocaleString('pt-BR')}
-                        </span>
-                      </td>
-                      <td className="sticky right-0 z-10 bg-slate-100 px-1.5 py-1 text-center border-l border-slate-200 font-mono font-black text-slate-900 text-[11px]">
-                        {c.dPed.toLocaleString('pt-BR')}
-                      </td>
-                    </tr>
+                    </React.Fragment>
                   )
                 })
               )}
