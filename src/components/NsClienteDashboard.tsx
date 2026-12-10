@@ -74,6 +74,24 @@ function getNsCellTone(pct: number): string {
 
 const FAIXA_ORDER = ['D1', 'D2', 'D3', 'D4', 'D5', 'Maior D5']
 
+type CarrierPorte = 'GG' | 'G' | 'M' | 'P'
+const PORTE_LIST: CarrierPorte[] = ['GG', 'G', 'M', 'P']
+const PORTE_RANK: Record<CarrierPorte, number> = { GG: 4, G: 3, M: 2, P: 1 }
+
+function getCarrierPorte(sharePct: number): CarrierPorte {
+  if (sharePct >= 10) return 'GG'
+  if (sharePct >= 5) return 'G'
+  if (sharePct >= 1) return 'M'
+  return 'P'
+}
+
+function getPorteBadgeTone(porte: CarrierPorte): string {
+  if (porte === 'GG') return 'bg-purple-600 text-white shadow-2xs'
+  if (porte === 'G') return 'bg-blue-600 text-white shadow-2xs'
+  if (porte === 'M') return 'bg-amber-100 text-amber-800 border border-amber-300'
+  return 'bg-slate-100 text-slate-600 border border-slate-200'
+}
+
 type TranspSortKey = 'key' | 'dentro' | 'fora' | 'ped' | 'ns' | 'atrasoCd' | 'atrasoTransp' | 'impacto'
 
 interface MultiSelectDropdownProps {
@@ -237,6 +255,7 @@ interface SavedNsFilters {
   focusDaily?: boolean
   selectedDailyDates?: string[]
   dailyMetaFilter?: 'all' | 'dentro' | 'fora'
+  selectedPortes?: CarrierPorte[]
   cityViewMode?: 'diarizado' | 'acumulado'
   citySortKey?: string
   citySortDir?: 'asc' | 'desc'
@@ -307,6 +326,11 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       ? initialSaved.dailyMetaFilter
       : 'all'
   )
+  const [selectedPortes, setSelectedPortes] = useState<CarrierPorte[]>(() =>
+    Array.isArray(initialSaved.selectedPortes)
+      ? initialSaved.selectedPortes.filter((p): p is CarrierPorte => PORTE_LIST.includes(p))
+      : []
+  )
 
   // Controles do Painel por Cidade Cliente (Diarizado / Acumulado)
   const [cityViewMode, setCityViewMode] = useState<'diarizado' | 'acumulado'>(() =>
@@ -345,6 +369,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         focusDaily,
         selectedDailyDates,
         dailyMetaFilter,
+        selectedPortes,
         cityViewMode,
         citySortKey,
         citySortDir,
@@ -368,6 +393,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     focusDaily,
     selectedDailyDates,
     dailyMetaFilter,
+    selectedPortes,
     cityViewMode,
     citySortKey,
     citySortDir,
@@ -787,6 +813,13 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     const dir = dailySortDir === 'asc' ? 1 : -1
     return enriched.sort((a, b) => {
       if (dailySortKey === 'ped') return (a.dPed - b.dPed) * dir
+      if (dailySortKey === 'porte') {
+        const totPedAll = enriched.reduce((acc, x) => acc + x.dPed, 0) || 1
+        const pA = PORTE_RANK[getCarrierPorte((a.dPed / totPedAll) * 100)]
+        const pB = PORTE_RANK[getCarrierPorte((b.dPed / totPedAll) * 100)]
+        if (pA !== pB) return (pA - pB) * dir
+        return b.dPed - a.dPed
+      }
       if (dailySortKey === 'dentro') return (a.dDentro - b.dDentro) * dir
       if (dailySortKey === 'key') return a.key.localeCompare(b.key, 'pt-BR') * dir
       if (dailySortKey === 'total_ns') {
@@ -860,6 +893,35 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     return map
   }, [dailyTranspRows])
 
+  // Classificação dinâmica de Porte por % de Participação no Volume Total (Share %)
+  const transpPorteMap = useMemo(() => {
+    const totPed = dailyGrandTotal.ped || 1
+    const numDays = Math.max(1, visibleDailyDates.length)
+    const map = new Map<string, { porte: CarrierPorte; sharePct: number; avgPerDay: number }>()
+    for (const t of dailyTranspRows) {
+      const sharePct = (t.dPed / totPed) * 100
+      map.set(t.key, {
+        porte: getCarrierPorte(sharePct),
+        sharePct,
+        avgPerDay: t.dPed / numDays,
+      })
+    }
+    return map
+  }, [dailyTranspRows, dailyGrandTotal.ped, visibleDailyDates.length])
+
+  const porteCounts = useMemo(() => {
+    const counts: Record<CarrierPorte, number> = { GG: 0, G: 0, M: 0, P: 0 }
+    for (const t of dailyTranspRows) {
+      const info = transpPorteMap.get(t.key)
+      if (info) counts[info.porte] += 1
+    }
+    return counts
+  }, [dailyTranspRows, transpPorteMap])
+
+  const togglePorteFilter = (p: CarrierPorte) => {
+    setSelectedPortes(prev => (prev.includes(p) ? prev.filter(x => x !== p) : [...prev, p]))
+  }
+
   const dailyMetaCounts = useMemo(() => {
     let dentro = 0
     let fora = 0
@@ -871,12 +933,19 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
   }, [dailyTranspRows])
 
   const visibleDailyTranspRows = useMemo(() => {
-    if (dailyMetaFilter === 'all') return dailyTranspRows
     return dailyTranspRows.filter(t => {
-      const p = pctNum(t.dDentro, t.dPed)
-      return dailyMetaFilter === 'dentro' ? p >= 96 : p < 96
+      if (dailyMetaFilter !== 'all') {
+        const p = pctNum(t.dDentro, t.dPed)
+        if (dailyMetaFilter === 'dentro' && p < 96) return false
+        if (dailyMetaFilter === 'fora' && p >= 96) return false
+      }
+      if (selectedPortes.length > 0) {
+        const info = transpPorteMap.get(t.key)
+        if (!info || !selectedPortes.includes(info.porte)) return false
+      }
+      return true
     })
-  }, [dailyTranspRows, dailyMetaFilter])
+  }, [dailyTranspRows, dailyMetaFilter, selectedPortes, transpPorteMap])
 
   const toggleDailyDate = (iso: string) => {
     setSelectedDailyDates(prev => (prev.includes(iso) ? prev.filter(x => x !== iso) : [...prev, iso]))
@@ -1167,8 +1236,10 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     // Aba 4: Diarizado por Transportador
     const dailySheet = visibleDailyTranspRows.map(t => {
       const rankNum = transpImpactRankMap.get(t.key)
+      const porteInfo = transpPorteMap.get(t.key)
       const rowObj: Record<string, any> = {
         Rank: rankNum ? `${rankNum}º` : '-',
+        Porte: porteInfo ? porteInfo.porte : '-',
         Transportador: t.key,
       }
       const tdMap = analytics.dailyByTransp.get(t.key)
@@ -1185,7 +1256,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       rowObj['TT Geral'] = t.dPed
       return rowObj
     })
-    const totRow: Record<string, any> = { Rank: '', Transportador: 'Total Geral' }
+    const totRow: Record<string, any> = { Rank: '', Porte: '', Transportador: 'Total Geral' }
     for (const d of visibleDailyDates) {
       const cell = analytics.dailyTotals.get(d.iso)
       totRow[d.label] = cell && cell.ped > 0 ? fmtPct(cell.dentro, cell.ped) : '-'
@@ -1911,6 +1982,63 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                   Fora ({dailyMetaCounts.fora})
                 </button>
               </div>
+
+              {/* FILTRO DE PORTE (GG / G / M / P) COM MÚLTIPLA SELEÇÃO */}
+              <div className="flex items-center gap-1.5 flex-wrap pl-3 border-l border-slate-200">
+                <span className="text-[10px] font-black text-slate-500 uppercase mr-0.5">Porte:</span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPortes([])}
+                  className={`px-2 py-0.5 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
+                    selectedPortes.length === 0
+                      ? 'bg-[#0b2545] text-white border-[#0b2545]'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  Todos
+                </button>
+                {PORTE_LIST.map(p => {
+                  const isSel = selectedPortes.includes(p)
+                  const activeTone =
+                    p === 'GG'
+                      ? 'bg-purple-600 text-white border-purple-600'
+                      : p === 'G'
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : p === 'M'
+                      ? 'bg-amber-500 text-white border-amber-500'
+                      : 'bg-slate-600 text-white border-slate-600'
+                  return (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => togglePorteFilter(p)}
+                      title={
+                        p === 'GG'
+                          ? 'GG: ≥ 10% do volume total'
+                          : p === 'G'
+                          ? 'G: 5% a 9,99% do volume total'
+                          : p === 'M'
+                          ? 'M: 1% a 4,99% do volume total'
+                          : 'P: < 1% do volume total'
+                      }
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
+                        isSel ? `${activeTone} shadow-2xs` : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {p} ({porteCounts[p]})
+                    </button>
+                  )
+                })}
+                {selectedPortes.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPortes([])}
+                    className="ml-0.5 text-[10.5px] font-bold text-rose-600 hover:text-rose-800 inline-flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <X size={11} /> Limpar
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -1919,6 +2047,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
           <table className="w-fit table-fixed text-[11px] border-collapse">
             <colgroup>
               <col className="w-[46px]" />
+              <col className="w-[48px]" />
               <col className="w-[170px]" />
               {visibleDailyDates.map(d => (
                 <col key={d.iso} className="w-[78px]" />
@@ -1943,8 +2072,17 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                   </span>
                 </th>
                 <th
+                  onClick={() => handleDailySort('porte')}
+                  title="Porte por participação no volume total: GG (≥10%), G (5%–9,99%), M (1%–4,99%), P (<1%)"
+                  className="sticky left-[46px] z-30 bg-[#0b2545] hover:bg-[#12335e] px-1 py-2 text-center font-bold whitespace-nowrap border-r border-white/15 cursor-pointer select-none"
+                >
+                  <span className="inline-flex items-center justify-center gap-0.5">
+                    Porte {renderDailySortIcon('porte')}
+                  </span>
+                </th>
+                <th
                   onClick={() => handleDailySort('key')}
-                  className="sticky left-[46px] z-30 bg-[#0b2545] hover:bg-[#12335e] px-2.5 py-2 text-left font-bold whitespace-nowrap border-r border-white/15 cursor-pointer select-none"
+                  className="sticky left-[94px] z-30 bg-[#0b2545] hover:bg-[#12335e] px-2.5 py-2 text-left font-bold whitespace-nowrap border-r border-white/15 cursor-pointer select-none"
                 >
                   <span className="inline-flex items-center gap-1">
                     Transportador {renderDailySortIcon('key')}
@@ -2032,6 +2170,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                 const tdMap = analytics.dailyByTransp.get(t.key)
                 const totP = pctNum(t.dDentro, t.dPed)
                 const rankNum = transpImpactRankMap.get(t.key)
+                const porteInfo = transpPorteMap.get(t.key)
                 return (
                   <tr key={t.key} className="hover:bg-blue-50/40">
                     <td
@@ -2057,8 +2196,28 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                       )}
                     </td>
                     <td
+                      className="sticky left-[46px] z-10 bg-white px-1 py-1.5 text-center border-r border-slate-200"
+                      title={
+                        porteInfo
+                          ? `Porte ${porteInfo.porte} • ${porteInfo.sharePct.toFixed(1).replace('.', ',')}% do volume total (${t.dPed.toLocaleString('pt-BR')} ped.) • média ~${Math.round(porteInfo.avgPerDay).toLocaleString('pt-BR')} ped./dia`
+                          : ''
+                      }
+                    >
+                      {porteInfo ? (
+                        <span
+                          className={`inline-flex items-center justify-center min-w-[28px] px-1.5 py-0.5 rounded-md text-[10px] font-black tracking-wide ${getPorteBadgeTone(
+                            porteInfo.porte
+                          )}`}
+                        >
+                          {porteInfo.porte}
+                        </span>
+                      ) : (
+                        <span className="text-slate-300">-</span>
+                      )}
+                    </td>
+                    <td
                       onClick={() => toggleArr(setSelectedTransps, t.key)}
-                      className="sticky left-[46px] z-10 px-2.5 py-1.5 font-bold whitespace-nowrap truncate border-r border-slate-200 cursor-pointer hover:text-blue-700 bg-white text-slate-800"
+                      className="sticky left-[94px] z-10 px-2.5 py-1.5 font-bold whitespace-nowrap truncate border-r border-slate-200 cursor-pointer hover:text-blue-700 bg-white text-slate-800"
                       title={`${t.key} (${t.dPed.toLocaleString('pt-BR')} pedidos)`}
                     >
                       <span className="truncate">{t.key}</span>
@@ -2206,7 +2365,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
             <tfoot className="sticky bottom-0 z-20 bg-[#0b2545] text-white font-black border-t-2 border-blue-400/50 shadow-[0_-2px_8px_rgba(11,37,69,0.22)]">
               <tr>
                 <td
-                  colSpan={2}
+                  colSpan={3}
                   className="sticky left-0 z-30 bg-[#0b2545] px-3 py-2.5 text-xs font-black uppercase tracking-wide whitespace-nowrap border-r border-white/15"
                 >
                   Total Geral
