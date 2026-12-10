@@ -15,12 +15,8 @@ import {
   Clock,
   Maximize2,
   Minimize2,
-  Copy,
-  Check,
-  Target,
-  TrendingDown,
   MapPin,
-  Zap,
+  Search,
   ChevronDown,
 } from 'lucide-react'
 import type { NsBaseManifest } from '../lib/nsBaseService'
@@ -252,9 +248,13 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
   const [focusDaily, setFocusDaily] = useState(false)
   const [selectedDailyDates, setSelectedDailyDates] = useState<string[]>([])
   const [dailyMetaFilter, setDailyMetaFilter] = useState<'all' | 'dentro' | 'fora'>('all')
-  const [diagCarrierFocus, setDiagCarrierFocus] = useState<string>('')
-  const [onlyDecisive96, setOnlyDecisive96] = useState(false)
-  const [copiedExec, setCopiedExec] = useState(false)
+
+  // Controles do Painel por Cidade Cliente (Diarizado / Acumulado)
+  const [cityViewMode, setCityViewMode] = useState<'diarizado' | 'acumulado'>('diarizado')
+  const [citySortKey, setCitySortKey] = useState<string>('ped')
+  const [citySortDir, setCitySortDir] = useState<'asc' | 'desc'>('desc')
+  const [cityMetaFilter, setCityMetaFilter] = useState<'all' | 'dentro' | 'fora'>('all')
+  const [citySearch, setCitySearch] = useState<string>('')
 
   // Mapa rápido de colunas
   const colIdx = useMemo(() => {
@@ -281,7 +281,6 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
   const iDtFinal = colIdx['data finalização'] ?? colIdx['data finalizacao'] ?? -1
   const iDtPrev = colIdx['data entrega prevista cliente'] ?? -1
   const iCidadeCli = colIdx['cidade cliente'] ?? -1
-  const iUltimoEvento = colIdx['ultimo_evento'] ?? -1
 
   // Opções únicas para os filtros
   const filterOptions = useMemo(() => {
@@ -355,14 +354,16 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
   const analytics = useMemo(() => {
     const total = createAgg('Total geral')
     const byTransp = new Map<string, AggStats>()
+    const byCity = new Map<string, AggStats>()
     const byModal = new Map<string, AggStats>()
     const bySemana = new Map<string, AggStats>()
     const byFaixa = new Map<string, AggStats>()
     const byOfensor = new Map<string, number>()
 
-    // Diarizado: transportador -> isoDate -> { dentro, ped, atrasoCd, atrasoTransp }
+    // Diarizado: transportador / cidade -> isoDate -> { dentro, ped, atrasoCd, atrasoTransp }
     const dailyDatesMap = new Map<string, string>() // iso -> label dd/mm
     const dailyByTransp = new Map<string, Map<string, { dentro: number; ped: number; atrasoCd: number; atrasoTransp: number }>>()
+    const dailyByCity = new Map<string, Map<string, { dentro: number; ped: number; atrasoCd: number; atrasoTransp: number }>>()
     const dailyTotals = new Map<string, { dentro: number; ped: number; atrasoCd: number; atrasoTransp: number }>()
 
     const addTo = (
@@ -413,6 +414,15 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         byTransp.set(tKey, tAgg)
       }
       addTo(tAgg, isDentro, isFora, isAtrasoCd, isAtrasoTransp, prazoVal)
+
+      // 1b. Cidade Cliente
+      const cKey = (iCidadeCli >= 0 && (r[iCidadeCli] || '').trim()) || 'SEM CIDADE'
+      let cAgg = byCity.get(cKey)
+      if (!cAgg) {
+        cAgg = createAgg(cKey)
+        byCity.set(cKey, cAgg)
+      }
+      addTo(cAgg, isDentro, isFora, isAtrasoCd, isAtrasoTransp, prazoVal)
 
       // 2. Modal Transp
       const mKey = (iModalTransp >= 0 && r[iModalTransp]) || 'OUTROS'
@@ -469,6 +479,21 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         if (isAtrasoCd) cell.atrasoCd += 1
         if (isAtrasoTransp) cell.atrasoTransp += 1
 
+        let cdMap = dailyByCity.get(cKey)
+        if (!cdMap) {
+          cdMap = new Map()
+          dailyByCity.set(cKey, cdMap)
+        }
+        let cCell = cdMap.get(dtInfo.iso)
+        if (!cCell) {
+          cCell = { dentro: 0, ped: 0, atrasoCd: 0, atrasoTransp: 0 }
+          cdMap.set(dtInfo.iso, cCell)
+        }
+        cCell.ped += 1
+        if (isDentro) cCell.dentro += 1
+        if (isAtrasoCd) cCell.atrasoCd += 1
+        if (isAtrasoTransp) cCell.atrasoTransp += 1
+
         let totCell = dailyTotals.get(dtInfo.iso)
         if (!totCell) {
           totCell = { dentro: 0, ped: 0, atrasoCd: 0, atrasoTransp: 0 }
@@ -519,6 +544,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     return {
       total,
       transpList: Array.from(byTransp.values()),
+      cityList: Array.from(byCity.values()),
       modalList,
       modalHeroList,
       semanaList,
@@ -526,6 +552,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       ofensorList,
       dailyDates,
       dailyByTransp,
+      dailyByCity,
       dailyTotals,
       sparklinePoints,
     }
@@ -540,6 +567,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     iAtrasoTransp,
     iPrazo,
     iTranspGrupo,
+    iCidadeCli,
     iModalTransp,
     iSemana,
     iFaixa,
@@ -678,248 +706,103 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     setSelectedDailyDates(prev => (prev.includes(iso) ? prev.filter(x => x !== iso) : [...prev, iso]))
   }
 
-  // Diagnóstico Executivo dos Transportadores Fora da Meta (< 96%) no período/dias selecionados
-  const offTargetDiagnosis = useMemo(() => {
-    const offCarriers = dailyTranspRows.filter(t => pctNum(t.dDentro, t.dPed) < 96)
-    const offMap = new Map<
-      string,
-      {
-        key: string
-        dentro: number
-        ped: number
-        fora: number
-        nsPct: number
-        gapPp: number
-        pedidosParaMeta: number
-        impactoGeralPp: number
-        ofensores: Map<string, number>
-        cidades: Map<string, number>
-        eventos: Map<string, number>
-      }
-    >()
-
-    const grandPed = dailyGrandTotal.ped || 1
-    for (const t of offCarriers) {
-      const fora = Math.max(0, t.dPed - t.dDentro)
-      const nsPct = pctNum(t.dDentro, t.dPed)
-      const pedidosParaMeta = Math.max(0, Math.ceil(0.96 * t.dPed) - t.dDentro)
-      offMap.set(t.key, {
-        key: t.key,
-        dentro: t.dDentro,
-        ped: t.dPed,
-        fora,
-        nsPct,
-        gapPp: Math.max(0, 96 - nsPct),
-        pedidosParaMeta,
-        impactoGeralPp: (fora / grandPed) * 100,
-        ofensores: new Map(),
-        cidades: new Map(),
-        eventos: new Map(),
-      })
-    }
-
-    const useDateSubset = selectedDailyDates.length > 0 && visibleDailyDates.length < analytics.dailyDates.length
-    const allowedDates = new Set(visibleDailyDates.map(d => d.iso))
-    const globalOfensores = new Map<string, number>()
-    let totalForaOff = 0
-
-    for (let i = 0; i < filteredRows.length; i++) {
-      const r = filteredRows[i]
-      const tKey = (iTranspGrupo >= 0 && r[iTranspGrupo]) || 'SEM TRANSPORTADOR'
-      const entry = offMap.get(tKey)
-      if (!entry) continue
-
-      // Respeita a seleção de dias do Diarizado
-      const rawDt =
-        dailyDateSource === 'finalizacao'
-          ? iDtFinal >= 0
-            ? r[iDtFinal]
-            : ''
-          : iDtPrev >= 0
-          ? r[iDtPrev]
-          : ''
-      const dtInfo = parseBrDateToIso(rawDt)
-      if (!dtInfo) continue
-      if (useDateSubset && !allowedDates.has(dtInfo.iso)) continue
-
-      const stCli = (iStatusCli >= 0 ? r[iStatusCli] : '').toUpperCase()
-      const qD = (iQtdDentro >= 0 ? r[iQtdDentro] : '').toUpperCase()
-      const nsVal = iNs >= 0 ? r[iNs] : ''
-      const isDentro = qD === 'DENTRO' || stCli.includes('DENTRO') || nsVal === '1'
-      if (isDentro) continue
-
-      totalForaOff += 1
-      const ofensor = (iOfensor >= 0 ? r[iOfensor] : '').trim() || 'SEM OFENSOR INFORMADO'
-      entry.ofensores.set(ofensor, (entry.ofensores.get(ofensor) || 0) + 1)
-      if (!diagCarrierFocus || diagCarrierFocus === tKey) {
-        globalOfensores.set(ofensor, (globalOfensores.get(ofensor) || 0) + 1)
-      }
-
-      const cid = (iCidadeCli >= 0 ? r[iCidadeCli] : '').trim()
-      if (cid) entry.cidades.set(cid, (entry.cidades.get(cid) || 0) + 1)
-
-      const ev = (iUltimoEvento >= 0 ? r[iUltimoEvento] : '').trim()
-      if (ev) entry.eventos.set(ev, (entry.eventos.get(ev) || 0) + 1)
-    }
-
-    const carriers = Array.from(offMap.values())
+  // Totais por Cidade Cliente considerando os dias selecionados (Diarizado / Acumulado)
+  const dailyCityRows = useMemo(() => {
+    const useSubset = selectedDailyDates.length > 0 && visibleDailyDates.length < analytics.dailyDates.length
+    const enriched = analytics.cityList
       .map(c => {
-        const ofensoresList = Array.from(c.ofensores.entries())
-          .map(([name, count]) => ({
-            name,
-            count,
-            sharePct: c.fora > 0 ? (count / c.fora) * 100 : 0,
-            impactoTranspPp: c.ped > 0 ? (count / c.ped) * 100 : 0,
-          }))
-          .sort((a, b) => b.count - a.count)
-
-        const topCidades = Array.from(c.cidades.entries())
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, 3)
-
-        const topEventos = Array.from(c.eventos.entries())
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, 2)
-
-        return {
-          ...c,
-          ofensoresList,
-          topCidades,
-          topEventos,
+        if (!useSubset) {
+          return { ...c, dDentro: c.dentro, dPed: c.ped, dAtrasoCd: c.atrasoCd, dAtrasoTransp: c.atrasoTransp }
         }
+        const cdMap = analytics.dailyByCity.get(c.key)
+        let dDentro = 0
+        let dPed = 0
+        let dAtrasoCd = 0
+        let dAtrasoTransp = 0
+        for (const d of visibleDailyDates) {
+          const cell = cdMap?.get(d.iso)
+          if (cell) {
+            dDentro += cell.dentro
+            dPed += cell.ped
+            dAtrasoCd += cell.atrasoCd
+            dAtrasoTransp += cell.atrasoTransp
+          }
+        }
+        return { ...c, dDentro, dPed, dAtrasoCd, dAtrasoTransp }
       })
-      .sort((a, b) => b.fora - a.fora || a.nsPct - b.nsPct)
+      .filter(c => c.dPed > 0)
 
-    const nsGeral = pctNum(dailyGrandTotal.dentro, dailyGrandTotal.ped)
-    const gapGeralPp = Math.max(0, 96 - nsGeral)
-    const pedidosGeralParaMeta = Math.max(0, Math.ceil(0.96 * dailyGrandTotal.ped) - dailyGrandTotal.dentro)
-
-    // Pareto da Meta 96%: menor conjunto de transportadores (maior impacto) cujos atrasos zerados levam o NS Geral >= 96%
-    const decisiveKeys = new Set<string>()
-    const nsAfterCarrierMap = new Map<string, number>()
-    let cumFora = 0
-    if (pedidosGeralParaMeta > 0) {
-      for (const c of carriers) {
-        if (cumFora >= pedidosGeralParaMeta) break
-        decisiveKeys.add(c.key)
-        cumFora += c.fora
-        nsAfterCarrierMap.set(c.key, pctNum(dailyGrandTotal.dentro + cumFora, dailyGrandTotal.ped))
+    const dir = citySortDir === 'asc' ? 1 : -1
+    return enriched.sort((a, b) => {
+      if (citySortKey === 'ped') return (a.dPed - b.dPed) * dir
+      if (citySortKey === 'dentro') return (a.dDentro - b.dDentro) * dir
+      if (citySortKey === 'key') return a.key.localeCompare(b.key, 'pt-BR') * dir
+      if (citySortKey === 'total_ns') {
+        const cmp = (pctNum(a.dDentro, a.dPed) - pctNum(b.dDentro, b.dPed)) * dir
+        return cmp !== 0 ? cmp : b.dPed - a.dPed
       }
-    }
-    const simulatedNsPct = pctNum(dailyGrandTotal.dentro + cumFora, dailyGrandTotal.ped)
-
-    // Recalcula composição de ofensores conforme o modo (Todos, Foco em 1 transp. ou Simular Meta 96%)
-    const scopedOfensoresMap = new Map<string, number>()
-    let scopedTotalFora = 0
-    let scopedDenomPed = grandPed
-
-    if (diagCarrierFocus) {
-      const targetC = carriers.find(c => c.key === diagCarrierFocus)
-      if (targetC) {
-        scopedTotalFora = targetC.fora
-        scopedDenomPed = targetC.ped || 1
-        targetC.ofensoresList.forEach(o => scopedOfensoresMap.set(o.name, o.count))
+      if (citySortKey === 'impacto') {
+        const foraA = Math.max(0, a.dPed - a.dDentro)
+        const foraB = Math.max(0, b.dPed - b.dDentro)
+        if (foraA !== foraB) return (foraA - foraB) * dir
+        return b.dPed - a.dPed
       }
-    } else if (onlyDecisive96 && decisiveKeys.size > 0) {
-      scopedDenomPed = grandPed
-      for (const c of carriers) {
-        if (!decisiveKeys.has(c.key)) continue
-        scopedTotalFora += c.fora
-        c.ofensoresList.forEach(o => {
-          scopedOfensoresMap.set(o.name, (scopedOfensoresMap.get(o.name) || 0) + o.count)
-        })
+      if (citySortKey === 'imp_cd') {
+        if (a.dAtrasoCd !== b.dAtrasoCd) return (a.dAtrasoCd - b.dAtrasoCd) * dir
+        return b.dPed - a.dPed
       }
-    } else {
-      scopedTotalFora = totalForaOff
-      scopedDenomPed = grandPed
-      globalOfensores.forEach((cnt, name) => scopedOfensoresMap.set(name, cnt))
+      if (citySortKey === 'imp_transp') {
+        if (a.dAtrasoTransp !== b.dAtrasoTransp) return (a.dAtrasoTransp - b.dAtrasoTransp) * dir
+        return b.dPed - a.dPed
+      }
+      const cellA = analytics.dailyByCity.get(a.key)?.get(citySortKey)
+      const cellB = analytics.dailyByCity.get(b.key)?.get(citySortKey)
+      const hasA = !!(cellA && cellA.ped > 0)
+      const hasB = !!(cellB && cellB.ped > 0)
+      if (!hasA && !hasB) return b.dPed - a.dPed
+      if (!hasA) return 1
+      if (!hasB) return -1
+      const pA = pctNum(cellA!.dentro, cellA!.ped)
+      const pB = pctNum(cellB!.dentro, cellB!.ped)
+      if (pA !== pB) return (pA - pB) * dir
+      return cellB!.ped - cellA!.ped
+    })
+  }, [analytics.cityList, analytics.dailyByCity, analytics.dailyDates.length, visibleDailyDates, selectedDailyDates.length, citySortKey, citySortDir])
+
+  const cityMetaCounts = useMemo(() => {
+    let dentro = 0
+    let fora = 0
+    for (const c of dailyCityRows) {
+      if (pctNum(c.dDentro, c.dPed) >= 96) dentro++
+      else fora++
     }
+    return { dentro, fora }
+  }, [dailyCityRows])
 
-    const ofensoresResumo = Array.from(scopedOfensoresMap.entries())
-      .map(([name, count]) => ({
-        name,
-        count,
-        sharePct: scopedTotalFora > 0 ? (count / scopedTotalFora) * 100 : 0,
-        impactoPp: (count / scopedDenomPed) * 100,
-      }))
-      .sort((a, b) => b.count - a.count)
-
-    return {
-      totalCarriers: dailyTranspRows.length,
-      offCarriersCount: carriers.length,
-      totalForaOff,
-      nsGeral,
-      gapGeralPp,
-      pedidosGeralParaMeta,
-      ofensoresResumo,
-      carriers,
-      decisiveKeys,
-      decisiveCount: decisiveKeys.size,
-      decisiveForaSum: cumFora,
-      simulatedNsPct,
-      nsAfterCarrierMap,
-    }
-  }, [
-    dailyTranspRows,
-    dailyGrandTotal,
-    filteredRows,
-    visibleDailyDates,
-    selectedDailyDates.length,
-    analytics.dailyDates.length,
-    dailyDateSource,
-    diagCarrierFocus,
-    onlyDecisive96,
-    iTranspGrupo,
-    iDtFinal,
-    iDtPrev,
-    iStatusCli,
-    iQtdDentro,
-    iNs,
-    iOfensor,
-    iCidadeCli,
-    iUltimoEvento,
-  ])
-
-  const handleCopyExecutiveSummary = () => {
-    const diasTxt =
-      selectedDailyDates.length > 0
-        ? visibleDailyDates.map(d => d.label).join(', ')
-        : `Todos os dias (${visibleDailyDates.length})`
-    const baseTxt = dailyDateSource === 'finalizacao' ? 'Data Finalização' : 'Data Prevista Cliente'
-    const visibleCarriers = offTargetDiagnosis.carriers.filter(c => {
-      if (diagCarrierFocus) return c.key === diagCarrierFocus
-      if (onlyDecisive96 && offTargetDiagnosis.decisiveCount > 0) return offTargetDiagnosis.decisiveKeys.has(c.key)
+  const visibleDailyCityRows = useMemo(() => {
+    const q = citySearch.trim().toUpperCase()
+    return dailyCityRows.filter(c => {
+      if (cityMetaFilter !== 'all') {
+        const p = pctNum(c.dDentro, c.dPed)
+        if (cityMetaFilter === 'dentro' && p < 96) return false
+        if (cityMetaFilter === 'fora' && p >= 96) return false
+      }
+      if (q && !c.key.toUpperCase().includes(q)) return false
       return true
     })
+  }, [dailyCityRows, cityMetaFilter, citySearch])
 
-    const lines: string[] = [
-      `📊 *DIAGNÓSTICO EXECUTIVO NS CLIENTE — CD 994*`,
-      `• Período (${baseTxt}): ${diasTxt}`,
-      `• %NS Geral: ${offTargetDiagnosis.nsGeral.toFixed(2).replace('.', ',')}% (${dailyGrandTotal.dentro}/${dailyGrandTotal.ped}) | Meta: 96,00%`,
-      offTargetDiagnosis.gapGeralPp > 0
-        ? `• Gap para Meta: -${offTargetDiagnosis.gapGeralPp.toFixed(2).replace('.', ',')} p.p. (faltaram ${offTargetDiagnosis.pedidosGeralParaMeta} entregas no prazo)`
-        : `• Meta 96,00% ATINGIDA no consolidado`,
-      onlyDecisive96 && offTargetDiagnosis.decisiveCount > 0
-        ? `• Simulação Meta 96%: sem os atrasos dos ${offTargetDiagnosis.decisiveCount} transportadores decisivos (${offTargetDiagnosis.decisiveForaSum} ped.), o NS Geral sobe para ${offTargetDiagnosis.simulatedNsPct.toFixed(2).replace('.', ',')}%`
-        : `• Transportadores fora da meta (<96%): ${offTargetDiagnosis.offCarriersCount} de ${offTargetDiagnosis.totalCarriers} (${offTargetDiagnosis.totalForaOff} ped. fora)`,
-      ``,
-      `*Principais Ofensores${onlyDecisive96 ? ' (Top Decisivos Meta 96%)' : ' (Fora da Meta)'}:*`,
-      ...offTargetDiagnosis.ofensoresResumo.map(
-        o => `  - ${o.name}: ${o.count} ped. (${o.sharePct.toFixed(1).replace('.', ',')}% dos desvios | -${o.impactoPp.toFixed(2).replace('.', ',')} p.p. no NS)`
-      ),
-      ``,
-      `*Detalhamento por Transportador${onlyDecisive96 ? ' (Decisivos p/ bater 96%)' : ' (< 96%)'}:*`,
-      ...visibleCarriers.map(c => {
-        const topOf = c.ofensoresList[0]
-        const topCid = c.topCidades.map(([n, q]) => `${n} (${q})`).join(', ')
-        const simAfter = offTargetDiagnosis.nsAfterCarrierMap.get(c.key)
-        return `  • ${c.key}: ${c.nsPct.toFixed(2).replace('.', ',')}% (${c.dentro}/${c.ped} | -${c.gapPp.toFixed(2).replace('.', ',')} p.p. da meta, faltaram ${c.pedidosParaMeta} ped.)${onlyDecisive96 && simAfter ? ` [NS acum.: ${simAfter.toFixed(2).replace('.', ',')}%]` : ''} — Causa principal: ${topOf ? `${topOf.name} (${topOf.sharePct.toFixed(0)}%)` : '-'}${topCid ? ` | Cidades: ${topCid}` : ''}`
-      }),
-    ]
-    navigator.clipboard?.writeText(lines.join('\n')).then(() => {
-      setCopiedExec(true)
-      setTimeout(() => setCopiedExec(false), 2200)
-    })
+  const handleCitySort = (key: string) => {
+    if (citySortKey === key) setCitySortDir(d => (d === 'asc' ? 'desc' : 'asc'))
+    else {
+      setCitySortKey(key)
+      setCitySortDir(key === 'key' ? 'asc' : 'desc')
+    }
+  }
+
+  const renderCitySortIcon = (key: string) => {
+    if (citySortKey !== key) return <ArrowUpDown size={10} className="opacity-40" />
+    return citySortDir === 'asc' ? <ArrowUp size={11} className="text-cyan-300" /> : <ArrowDown size={11} className="text-cyan-300" />
   }
 
   const handleDailySort = (key: string) => {
@@ -1054,7 +937,43 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     dailySheet.push(totRow)
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dailySheet), 'Diarizado Transportador')
 
-    // Aba 5: Ofensores
+    // Aba 5: Por Cidade Cliente
+    const citySheet = visibleDailyCityRows.map(c => {
+      const rowObj: Record<string, any> = { 'Cidade Cliente': c.key }
+      if (cityViewMode === 'diarizado') {
+        const cdMap = analytics.dailyByCity.get(c.key)
+        for (const d of visibleDailyDates) {
+          const cell = cdMap?.get(d.iso)
+          rowObj[d.label] = cell && cell.ped > 0 ? fmtPct(cell.dentro, cell.ped) : '-'
+        }
+      }
+      rowObj['Total %NS'] = fmtPct(c.dDentro, c.dPed)
+      rowObj['% Imp. CD'] = fmtPct(c.dAtrasoCd, dailyGrandTotal.ped)
+      rowObj['% Imp. Transp.'] = fmtPct(c.dAtrasoTransp, dailyGrandTotal.ped)
+      rowObj['% Impacto'] = fmtPct(Math.max(0, c.dPed - c.dDentro), dailyGrandTotal.ped)
+      rowObj['Qtd Dentro'] = c.dDentro
+      rowObj['Qtd Fora'] = Math.max(0, c.dPed - c.dDentro)
+      rowObj['TT Geral'] = c.dPed
+      return rowObj
+    })
+    const cityTotRow: Record<string, any> = { 'Cidade Cliente': 'Total Geral' }
+    if (cityViewMode === 'diarizado') {
+      for (const d of visibleDailyDates) {
+        const cell = analytics.dailyTotals.get(d.iso)
+        cityTotRow[d.label] = cell && cell.ped > 0 ? fmtPct(cell.dentro, cell.ped) : '-'
+      }
+    }
+    cityTotRow['Total %NS'] = fmtPct(dailyGrandTotal.dentro, dailyGrandTotal.ped)
+    cityTotRow['% Imp. CD'] = fmtPct(dailyGrandTotal.atrasoCd, dailyGrandTotal.ped)
+    cityTotRow['% Imp. Transp.'] = fmtPct(dailyGrandTotal.atrasoTransp, dailyGrandTotal.ped)
+    cityTotRow['% Impacto'] = fmtPct(Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro), dailyGrandTotal.ped)
+    cityTotRow['Qtd Dentro'] = dailyGrandTotal.dentro
+    cityTotRow['Qtd Fora'] = Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro)
+    cityTotRow['TT Geral'] = dailyGrandTotal.ped
+    citySheet.push(cityTotRow)
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(citySheet), 'Por Cidade Cliente')
+
+    // Aba 6: Ofensores
     XLSX.utils.book_append_sheet(
       wb,
       XLSX.utils.json_to_sheet(analytics.ofensorList.map(o => ({ 'Ofensor NS': o.name, Quantidade: o.count }))),
@@ -1853,24 +1772,14 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
               {visibleDailyTranspRows.map(t => {
                 const tdMap = analytics.dailyByTransp.get(t.key)
                 const totP = pctNum(t.dDentro, t.dPed)
-                const isDecisive = onlyDecisive96 && offTargetDiagnosis.decisiveKeys.has(t.key)
                 return (
-                  <tr key={t.key} className={isDecisive ? 'bg-amber-50/70 hover:bg-amber-100/70' : 'hover:bg-blue-50/40'}>
+                  <tr key={t.key} className="hover:bg-blue-50/40">
                     <td
                       onClick={() => toggleArr(setSelectedTransps, t.key)}
-                      className={`sticky left-0 z-10 px-2.5 py-1.5 font-bold whitespace-nowrap truncate border-r border-slate-200 cursor-pointer hover:text-blue-700 ${
-                        isDecisive ? 'bg-amber-50 text-amber-950' : 'bg-white text-slate-800'
-                      }`}
+                      className="sticky left-0 z-10 px-2.5 py-1.5 font-bold whitespace-nowrap truncate border-r border-slate-200 cursor-pointer hover:text-blue-700 bg-white text-slate-800"
                       title={`${t.key} (${t.dPed.toLocaleString('pt-BR')} pedidos)`}
                     >
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="truncate">{t.key}</span>
-                        {isDecisive && (
-                          <span className="px-1 py-0.2 rounded bg-amber-500 text-white text-[8.5px] font-black shrink-0">
-                            96%
-                          </span>
-                        )}
-                      </span>
+                      <span className="truncate">{t.key}</span>
                     </td>
                     {visibleDailyDates.map(d => {
                       const cell = tdMap?.get(d.iso)
@@ -2095,345 +2004,431 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         </div>
       </div>
 
-      {/* CARD EXECUTIVO LATERAL: CAUSAS, OFENSORES E IMPACTOS DOS TRANSPORTADORES FORA DA META (< 96%) */}
+      {/* PAINEL LATERAL: POR CIDADE CLIENTE (DIARIZADO / ACUMULADO) */}
       <div className="flex-1 min-w-[340px] bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
-        {/* Cabeçalho Executivo */}
-        <div className="bg-gradient-to-r from-[#081e4b] via-[#0d2763] to-[#143775] px-4 py-3 text-white flex items-center justify-between gap-2 flex-wrap">
+        {/* Cabeçalho do Painel por Cidade Cliente */}
+        <div className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2 flex-wrap bg-slate-50/70">
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <Target size={15} className="text-rose-400" />
-              <h3 className="text-xs font-black uppercase tracking-wide">
-                Diagnóstico Executivo — Causas &amp; Impactos Fora da Meta (&lt; 96%)
+              <MapPin size={15} className="text-blue-700" />
+              <h3 className="text-xs font-black text-slate-900 uppercase tracking-wide">
+                {cityViewMode === 'diarizado'
+                  ? `Diarizado por Cidade Cliente (${visibleDailyDates.length}/${analytics.dailyDates.length} dias • ${visibleDailyCityRows.length} cidades)`
+                  : `Acumulado por Cidade Cliente (${visibleDailyDates.length}/${analytics.dailyDates.length} dias • ${visibleDailyCityRows.length} cidades)`}
               </h3>
             </div>
-            <p className="text-[10.5px] text-blue-100/80 mt-0.5">
-              {selectedDailyDates.length > 0
-                ? `Dias selecionados: ${visibleDailyDates.map(d => d.label).join(', ')}`
-                : `Consolidado dos ${visibleDailyDates.length} dias (${dailyDateSource === 'finalizacao' ? 'Data Finalização' : 'Data Prevista'})`}
+            <p className="text-[10.5px] text-slate-500 mt-0.5">
+              Meta: <span className="font-bold text-emerald-700">≥ 96,00% Verde</span> •{' '}
+              <span className="font-bold text-rose-700">≤ 95,99% Vermelho</span>
             </p>
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {offTargetDiagnosis.decisiveCount > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setOnlyDecisive96(v => !v)
-                  setDiagCarrierFocus('')
-                }}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-black inline-flex items-center gap-1.5 cursor-pointer border transition-all ${
-                  onlyDecisive96
-                    ? 'bg-emerald-500 text-white border-emerald-400 shadow-sm'
-                    : 'bg-amber-400/20 hover:bg-amber-400/30 text-amber-200 border-amber-300/40'
-                }`}
-                title="Mostra somente os transportadores que, sem os atrasos, já fariam o %NS Geral bater 96%"
-              >
-                <Zap size={12} />
-                {onlyDecisive96
-                  ? `Decisivos p/ 96% (${offTargetDiagnosis.decisiveCount})`
-                  : `Simular Meta 96% (${offTargetDiagnosis.decisiveCount} transp.)`}
-              </button>
-            )}
-            {diagCarrierFocus && (
-              <button
-                type="button"
-                onClick={() => setDiagCarrierFocus('')}
-                className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[10.5px] font-bold inline-flex items-center gap-1 cursor-pointer"
-              >
-                <X size={11} /> Ver Todos
-              </button>
-            )}
+          <div className="flex items-center gap-1 bg-slate-200/70 p-0.5 rounded-lg">
             <button
               type="button"
-              onClick={handleCopyExecutiveSummary}
-              className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 border border-white/20 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              onClick={() => setCityViewMode('diarizado')}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                cityViewMode === 'diarizado'
+                  ? 'bg-[#0000cc] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
             >
-              {copiedExec ? <Check size={12} className="text-emerald-300" /> : <Copy size={12} />}
-              {copiedExec ? 'Copiado!' : 'Copiar Resumo'}
+              Diarizado
+            </button>
+            <button
+              type="button"
+              onClick={() => setCityViewMode('acumulado')}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                cityViewMode === 'acumulado'
+                  ? 'bg-[#0000cc] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Acumulado
             </button>
           </div>
         </div>
 
-        {/* Corpo do Diagnóstico Executivo */}
-        <div className="p-4 space-y-4 flex-1 flex flex-col">
-          {offTargetDiagnosis.offCarriersCount === 0 ? (
-            <div className="flex-1 flex flex-col items-center justify-center text-center py-12 space-y-2">
-              <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center">
-                <Check size={24} />
-              </div>
-              <div className="text-sm font-black text-emerald-800">100% dos transportadores dentro da meta (≥ 96%)!</div>
-              <p className="text-xs text-slate-500 max-w-sm">
-                Nenhum transportador ficou abaixo de 96,00% no período e filtros selecionados.
-              </p>
-            </div>
-          ) : (
-            <>
-              {/* BANNER DE SIMULAÇÃO META 96% QUANDO ATIVADO */}
-              {onlyDecisive96 && offTargetDiagnosis.decisiveCount > 0 && (
-                <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap">
-                  <div className="text-xs text-emerald-950 font-medium leading-relaxed">
-                    <span className="inline-flex items-center gap-1 font-black text-emerald-800 uppercase mr-1.5">
-                      <Zap size={12} className="text-emerald-600" /> Simulação Meta 96%:
-                    </span>
-                    Sem os atrasos destes <strong>{offTargetDiagnosis.decisiveCount} transportadores</strong> (
-                    <strong>{offTargetDiagnosis.decisiveForaSum.toLocaleString('pt-BR')}</strong> ped. fora), o %NS Geral sobe de{' '}
-                    <strong className="text-rose-700">{offTargetDiagnosis.nsGeral.toFixed(2).replace('.', ',')}%</strong> para{' '}
-                    <strong className="text-emerald-700">{offTargetDiagnosis.simulatedNsPct.toFixed(2).replace('.', ',')}%</strong>{' '}
-                    (Meta ≥ 96,00% atingida).
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setOnlyDecisive96(false)}
-                    className="text-[11px] font-bold text-emerald-800 hover:underline cursor-pointer shrink-0"
-                  >
-                    Ver todos ({offTargetDiagnosis.offCarriersCount})
-                  </button>
-                </div>
-              )}
+        {/* Barra de Busca e Filtro Meta das Cidades */}
+        <div className="px-4 py-2 border-b border-slate-100 bg-white flex items-center justify-between gap-2 flex-wrap">
+          <div className="relative flex-1 min-w-[160px] max-w-[260px]">
+            <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={citySearch}
+              onChange={e => setCitySearch(e.target.value)}
+              placeholder="Buscar cidade cliente..."
+              className="w-full pl-7 pr-6 py-1 text-[11px] rounded-lg border border-slate-200 bg-slate-50/70 text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-blue-400 focus:bg-white"
+            />
+            {citySearch && (
+              <button
+                type="button"
+                onClick={() => setCitySearch('')}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X size={11} />
+              </button>
+            )}
+          </div>
 
-              {/* BLOCO 1: 4 INDICADORES EXECUTIVOS DE IMPACTO */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-                <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-2.5">
-                  <div className="text-[9.5px] font-extrabold text-rose-700 uppercase">Transp. Fora (&lt; 96%)</div>
-                  <div className="text-lg font-black text-rose-800 mt-0.5">
-                    {offTargetDiagnosis.offCarriersCount}
-                    <span className="text-xs font-bold text-rose-500"> / {offTargetDiagnosis.totalCarriers}</span>
-                  </div>
-                  <div className="text-[10px] text-rose-600 font-medium">
-                    {offTargetDiagnosis.totalForaOff.toLocaleString('pt-BR')} ped. fora do prazo
-                  </div>
-                </div>
+          <div className="flex items-center gap-1 flex-wrap">
+            <span className="text-[10px] font-extrabold text-slate-400 uppercase mr-0.5">Meta:</span>
+            <button
+              type="button"
+              onClick={() => setCityMetaFilter('all')}
+              className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold border transition-all cursor-pointer ${
+                cityMetaFilter === 'all'
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              Todos ({dailyCityRows.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setCityMetaFilter(prev => (prev === 'dentro' ? 'all' : 'dentro'))}
+              className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold border transition-all cursor-pointer ${
+                cityMetaFilter === 'dentro'
+                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+              }`}
+            >
+              Dentro ({cityMetaCounts.dentro})
+            </button>
+            <button
+              type="button"
+              onClick={() => setCityMetaFilter(prev => (prev === 'fora' ? 'all' : 'fora'))}
+              className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold border transition-all cursor-pointer ${
+                cityMetaFilter === 'fora'
+                  ? 'bg-rose-600 text-white border-rose-600'
+                  : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+              }`}
+            >
+              Fora ({cityMetaCounts.fora})
+            </button>
+          </div>
+        </div>
 
-                <button
-                  type="button"
-                  onClick={() => offTargetDiagnosis.decisiveCount > 0 && setOnlyDecisive96(v => !v)}
-                  title="Clique para filtrar apenas os transportadores decisivos para bater 96%"
-                  className={`text-left rounded-xl border p-2.5 transition-all cursor-pointer ${
-                    onlyDecisive96
-                      ? 'border-emerald-400 bg-emerald-50/80 ring-1 ring-emerald-300'
-                      : 'border-slate-200 bg-slate-50/70 hover:border-blue-300'
-                  }`}
+        {/* Tabela Por Cidade Cliente */}
+        <div className={`overflow-x-auto flex-1 ${focusDaily ? 'max-h-[calc(100vh-230px)] overflow-y-auto' : 'max-h-[640px] overflow-y-auto'}`}>
+          <table className="w-full text-[11px] border-collapse">
+            <thead className="sticky top-0 z-20">
+              <tr className="bg-[#0b2545] text-white">
+                <th
+                  onClick={() => handleCitySort('key')}
+                  title="Ordenar por Cidade Cliente"
+                  className="sticky left-0 z-30 bg-[#0b2545] hover:bg-[#12335e] px-2.5 py-2 text-left font-bold whitespace-nowrap border-r border-white/15 w-[155px] max-w-[175px] cursor-pointer select-none"
                 >
-                  <div className="text-[9.5px] font-extrabold text-slate-500 uppercase">Gap p/ Meta (96%)</div>
-                  <div className={`text-lg font-black mt-0.5 ${offTargetDiagnosis.gapGeralPp > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
-                    {offTargetDiagnosis.gapGeralPp > 0
-                      ? `-${offTargetDiagnosis.gapGeralPp.toFixed(2).replace('.', ',')} p.p.`
-                      : 'Meta OK'}
-                  </div>
-                  <div className="text-[10px] text-slate-500 font-medium">
-                    {offTargetDiagnosis.pedidosGeralParaMeta > 0
-                      ? `Faltaram ${offTargetDiagnosis.pedidosGeralParaMeta.toLocaleString('pt-BR')} ped. no prazo`
-                      : `NS Geral em ${offTargetDiagnosis.nsGeral.toFixed(2).replace('.', ',')}%`}
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => offTargetDiagnosis.decisiveCount > 0 && setOnlyDecisive96(v => !v)}
-                  title="Clique para mostrar somente os transportadores que fariam bater 96%"
-                  className={`text-left rounded-xl border p-2.5 col-span-2 transition-all cursor-pointer ${
-                    onlyDecisive96
-                      ? 'border-amber-400 bg-amber-100/70 ring-1 ring-amber-300'
-                      : 'border-amber-200 bg-amber-50/60 hover:border-amber-400'
-                  }`}
-                >
-                  <div className="text-[9.5px] font-extrabold text-amber-800 uppercase flex items-center gap-1">
-                    <TrendingDown size={11} /> Principal Ofensor que Puxou Fora da Meta
-                  </div>
-                  {offTargetDiagnosis.ofensoresResumo[0] ? (
-                    <>
-                      <div className="text-sm font-black text-slate-900 mt-0.5 truncate" title={offTargetDiagnosis.ofensoresResumo[0].name}>
-                        {offTargetDiagnosis.ofensoresResumo[0].name}
-                      </div>
-                      <div className="text-[10.5px] text-amber-900 font-bold mt-0.5">
-                        {offTargetDiagnosis.ofensoresResumo[0].count.toLocaleString('pt-BR')} ped. (
-                        {offTargetDiagnosis.ofensoresResumo[0].sharePct.toFixed(1).replace('.', ',')}% dos desvios •{' '}
-                        <span className="text-rose-700">
-                          -{offTargetDiagnosis.ofensoresResumo[0].impactoPp.toFixed(2).replace('.', ',')} p.p. no NS
-                        </span>
-                        )
-                      </div>
-                    </>
-                  ) : (
-                    <div className="text-xs text-slate-500 mt-1">-</div>
-                  )}
-                </button>
-              </div>
-
-              {/* BLOCO 2: DISTRIBUIÇÃO DOS OFENSORES (% PARTICIPAÇÃO E IMPACTO EM P.P. NO NS) */}
-              <div className="rounded-xl border border-slate-200 p-3 bg-slate-50/40 space-y-2">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-[11px] font-black text-slate-800 uppercase flex items-center gap-1.5">
-                    <AlertTriangle size={12} className="text-rose-600" />
-                    Composição dos Ofensores{' '}
-                    {diagCarrierFocus
-                      ? `— ${diagCarrierFocus}`
-                      : onlyDecisive96
-                      ? `(Top ${offTargetDiagnosis.decisiveCount} Decisivos p/ 96%)`
-                      : '(Todos Fora da Meta)'}
+                  <span className="inline-flex items-center gap-1">
+                    Cidade Cliente {renderCitySortIcon('key')}
                   </span>
-                  <span className="text-[10px] text-slate-500 font-semibold">
-                    Qtd • % entre ofensores • impacto em p.p. no %NS
-                  </span>
-                </div>
-
-                <div className="space-y-1.5">
-                  {offTargetDiagnosis.ofensoresResumo.map((o, idx) => (
-                    <div key={o.name} className="flex items-center gap-2 text-[11px]">
-                      <span className="w-40 font-bold text-slate-700 truncate" title={o.name}>
-                        {o.name}
+                </th>
+                {cityViewMode === 'diarizado' &&
+                  visibleDailyDates.map(d => (
+                    <th
+                      key={d.iso}
+                      onClick={() => handleCitySort(d.iso)}
+                      title={`Ordenar pelo %NS de ${d.label}`}
+                      className="px-1.5 py-2 text-center font-bold whitespace-nowrap border-r border-white/10 cursor-pointer select-none hover:bg-[#12335e]"
+                    >
+                      <span className="inline-flex items-center justify-center gap-0.5">
+                        {d.label} {renderCitySortIcon(d.iso)}
                       </span>
-                      <div className="flex-1 h-3.5 bg-slate-200/70 rounded-full overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all ${
-                            idx === 0 ? 'bg-rose-600' : idx === 1 ? 'bg-amber-500' : 'bg-slate-500'
-                          }`}
-                          style={{ width: `${Math.max(3, o.sharePct)}%` }}
-                        />
-                      </div>
-                      <span className="w-10 text-right font-mono font-black text-slate-900">
-                        {o.count.toLocaleString('pt-BR')}
-                      </span>
-                      <span className="w-14 text-right font-mono font-bold text-slate-700">
-                        {o.sharePct.toFixed(1).replace('.', ',')}%
-                      </span>
-                      <span className="w-16 text-right font-mono font-black text-rose-700">
-                        -{o.impactoPp.toFixed(2).replace('.', ',')} p.p.
-                      </span>
-                    </div>
+                    </th>
                   ))}
-                </div>
-              </div>
-
-              {/* BLOCO 3: DETALHAMENTO EXECUTIVO POR TRANSPORTADOR FORA DA META */}
-              <div className="space-y-2 flex-1 flex flex-col min-h-0">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-black text-slate-800 uppercase">
-                    {onlyDecisive96 && offTargetDiagnosis.decisiveCount > 0
-                      ? `Transportadores Decisivos p/ Bater 96% (${offTargetDiagnosis.decisiveCount} de ${offTargetDiagnosis.offCarriersCount})`
-                      : `Detalhamento por Transportador Fora da Meta (${offTargetDiagnosis.carriers.length})`}
+                <th
+                  onClick={() => handleCitySort('total_ns')}
+                  title="Ordenar por Total %NS"
+                  className="bg-[#0000cc] hover:bg-[#0000a8] px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
+                >
+                  <span className="inline-flex items-center justify-center gap-0.5">
+                    Total %NS {renderCitySortIcon('total_ns')}
                   </span>
-                  <span className="text-[10px] text-slate-400">
-                    Ordenado pelo maior impacto negativo • clique p/ focar ofensores
+                </th>
+                <th
+                  onClick={() => handleCitySort('imp_cd')}
+                  title="Parcela do % de impacto causado por Atraso CD (Qtd Atraso CD / Total Geral de Pedidos)"
+                  className="bg-amber-700 hover:bg-amber-800 px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
+                >
+                  <span className="inline-flex items-center justify-center gap-0.5">
+                    % Imp. CD {renderCitySortIcon('imp_cd')}
                   </span>
-                </div>
-
-                <div className={`space-y-2 ${focusDaily ? '' : 'max-h-[420px] overflow-y-auto pr-1'}`}>
-                  {offTargetDiagnosis.carriers
-                    .filter(c => {
-                      if (diagCarrierFocus) return c.key === diagCarrierFocus
-                      if (onlyDecisive96 && offTargetDiagnosis.decisiveCount > 0) {
-                        return offTargetDiagnosis.decisiveKeys.has(c.key)
-                      }
-                      return true
-                    })
-                    .map(c => {
-                      const topOf = c.ofensoresList[0]
-                      const isFocused = diagCarrierFocus === c.key
-                      const simAfter = offTargetDiagnosis.nsAfterCarrierMap.get(c.key)
-                      return (
-                        <div
-                          key={c.key}
-                          onClick={() => setDiagCarrierFocus(prev => (prev === c.key ? '' : c.key))}
-                          className={`rounded-xl border p-3 transition-all cursor-pointer ${
-                            isFocused
-                              ? 'border-blue-400 bg-blue-50/40 ring-1 ring-blue-300'
-                              : onlyDecisive96
-                              ? 'border-emerald-200 hover:border-emerald-400 bg-white'
-                              : 'border-slate-200 hover:border-rose-300 bg-white'
-                          }`}
-                        >
-                          {/* Linha 1: Transportador + %NS + Gap + Impacto Geral */}
-                          <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-xs font-black text-slate-900">{c.key}</span>
-                              <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-mono text-[10.5px] font-black">
-                                {c.nsPct.toFixed(2).replace('.', ',')}% ({c.dentro}/{c.ped})
-                              </span>
-                              <span className="text-[10.5px] font-bold text-rose-600">
-                                -{c.gapPp.toFixed(2).replace('.', ',')} p.p. da meta
-                              </span>
-                            </div>
-
-                            <div className="flex items-center gap-2 text-[10.5px] flex-wrap">
-                              {onlyDecisive96 && simAfter !== undefined && (
-                                <span
-                                  className={`px-2 py-0.5 rounded font-mono font-black border ${
-                                    simAfter >= 96
-                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                                      : 'bg-sky-50 text-sky-800 border-sky-200'
-                                  }`}
-                                >
-                                  NS Acum.: {simAfter.toFixed(2).replace('.', ',')}%
-                                </span>
-                              )}
-                              <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold">
-                                Faltaram <strong>{c.pedidosParaMeta}</strong> ped. p/ 96%
-                              </span>
-                              <span className="px-2 py-0.5 rounded bg-rose-100/80 text-rose-800 font-mono font-black">
-                                Impacto Geral: -{c.impactoGeralPp.toFixed(2).replace('.', ',')} p.p.
-                              </span>
-                            </div>
-                          </div>
-
-                          {/* Linha 2: Quebra dos ofensores deste transportador */}
-                          <div className="mt-2 flex items-center gap-1.5 flex-wrap">
-                            {c.ofensoresList.map((of, oIdx) => (
-                              <span
-                                key={of.name}
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold ${
-                                  oIdx === 0
-                                    ? 'bg-rose-50 text-rose-800 border-rose-200'
-                                    : 'bg-amber-50 text-amber-800 border-amber-200'
-                                }`}
-                              >
-                                <span>{of.name}:</span>
-                                <span className="font-mono font-black">{of.count}</span>
-                                <span className="font-mono opacity-80">({of.sharePct.toFixed(1).replace('.', ',')}%)</span>
-                              </span>
-                            ))}
-                          </div>
-
-                          {/* Linha 3: Resumo Executivo + Cidades/Evento */}
-                          <div className="mt-2 pt-1.5 border-t border-slate-100 text-[10.5px] text-slate-600 leading-relaxed flex flex-col gap-1">
-                            <div>
-                              <strong className="text-slate-800">Causa Raiz:</strong>{' '}
-                              {topOf ? (
-                                <>
-                                  <strong>{topOf.name}</strong> representou{' '}
-                                  <strong className="text-rose-700">{topOf.sharePct.toFixed(1).replace('.', ',')}%</strong> dos atrasos (
-                                  {topOf.count} de {c.fora} ped. fora), puxando{' '}
-                                  <strong className="text-rose-700">-{topOf.impactoTranspPp.toFixed(2).replace('.', ',')} p.p.</strong> do NS deste transportador.
-                                </>
-                              ) : (
-                                'Sem ofensor detalhado na base.'
-                              )}
-                            </div>
-                            {(c.topCidades.length > 0 || c.topEventos.length > 0) && (
-                              <div className="flex items-center gap-3 flex-wrap text-[10px] text-slate-500">
-                                {c.topCidades.length > 0 && (
-                                  <span className="inline-flex items-center gap-1">
-                                    <MapPin size={10} className="text-slate-400" />
-                                    <strong>Cidades:</strong>{' '}
-                                    {c.topCidades.map(([nm, qt]) => `${nm} (${qt})`).join(', ')}
-                                  </span>
-                                )}
-                                {c.topEventos.length > 0 && (
-                                  <span>
-                                    <strong>Últ. Evento:</strong>{' '}
-                                    {c.topEventos.map(([ev, qt]) => `${ev} (${qt})`).join(' • ')}
-                                  </span>
+                </th>
+                <th
+                  onClick={() => handleCitySort('imp_transp')}
+                  title="Parcela do % de impacto causado por Atraso Transporte (Qtd Atraso Transp. / Total Geral de Pedidos)"
+                  className="bg-rose-900 hover:bg-rose-950 px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
+                >
+                  <span className="inline-flex items-center justify-center gap-0.5">
+                    % Imp. Transp. {renderCitySortIcon('imp_transp')}
+                  </span>
+                </th>
+                <th
+                  onClick={() => handleCitySort('impacto')}
+                  title="% de impacto negativo total causado no %NS Geral (Qtd Fora / Total Geral de Pedidos)"
+                  className="bg-[#9b0f2c] hover:bg-[#7f0b23] px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
+                >
+                  <span className="inline-flex items-center justify-center gap-0.5">
+                    % Impacto {renderCitySortIcon('impacto')}
+                  </span>
+                </th>
+                <th
+                  onClick={() => handleCitySort('dentro')}
+                  title="Quantidade de pedidos entregues dentro do prazo nos dias selecionados"
+                  className="bg-emerald-800 hover:bg-emerald-900 px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
+                >
+                  <span className="inline-flex items-center justify-center gap-0.5">
+                    Qtd Dentro {renderCitySortIcon('dentro')}
+                  </span>
+                </th>
+                <th
+                  onClick={() => handleCitySort('impacto')}
+                  title="Quantidade total de pedidos fora do prazo nos dias selecionados"
+                  className="bg-slate-800 hover:bg-slate-700 px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
+                >
+                  <span className="inline-flex items-center justify-center gap-0.5">
+                    Qtd Fora {renderCitySortIcon('impacto')}
+                  </span>
+                </th>
+                <th
+                  onClick={() => handleCitySort('ped')}
+                  title="Total geral de pedidos da cidade nos dias selecionados"
+                  className="sticky right-0 z-30 bg-[#0b2545] hover:bg-[#12335e] px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
+                >
+                  <span className="inline-flex items-center justify-center gap-0.5">
+                    TT Geral {renderCitySortIcon('ped')}
+                  </span>
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {visibleDailyCityRows.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={(cityViewMode === 'diarizado' ? visibleDailyDates.length : 0) + 8}
+                    className="py-10 text-center text-xs text-slate-400"
+                  >
+                    Nenhuma cidade encontrada para os filtros selecionados.
+                  </td>
+                </tr>
+              ) : (
+                visibleDailyCityRows.map(c => {
+                  const cdMap = analytics.dailyByCity.get(c.key)
+                  const totP = pctNum(c.dDentro, c.dPed)
+                  const dFora = Math.max(0, c.dPed - c.dDentro)
+                  const impCd = pctNum(c.dAtrasoCd, dailyGrandTotal.ped)
+                  const impTr = pctNum(c.dAtrasoTransp, dailyGrandTotal.ped)
+                  const impP = pctNum(dFora, dailyGrandTotal.ped)
+                  return (
+                    <tr key={c.key} className="hover:bg-blue-50/40">
+                      <td
+                        className="sticky left-0 z-10 bg-white px-2.5 py-1.5 font-bold text-slate-800 whitespace-nowrap truncate max-w-[175px] border-r border-slate-200"
+                        title={`${c.key} (${c.dPed.toLocaleString('pt-BR')} pedidos)`}
+                      >
+                        {c.key}
+                      </td>
+                      {cityViewMode === 'diarizado' &&
+                        visibleDailyDates.map(d => {
+                          const cell = cdMap?.get(d.iso)
+                          if (!cell || cell.ped === 0) {
+                            return (
+                              <td key={d.iso} className="px-1 py-1 text-center text-slate-300 border-r border-slate-100 font-mono">
+                                -
+                              </td>
+                            )
+                          }
+                          const p = pctNum(cell.dentro, cell.ped)
+                          return (
+                            <td
+                              key={d.iso}
+                              title={`${c.key} • ${d.label}: ${cell.dentro}/${cell.ped} (${p.toFixed(2).replace('.', ',')}%)`}
+                              className="px-1 py-1 text-center border-r border-slate-100"
+                            >
+                              <div className={`px-1 py-0.5 rounded border font-mono ${getNsCellTone(p)}`}>
+                                <div className="font-black text-[10.5px] leading-tight">
+                                  {p.toFixed(1).replace('.', ',')}%
+                                </div>
+                                {showVolOnDaily && (
+                                  <div className="text-[8.5px] opacity-75 leading-tight">
+                                    {cell.dentro}/{cell.ped}
+                                  </div>
                                 )}
                               </div>
-                            )}
+                            </td>
+                          )
+                        })}
+                      <td className="bg-slate-50 px-1.5 py-1 text-center border-l border-slate-200">
+                        <div className={`px-1 py-0.5 rounded border font-mono ${getNsCellTone(totP)}`}>
+                          <div className="font-black text-[10.5px] leading-tight">
+                            {totP.toFixed(2).replace('.', ',')}%
                           </div>
+                          {showVolOnDaily && (
+                            <div className="text-[8.5px] opacity-75 leading-tight">
+                              {c.dDentro}/{c.dPed}
+                            </div>
+                          )}
                         </div>
+                      </td>
+                      <td
+                        title={`Impacto CD: ${c.dAtrasoCd} ped. com Atraso CD de ${dailyGrandTotal.ped} totais`}
+                        className="bg-amber-50/30 px-1 py-1 text-center border-l border-slate-200"
+                      >
+                        <div
+                          className={`px-1 py-0.5 rounded border font-mono ${
+                            c.dAtrasoCd === 0
+                              ? 'bg-slate-50 text-slate-400 border-slate-200/70'
+                              : 'bg-amber-50 text-amber-800 border-amber-200'
+                          }`}
+                        >
+                          <div className="font-black text-[10px] leading-tight">
+                            {c.dAtrasoCd > 0 ? `-${impCd.toFixed(2).replace('.', ',')}%` : '0,00%'}
+                          </div>
+                          {showVolOnDaily && (
+                            <div className="text-[8.5px] opacity-75 leading-tight">
+                              {c.dAtrasoCd} cd
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                      <td
+                        title={`Impacto Transporte: ${c.dAtrasoTransp} ped. com Atraso Transporte de ${dailyGrandTotal.ped} totais`}
+                        className="bg-rose-50/20 px-1 py-1 text-center border-l border-slate-200"
+                      >
+                        <div
+                          className={`px-1 py-0.5 rounded border font-mono ${
+                            c.dAtrasoTransp === 0
+                              ? 'bg-slate-50 text-slate-400 border-slate-200/70'
+                              : 'bg-rose-50 text-rose-800 border-rose-200'
+                          }`}
+                        >
+                          <div className="font-black text-[10px] leading-tight">
+                            {c.dAtrasoTransp > 0 ? `-${impTr.toFixed(2).replace('.', ',')}%` : '0,00%'}
+                          </div>
+                          {showVolOnDaily && (
+                            <div className="text-[8.5px] opacity-75 leading-tight">
+                              {c.dAtrasoTransp} transp
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                      <td
+                        title={`Impacto total no NS Geral: ${dFora} ped. fora de ${dailyGrandTotal.ped} totais`}
+                        className="bg-rose-50/40 px-1 py-1 text-center border-l border-slate-200"
+                      >
+                        <div
+                          className={`px-1 py-0.5 rounded border font-mono ${
+                            dFora === 0
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-rose-50 text-rose-700 border-rose-200'
+                          }`}
+                        >
+                          <div className="font-black text-[10px] leading-tight">
+                            {dFora > 0 ? `-${impP.toFixed(2).replace('.', ',')}%` : '0,00%'}
+                          </div>
+                          {showVolOnDaily && (
+                            <div className="text-[8.5px] opacity-75 leading-tight">
+                              {dFora} fora
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                      <td className="bg-emerald-50/30 px-1.5 py-1 text-center border-l border-slate-200 font-mono font-bold text-emerald-700 text-[11px]">
+                        {c.dDentro.toLocaleString('pt-BR')}
+                      </td>
+                      <td className="bg-slate-50 px-1.5 py-1 text-center border-l border-slate-200 font-mono font-black">
+                        <span className={dFora > 0 ? 'text-rose-700 text-[11px]' : 'text-emerald-600 text-[11px]'}>
+                          {dFora.toLocaleString('pt-BR')}
+                        </span>
+                      </td>
+                      <td className="sticky right-0 z-10 bg-slate-100 px-1.5 py-1 text-center border-l border-slate-200 font-mono font-black text-slate-900 text-[11px]">
+                        {c.dPed.toLocaleString('pt-BR')}
+                      </td>
+                    </tr>
+                  )
+                })
+              )}
+            </tbody>
+            <tfoot className="sticky bottom-0 z-20 bg-slate-900 text-white font-black">
+              <tr>
+                <td className="sticky left-0 z-30 bg-slate-900 px-2.5 py-2 whitespace-nowrap border-r border-slate-700">
+                  Total Geral
+                </td>
+                {cityViewMode === 'diarizado' &&
+                  visibleDailyDates.map(d => {
+                    const cell = analytics.dailyTotals.get(d.iso)
+                    if (!cell || cell.ped === 0) {
+                      return (
+                        <td key={d.iso} className="px-1 py-1.5 text-center text-slate-500 border-r border-slate-800 font-mono">
+                          -
+                        </td>
                       )
-                    })}
-                </div>
-              </div>
-            </>
-          )}
+                    }
+                    const p = pctNum(cell.dentro, cell.ped)
+                    return (
+                      <td key={d.iso} className="px-1 py-1.5 text-center border-r border-slate-800 font-mono">
+                        <div className={`text-[10.5px] font-black ${p >= 96 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {p.toFixed(1).replace('.', ',')}%
+                        </div>
+                        {showVolOnDaily && (
+                          <div className="text-[8.5px] text-slate-400">
+                            {cell.dentro}/{cell.ped}
+                          </div>
+                        )}
+                      </td>
+                    )
+                  })}
+                <td className="bg-[#0000cc] px-1.5 py-1.5 text-center border-l border-blue-400/30 font-mono">
+                  <div className="text-[11px] font-black">
+                    {fmtPct(dailyGrandTotal.dentro, dailyGrandTotal.ped)}
+                  </div>
+                  {showVolOnDaily && (
+                    <div className="text-[8.5px] text-blue-100">
+                      {dailyGrandTotal.dentro}/{dailyGrandTotal.ped}
+                    </div>
+                  )}
+                </td>
+                <td className="bg-amber-700 px-1.5 py-1.5 text-center border-l border-amber-400/30 font-mono">
+                  <div className="text-[10.5px] font-black">
+                    -{fmtPct(dailyGrandTotal.atrasoCd, dailyGrandTotal.ped)}
+                  </div>
+                  {showVolOnDaily && (
+                    <div className="text-[8.5px] text-amber-100">
+                      {dailyGrandTotal.atrasoCd} cd
+                    </div>
+                  )}
+                </td>
+                <td className="bg-rose-900 px-1.5 py-1.5 text-center border-l border-rose-400/30 font-mono">
+                  <div className="text-[10.5px] font-black">
+                    -{fmtPct(dailyGrandTotal.atrasoTransp, dailyGrandTotal.ped)}
+                  </div>
+                  {showVolOnDaily && (
+                    <div className="text-[8.5px] text-rose-100">
+                      {dailyGrandTotal.atrasoTransp} transp
+                    </div>
+                  )}
+                </td>
+                <td className="bg-[#9b0f2c] px-1.5 py-1.5 text-center border-l border-rose-400/30 font-mono">
+                  <div className="text-[10.5px] font-black">
+                    -{fmtPct(Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro), dailyGrandTotal.ped)}
+                  </div>
+                  {showVolOnDaily && (
+                    <div className="text-[8.5px] text-rose-100">
+                      {Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro)} fora
+                    </div>
+                  )}
+                </td>
+                <td className="bg-emerald-800 px-1.5 py-1.5 text-center border-l border-emerald-600 font-mono text-[11px] font-black text-emerald-100">
+                  {dailyGrandTotal.dentro.toLocaleString('pt-BR')}
+                </td>
+                <td className="bg-slate-800 px-1.5 py-1.5 text-center border-l border-slate-600 font-mono text-[11px] font-black text-rose-300">
+                  {Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro).toLocaleString('pt-BR')}
+                </td>
+                <td className="sticky right-0 z-30 bg-[#0b2545] px-1.5 py-1.5 text-center border-l border-slate-600 font-mono text-[11px] font-black text-white">
+                  {dailyGrandTotal.ped.toLocaleString('pt-BR')}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
         </div>
       </div>
       </div>
