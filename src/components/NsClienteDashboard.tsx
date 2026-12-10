@@ -220,41 +220,154 @@ const MultiSelectDropdown: React.FC<MultiSelectDropdownProps> = ({
   )
 }
 
+const NS_FILTERS_STORAGE_KEY = 'ns_cliente_dashboard_filters_v1'
+
+interface SavedNsFilters {
+  selectedSemanas?: string[]
+  selectedModais?: string[]
+  selectedTransps?: string[]
+  selectedOfensores?: string[]
+  selectedOrigens?: string[]
+  showVolOnDaily?: boolean
+  transpSortKey?: TranspSortKey
+  transpSortDir?: 'asc' | 'desc'
+  dailySortKey?: string
+  dailySortDir?: 'asc' | 'desc'
+  focusDaily?: boolean
+  selectedDailyDates?: string[]
+  dailyMetaFilter?: 'all' | 'dentro' | 'fora'
+  cityViewMode?: 'diarizado' | 'acumulado'
+  citySortKey?: string
+  citySortDir?: 'asc' | 'desc'
+  cityMetaFilter?: 'all' | 'dentro' | 'fora'
+  citySearch?: string
+}
+
+function loadSavedNsFilters(): SavedNsFilters {
+  try {
+    const raw = localStorage.getItem(NS_FILTERS_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
 export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
   columns,
   rows,
   manifest,
   loading,
 }) => {
-  // Filtros interativos (todos com múltipla seleção)
-  const [selectedSemanas, setSelectedSemanas] = useState<string[]>([])
-  const [selectedModais, setSelectedModais] = useState<string[]>([])
-  const [selectedTransps, setSelectedTransps] = useState<string[]>([])
-  const [selectedOfensores, setSelectedOfensores] = useState<string[]>([])
-  const [selectedOrigens, setSelectedOrigens] = useState<string[]>([])
+  const initialSaved = useMemo(() => loadSavedNsFilters(), [])
+
+  // Filtros interativos (todos com múltipla seleção, persistidos no localStorage)
+  const [selectedSemanas, setSelectedSemanas] = useState<string[]>(() =>
+    Array.isArray(initialSaved.selectedSemanas) ? initialSaved.selectedSemanas : []
+  )
+  const [selectedModais, setSelectedModais] = useState<string[]>(() =>
+    Array.isArray(initialSaved.selectedModais) ? initialSaved.selectedModais : []
+  )
+  const [selectedTransps, setSelectedTransps] = useState<string[]>(() =>
+    Array.isArray(initialSaved.selectedTransps) ? initialSaved.selectedTransps : []
+  )
+  const [selectedOfensores, setSelectedOfensores] = useState<string[]>(() =>
+    Array.isArray(initialSaved.selectedOfensores) ? initialSaved.selectedOfensores : []
+  )
+  const [selectedOrigens, setSelectedOrigens] = useState<string[]>(() =>
+    Array.isArray(initialSaved.selectedOrigens) ? initialSaved.selectedOrigens : []
+  )
 
   const toggleArr = (setter: React.Dispatch<React.SetStateAction<string[]>>, val: string) => {
     setter(prev => (prev.includes(val) ? prev.filter(x => x !== val) : [...prev, val]))
   }
   const toggleModalFilter = (m: string) => toggleArr(setSelectedModais, m)
 
-  // Controles do Diarizado e Tabela Transportador
-  const [dailyDateSource, setDailyDateSource] = useState<'finalizacao' | 'prevista'>('finalizacao')
-  const [showVolOnDaily, setShowVolOnDaily] = useState(true)
-  const [transpSortKey, setTranspSortKey] = useState<TranspSortKey>('ns')
-  const [transpSortDir, setTranspSortDir] = useState<'asc' | 'desc'>('asc')
-  const [dailySortKey, setDailySortKey] = useState<string>('ped') // 'ped' | 'key' | 'total_ns' | '<isoDate>'
-  const [dailySortDir, setDailySortDir] = useState<'asc' | 'desc'>('desc')
-  const [focusDaily, setFocusDaily] = useState(false)
-  const [selectedDailyDates, setSelectedDailyDates] = useState<string[]>([])
-  const [dailyMetaFilter, setDailyMetaFilter] = useState<'all' | 'dentro' | 'fora'>('all')
+  // Controles do Diarizado e Tabela Transportador (sempre por Data Prevista Cliente)
+  const [showVolOnDaily, setShowVolOnDaily] = useState<boolean>(() =>
+    typeof initialSaved.showVolOnDaily === 'boolean' ? initialSaved.showVolOnDaily : true
+  )
+  const [transpSortKey, setTranspSortKey] = useState<TranspSortKey>(() => initialSaved.transpSortKey || 'ns')
+  const [transpSortDir, setTranspSortDir] = useState<'asc' | 'desc'>(() =>
+    initialSaved.transpSortDir === 'desc' ? 'desc' : 'asc'
+  )
+  const [dailySortKey, setDailySortKey] = useState<string>(() => initialSaved.dailySortKey || 'ped')
+  const [dailySortDir, setDailySortDir] = useState<'asc' | 'desc'>(() =>
+    initialSaved.dailySortDir === 'asc' ? 'asc' : 'desc'
+  )
+  const [focusDaily, setFocusDaily] = useState<boolean>(() => Boolean(initialSaved.focusDaily))
+  const [selectedDailyDates, setSelectedDailyDates] = useState<string[]>(() =>
+    Array.isArray(initialSaved.selectedDailyDates) ? initialSaved.selectedDailyDates : []
+  )
+  const [dailyMetaFilter, setDailyMetaFilter] = useState<'all' | 'dentro' | 'fora'>(() =>
+    initialSaved.dailyMetaFilter === 'dentro' || initialSaved.dailyMetaFilter === 'fora'
+      ? initialSaved.dailyMetaFilter
+      : 'all'
+  )
 
   // Controles do Painel por Cidade Cliente (Diarizado / Acumulado)
-  const [cityViewMode, setCityViewMode] = useState<'diarizado' | 'acumulado'>('diarizado')
-  const [citySortKey, setCitySortKey] = useState<string>('ped')
-  const [citySortDir, setCitySortDir] = useState<'asc' | 'desc'>('desc')
-  const [cityMetaFilter, setCityMetaFilter] = useState<'all' | 'dentro' | 'fora'>('all')
-  const [citySearch, setCitySearch] = useState<string>('')
+  const [cityViewMode, setCityViewMode] = useState<'diarizado' | 'acumulado'>(() =>
+    initialSaved.cityViewMode === 'acumulado' ? 'acumulado' : 'diarizado'
+  )
+  const [citySortKey, setCitySortKey] = useState<string>(() => initialSaved.citySortKey || 'ped')
+  const [citySortDir, setCitySortDir] = useState<'asc' | 'desc'>(() =>
+    initialSaved.citySortDir === 'asc' ? 'asc' : 'desc'
+  )
+  const [cityMetaFilter, setCityMetaFilter] = useState<'all' | 'dentro' | 'fora'>(() =>
+    initialSaved.cityMetaFilter === 'dentro' || initialSaved.cityMetaFilter === 'fora'
+      ? initialSaved.cityMetaFilter
+      : 'all'
+  )
+  const [citySearch, setCitySearch] = useState<string>(() =>
+    typeof initialSaved.citySearch === 'string' ? initialSaved.citySearch : ''
+  )
+
+  // Persiste automaticamente todos os filtros e opções ao alterar
+  useEffect(() => {
+    try {
+      const payload: SavedNsFilters = {
+        selectedSemanas,
+        selectedModais,
+        selectedTransps,
+        selectedOfensores,
+        selectedOrigens,
+        showVolOnDaily,
+        transpSortKey,
+        transpSortDir,
+        dailySortKey,
+        dailySortDir,
+        focusDaily,
+        selectedDailyDates,
+        dailyMetaFilter,
+        cityViewMode,
+        citySortKey,
+        citySortDir,
+        cityMetaFilter,
+        citySearch,
+      }
+      localStorage.setItem(NS_FILTERS_STORAGE_KEY, JSON.stringify(payload))
+    } catch {}
+  }, [
+    selectedSemanas,
+    selectedModais,
+    selectedTransps,
+    selectedOfensores,
+    selectedOrigens,
+    showVolOnDaily,
+    transpSortKey,
+    transpSortDir,
+    dailySortKey,
+    dailySortDir,
+    focusDaily,
+    selectedDailyDates,
+    dailyMetaFilter,
+    cityViewMode,
+    citySortKey,
+    citySortDir,
+    cityMetaFilter,
+    citySearch,
+  ])
 
   // Mapa rápido de colunas
   const colIdx = useMemo(() => {
@@ -278,7 +391,6 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
   const iAtrasoTransp = colIdx['% atraso transporte'] ?? -1
   const iOfensor = colIdx['ofensor ns'] ?? -1
   const iOrigem = colIdx['origem venda'] ?? -1
-  const iDtFinal = colIdx['data finalização'] ?? colIdx['data finalizacao'] ?? -1
   const iDtPrev = colIdx['data entrega prevista cliente'] ?? -1
   const iCidadeCli = colIdx['cidade cliente'] ?? -1
 
@@ -457,10 +569,8 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         byOfensor.set(ofKey, (byOfensor.get(ofKey) || 0) + 1)
       }
 
-      // 6. Diarizado por Transportador
-      const rawDt = dailyDateSource === 'finalizacao'
-        ? (iDtFinal >= 0 ? r[iDtFinal] : '')
-        : (iDtPrev >= 0 ? r[iDtPrev] : '')
+      // 6. Diarizado por Transportador e Cidade (sempre Data Prevista Cliente)
+      const rawDt = iDtPrev >= 0 ? r[iDtPrev] : ''
       const dtInfo = parseBrDateToIso(rawDt)
       if (dtInfo) {
         dailyDatesMap.set(dtInfo.iso, dtInfo.label)
@@ -558,7 +668,6 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     }
   }, [
     filteredRows,
-    dailyDateSource,
     iStatusCli,
     iQtdDentro,
     iQtdFora,
@@ -572,7 +681,6 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     iSemana,
     iFaixa,
     iOfensor,
-    iDtFinal,
     iDtPrev,
   ])
 
@@ -1497,32 +1605,9 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                 {focusDaily ? 'Expandir Painéis Acima' : 'Tela Cheia (Todos Transp.)'}
               </button>
 
-              <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-bold">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDailyDateSource('finalizacao')
-                    setSelectedDailyDates([])
-                  }}
-                  className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
-                    dailyDateSource === 'finalizacao' ? 'bg-[#0000cc] text-white' : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Data Finalização (Realizadas)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDailyDateSource('prevista')
-                    setSelectedDailyDates([])
-                  }}
-                  className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
-                    dailyDateSource === 'prevista' ? 'bg-[#0000cc] text-white' : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Data Prevista Cliente
-                </button>
-              </div>
+              <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#0000cc] text-white text-[11px] font-bold">
+                Data Prevista Cliente
+              </span>
 
               <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 cursor-pointer select-none px-2 py-1 rounded-lg border border-slate-200 bg-white">
                 <input
