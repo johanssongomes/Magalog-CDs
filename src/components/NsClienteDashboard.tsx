@@ -294,7 +294,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
   const [transpSortDir, setTranspSortDir] = useState<'asc' | 'desc'>(() =>
     initialSaved.transpSortDir === 'desc' ? 'desc' : 'asc'
   )
-  const [dailySortKey, setDailySortKey] = useState<string>(() => initialSaved.dailySortKey || 'ped')
+  const [dailySortKey, setDailySortKey] = useState<string>(() => initialSaved.dailySortKey || 'impacto')
   const [dailySortDir, setDailySortDir] = useState<'asc' | 'desc'>(() =>
     initialSaved.dailySortDir === 'asc' ? 'asc' : 'desc'
   )
@@ -793,10 +793,14 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         const cmp = (pctNum(a.dDentro, a.dPed) - pctNum(b.dDentro, b.dPed)) * dir
         return cmp !== 0 ? cmp : b.dPed - a.dPed
       }
-      if (dailySortKey === 'impacto') {
+      if (dailySortKey === 'impacto' || dailySortKey === 'rank') {
         const foraA = Math.max(0, a.dPed - a.dDentro)
         const foraB = Math.max(0, b.dPed - b.dDentro)
-        if (foraA !== foraB) return (foraA - foraB) * dir
+        const effDir = dailySortKey === 'rank' ? -dir : dir
+        if (foraA !== foraB) return (foraA - foraB) * effDir
+        const nsA = pctNum(a.dDentro, a.dPed)
+        const nsB = pctNum(b.dDentro, b.dPed)
+        if (nsA !== nsB) return (nsB - nsA) * effDir
         return b.dPed - a.dPed
       }
       if (dailySortKey === 'imp_cd') {
@@ -837,6 +841,24 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     }
     return { dentro, ped, atrasoCd, atrasoTransp }
   }, [visibleDailyDates, analytics.dailyTotals])
+
+  // Ranking fixo por maior impacto negativo no NS Cliente total (Qtd Fora / TT Geral)
+  const transpImpactRankMap = useMemo(() => {
+    const ranked = [...dailyTranspRows]
+      .filter(t => Math.max(0, t.dPed - t.dDentro) > 0)
+      .sort((a, b) => {
+        const foraA = Math.max(0, a.dPed - a.dDentro)
+        const foraB = Math.max(0, b.dPed - b.dDentro)
+        if (foraB !== foraA) return foraB - foraA
+        const nsA = pctNum(a.dDentro, a.dPed)
+        const nsB = pctNum(b.dDentro, b.dPed)
+        if (nsA !== nsB) return nsA - nsB
+        return b.dPed - a.dPed
+      })
+    const map = new Map<string, number>()
+    ranked.forEach((t, idx) => map.set(t.key, idx + 1))
+    return map
+  }, [dailyTranspRows])
 
   const dailyMetaCounts = useMemo(() => {
     let dentro = 0
@@ -1046,7 +1068,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     if (dailySortKey === key) setDailySortDir(d => (d === 'asc' ? 'desc' : 'asc'))
     else {
       setDailySortKey(key)
-      setDailySortDir(key === 'key' ? 'asc' : 'desc')
+      setDailySortDir(key === 'key' || key === 'rank' ? 'asc' : 'desc')
     }
   }
 
@@ -1144,7 +1166,11 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
 
     // Aba 4: Diarizado por Transportador
     const dailySheet = visibleDailyTranspRows.map(t => {
-      const rowObj: Record<string, any> = { Transportador: t.key }
+      const rankNum = transpImpactRankMap.get(t.key)
+      const rowObj: Record<string, any> = {
+        Rank: rankNum ? `${rankNum}º` : '-',
+        Transportador: t.key,
+      }
       const tdMap = analytics.dailyByTransp.get(t.key)
       for (const d of visibleDailyDates) {
         const cell = tdMap?.get(d.iso)
@@ -1159,7 +1185,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       rowObj['TT Geral'] = t.dPed
       return rowObj
     })
-    const totRow: Record<string, any> = { Transportador: 'Total Geral' }
+    const totRow: Record<string, any> = { Rank: '', Transportador: 'Total Geral' }
     for (const d of visibleDailyDates) {
       const cell = analytics.dailyTotals.get(d.iso)
       totRow[d.label] = cell && cell.ped > 0 ? fmtPct(cell.dentro, cell.ped) : '-'
@@ -1892,6 +1918,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         <div className={`overflow-x-auto ${focusDaily ? '' : 'max-h-[540px] overflow-y-auto'}`}>
           <table className="w-fit table-fixed text-[11px] border-collapse">
             <colgroup>
+              <col className="w-[46px]" />
               <col className="w-[170px]" />
               {visibleDailyDates.map(d => (
                 <col key={d.iso} className="w-[78px]" />
@@ -1907,8 +1934,17 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
             <thead className="sticky top-0 z-20 bg-[#0b2545] text-white text-[10px]">
               <tr>
                 <th
+                  onClick={() => handleDailySort('rank')}
+                  title="Ranking das transportadoras com maior impacto negativo no NS Cliente total"
+                  className="sticky left-0 z-30 bg-[#0b2545] hover:bg-[#12335e] px-1.5 py-2 text-center font-bold whitespace-nowrap border-r border-white/15 cursor-pointer select-none"
+                >
+                  <span className="inline-flex items-center justify-center gap-0.5">
+                    Rank {renderDailySortIcon('rank')}
+                  </span>
+                </th>
+                <th
                   onClick={() => handleDailySort('key')}
-                  className="sticky left-0 z-30 bg-[#0b2545] hover:bg-[#12335e] px-2.5 py-2 text-left font-bold whitespace-nowrap border-r border-white/15 cursor-pointer select-none"
+                  className="sticky left-[46px] z-30 bg-[#0b2545] hover:bg-[#12335e] px-2.5 py-2 text-left font-bold whitespace-nowrap border-r border-white/15 cursor-pointer select-none"
                 >
                   <span className="inline-flex items-center gap-1">
                     Transportador {renderDailySortIcon('key')}
@@ -1995,11 +2031,34 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
               {visibleDailyTranspRows.map(t => {
                 const tdMap = analytics.dailyByTransp.get(t.key)
                 const totP = pctNum(t.dDentro, t.dPed)
+                const rankNum = transpImpactRankMap.get(t.key)
                 return (
                   <tr key={t.key} className="hover:bg-blue-50/40">
                     <td
+                      className="sticky left-0 z-10 bg-white px-1 py-1.5 text-center border-r border-slate-200 font-mono"
+                      title={rankNum ? `${rankNum}º maior impacto no NS Cliente total` : 'Sem impacto negativo (0 fora)'}
+                    >
+                      {rankNum ? (
+                        <span
+                          className={`inline-flex items-center justify-center min-w-[26px] px-1.5 py-0.5 rounded-md text-[10px] font-black ${
+                            rankNum === 1
+                              ? 'bg-rose-600 text-white shadow-2xs'
+                              : rankNum === 2
+                              ? 'bg-rose-500 text-white shadow-2xs'
+                              : rankNum === 3
+                              ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                              : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {rankNum}º
+                        </span>
+                      ) : (
+                        <span className="text-slate-300 font-bold">-</span>
+                      )}
+                    </td>
+                    <td
                       onClick={() => toggleArr(setSelectedTransps, t.key)}
-                      className="sticky left-0 z-10 px-2.5 py-1.5 font-bold whitespace-nowrap truncate border-r border-slate-200 cursor-pointer hover:text-blue-700 bg-white text-slate-800"
+                      className="sticky left-[46px] z-10 px-2.5 py-1.5 font-bold whitespace-nowrap truncate border-r border-slate-200 cursor-pointer hover:text-blue-700 bg-white text-slate-800"
                       title={`${t.key} (${t.dPed.toLocaleString('pt-BR')} pedidos)`}
                     >
                       <span className="truncate">{t.key}</span>
@@ -2146,7 +2205,10 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
             </tbody>
             <tfoot className="sticky bottom-0 z-20 bg-[#0b2545] text-white font-black border-t-2 border-blue-400/50 shadow-[0_-2px_8px_rgba(11,37,69,0.22)]">
               <tr>
-                <td className="sticky left-0 z-30 bg-[#0b2545] px-3 py-2.5 text-xs font-black uppercase tracking-wide whitespace-nowrap border-r border-white/15">
+                <td
+                  colSpan={2}
+                  className="sticky left-0 z-30 bg-[#0b2545] px-3 py-2.5 text-xs font-black uppercase tracking-wide whitespace-nowrap border-r border-white/15"
+                >
                   Total Geral
                 </td>
                 {visibleDailyDates.map(d => {
