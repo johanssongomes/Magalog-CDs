@@ -256,6 +256,7 @@ interface SavedNsFilters {
   selectedDailyDates?: string[]
   dailyMetaFilter?: 'all' | 'dentro' | 'fora'
   selectedPortes?: CarrierPorte[]
+  onlyRank96?: boolean
   cityViewMode?: 'diarizado' | 'acumulado'
   citySortKey?: string
   citySortDir?: 'asc' | 'desc'
@@ -331,6 +332,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       ? initialSaved.selectedPortes.filter((p): p is CarrierPorte => PORTE_LIST.includes(p))
       : []
   )
+  const [onlyRank96, setOnlyRank96] = useState<boolean>(() => Boolean(initialSaved.onlyRank96))
 
   // Controles do Painel por Cidade Cliente (Diarizado / Acumulado)
   const [cityViewMode, setCityViewMode] = useState<'diarizado' | 'acumulado'>(() =>
@@ -370,6 +372,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         selectedDailyDates,
         dailyMetaFilter,
         selectedPortes,
+        onlyRank96,
         cityViewMode,
         citySortKey,
         citySortDir,
@@ -394,6 +397,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     selectedDailyDates,
     dailyMetaFilter,
     selectedPortes,
+    onlyRank96,
     cityViewMode,
     citySortKey,
     citySortDir,
@@ -875,27 +879,15 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     return { dentro, ped, atrasoCd, atrasoTransp }
   }, [visibleDailyDates, analytics.dailyTotals])
 
-  // Ranking fixo por maior impacto negativo no NS Cliente total (Qtd Fora / TT Geral)
-  const transpImpactRankMap = useMemo(() => {
-    const ranked = [...dailyTranspRows]
-      .filter(t => Math.max(0, t.dPed - t.dDentro) > 0)
-      .sort((a, b) => {
-        const foraA = Math.max(0, a.dPed - a.dDentro)
-        const foraB = Math.max(0, b.dPed - b.dDentro)
-        if (foraB !== foraA) return foraB - foraA
-        const nsA = pctNum(a.dDentro, a.dPed)
-        const nsB = pctNum(b.dDentro, b.dPed)
-        if (nsA !== nsB) return nsA - nsB
-        return b.dPed - a.dPed
-      })
-    const map = new Map<string, number>()
-    ranked.forEach((t, idx) => map.set(t.key, idx + 1))
-    return map
-  }, [dailyTranspRows])
-
-  // Total de pedidos da operação SEM o filtro de Transportador (para manter Porte e Share % reais ao filtrar 1 ou mais transportadores)
-  const allTranspTotalPed = useMemo(() => {
-    if (selectedTransps.length === 0) return dailyGrandTotal.ped
+  // Totais da operação SEM o filtro de Transportador (para manter Rank 96%, Porte e Share % reais ao filtrar 1+ transportadores)
+  const allTranspOps = useMemo(() => {
+    if (selectedTransps.length === 0) {
+      return {
+        totalPed: dailyGrandTotal.ped,
+        totalDentro: dailyGrandTotal.dentro,
+        carriers: dailyTranspRows.map(t => ({ key: t.key, dentro: t.dDentro, ped: t.dPed })),
+      }
+    }
     const semSet = new Set(selectedSemanas)
     const modalSet = new Set(selectedModais)
     const ofSet = new Set(selectedOfensores)
@@ -903,7 +895,9 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     const useDateSubset = selectedDailyDates.length > 0 && visibleDailyDates.length < analytics.dailyDates.length
     const allowedDates = useDateSubset ? new Set(visibleDailyDates.map(d => d.iso)) : null
 
-    let count = 0
+    let totalPed = 0
+    let totalDentro = 0
+    const byT = new Map<string, { key: string; dentro: number; ped: number }>()
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i]
       if (semSet.size > 0 && iSemana >= 0 && !semSet.has(r[iSemana])) continue
@@ -914,9 +908,29 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       const dtInfo = parseBrDateToIso(rawDt)
       if (!dtInfo) continue
       if (allowedDates && !allowedDates.has(dtInfo.iso)) continue
-      count += 1
+
+      const stCli = (iStatusCli >= 0 ? r[iStatusCli] : '').toUpperCase()
+      const qD = (iQtdDentro >= 0 ? r[iQtdDentro] : '').toUpperCase()
+      const nsVal = iNs >= 0 ? r[iNs] : ''
+      const isDentro = qD === 'DENTRO' || stCli.includes('DENTRO') || nsVal === '1'
+
+      totalPed += 1
+      if (isDentro) totalDentro += 1
+
+      const tKey = (iTranspGrupo >= 0 && r[iTranspGrupo]) || 'SEM TRANSPORTADOR'
+      let entry = byT.get(tKey)
+      if (!entry) {
+        entry = { key: tKey, dentro: 0, ped: 0 }
+        byT.set(tKey, entry)
+      }
+      entry.ped += 1
+      if (isDentro) entry.dentro += 1
     }
-    return count > 0 ? count : dailyGrandTotal.ped
+    return {
+      totalPed: totalPed > 0 ? totalPed : dailyGrandTotal.ped,
+      totalDentro: totalPed > 0 ? totalDentro : dailyGrandTotal.dentro,
+      carriers: Array.from(byT.values()),
+    }
   }, [
     rows,
     selectedTransps.length,
@@ -928,12 +942,57 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     visibleDailyDates,
     analytics.dailyDates.length,
     dailyGrandTotal.ped,
+    dailyGrandTotal.dentro,
+    dailyTranspRows,
     iSemana,
     iModalTransp,
     iOfensor,
     iOrigem,
     iDtPrev,
+    iStatusCli,
+    iQtdDentro,
+    iNs,
+    iTranspGrupo,
   ])
+
+  const allTranspTotalPed = allTranspOps.totalPed
+
+  // Ranking dos transportadores cujo % Impacto somado tira a operação da meta geral de 96,00%
+  const transpImpactRankMap = useMemo(() => {
+    const map = new Map<string, { rank: number; cumImpactPct: number; nsWithoutPct: number }>()
+    const totPed = allTranspOps.totalPed
+    const totDentro = allTranspOps.totalDentro
+    if (totPed <= 0) return map
+
+    const gapPedidos = Math.max(0, Math.ceil(0.96 * totPed) - totDentro)
+    if (gapPedidos === 0) return map
+
+    const ordered = [...allTranspOps.carriers]
+      .filter(t => Math.max(0, t.ped - t.dentro) > 0)
+      .sort((a, b) => {
+        const foraA = Math.max(0, a.ped - a.dentro)
+        const foraB = Math.max(0, b.ped - b.dentro)
+        if (foraB !== foraA) return foraB - foraA
+        const nsA = pctNum(a.dentro, a.ped)
+        const nsB = pctNum(b.dentro, b.ped)
+        if (nsA !== nsB) return nsA - nsB
+        return b.ped - a.ped
+      })
+
+    let cumFora = 0
+    for (let i = 0; i < ordered.length; i++) {
+      const t = ordered[i]
+      const fora = Math.max(0, t.ped - t.dentro)
+      cumFora += fora
+      map.set(t.key, {
+        rank: i + 1,
+        cumImpactPct: (cumFora / totPed) * 100,
+        nsWithoutPct: ((totDentro + cumFora) / totPed) * 100,
+      })
+      if (cumFora >= gapPedidos) break
+    }
+    return map
+  }, [allTranspOps])
 
   // Classificação dinâmica de Porte por % de Participação no Volume Total (Share % real da operação)
   const transpPorteMap = useMemo(() => {
@@ -985,9 +1044,12 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         const info = transpPorteMap.get(t.key)
         if (!info || !selectedPortes.includes(info.porte)) return false
       }
+      if (onlyRank96 && transpImpactRankMap.size > 0) {
+        if (!transpImpactRankMap.has(t.key)) return false
+      }
       return true
     })
-  }, [dailyTranspRows, dailyMetaFilter, selectedPortes, transpPorteMap])
+  }, [dailyTranspRows, dailyMetaFilter, selectedPortes, transpPorteMap, onlyRank96, transpImpactRankMap])
 
   const toggleDailyDate = (iso: string) => {
     setSelectedDailyDates(prev => (prev.includes(iso) ? prev.filter(x => x !== iso) : [...prev, iso]))
@@ -1277,10 +1339,10 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
 
     // Aba 4: Diarizado por Transportador
     const dailySheet = visibleDailyTranspRows.map(t => {
-      const rankNum = transpImpactRankMap.get(t.key)
+      const rankInfo = transpImpactRankMap.get(t.key)
       const porteInfo = transpPorteMap.get(t.key)
       const rowObj: Record<string, any> = {
-        Rank: rankNum ? `${rankNum}º` : '-',
+        Rank: rankInfo ? `${rankInfo.rank}º` : '-',
         Porte: porteInfo ? porteInfo.porte : '-',
         Transportador: t.key,
       }
@@ -2085,6 +2147,24 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                   </button>
                 )}
               </div>
+
+              {/* FILTRO RÁPIDO RANK 96% (OFENSORES QUE TIRAM DA META GERAL DE 96%) */}
+              {transpImpactRankMap.size > 0 && (
+                <div className="flex items-center gap-1.5 pl-3 border-l border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setOnlyRank96(v => !v)}
+                    title="Mostrar apenas os transportadores cujo % Impacto somado tira a operação da meta geral de 96,00%"
+                    className={`px-2.5 py-0.5 rounded-md text-[11px] font-black border transition-colors cursor-pointer ${
+                      onlyRank96
+                        ? 'bg-rose-600 text-white border-rose-600 shadow-2xs'
+                        : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                    }`}
+                  >
+                    Rank 96% ({transpImpactRankMap.size})
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -2111,7 +2191,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
               <tr>
                 <th
                   onClick={() => handleDailySort('rank')}
-                  title="Ranking das transportadoras com maior impacto negativo no NS Cliente total"
+                  title="Rank dos transportadores cujo % Impacto somado tira o atingimento geral da meta de 96,00%"
                   className="sticky left-0 z-30 bg-[#0b2545] hover:bg-[#12335e] px-1.5 py-2 text-center font-bold whitespace-nowrap border-r border-white/15 cursor-pointer select-none"
                 >
                   <span className="inline-flex items-center justify-center gap-0.5">
@@ -2225,27 +2305,29 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
               {visibleDailyTranspRows.map(t => {
                 const tdMap = analytics.dailyByTransp.get(t.key)
                 const totP = pctNum(t.dDentro, t.dPed)
-                const rankNum = transpImpactRankMap.get(t.key)
+                const rankInfo = transpImpactRankMap.get(t.key)
                 const porteInfo = transpPorteMap.get(t.key)
                 return (
                   <tr key={t.key} className="hover:bg-blue-50/40">
                     <td
                       className="sticky left-0 z-10 bg-white px-1 py-1.5 text-center border-r border-slate-200 font-mono"
-                      title={rankNum ? `${rankNum}º maior impacto no NS Cliente total` : 'Sem impacto negativo (0 fora)'}
+                      title={
+                        rankInfo
+                          ? `${rankInfo.rank}º ofensor que tira da meta 96% • Impacto acum.: -${rankInfo.cumImpactPct.toFixed(2).replace('.', ',')}% • NS sem estes: ${rankInfo.nsWithoutPct.toFixed(2).replace('.', ',')}%`
+                          : 'Não entra no corte de impacto que tira o NS Geral da meta de 96,00%'
+                      }
                     >
-                      {rankNum ? (
+                      {rankInfo ? (
                         <span
                           className={`inline-flex items-center justify-center min-w-[26px] px-1.5 py-0.5 rounded-md text-[10px] font-black ${
-                            rankNum === 1
+                            rankInfo.rank === 1
                               ? 'bg-rose-600 text-white shadow-2xs'
-                              : rankNum === 2
+                              : rankInfo.rank === 2
                               ? 'bg-rose-500 text-white shadow-2xs'
-                              : rankNum === 3
-                              ? 'bg-rose-100 text-rose-800 border border-rose-300'
-                              : 'bg-slate-100 text-slate-600'
+                              : 'bg-rose-100 text-rose-800 border border-rose-300'
                           }`}
                         >
-                          {rankNum}º
+                          {rankInfo.rank}º
                         </span>
                       ) : (
                         <span className="text-slate-300 font-bold">-</span>
