@@ -2279,19 +2279,13 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                     </td>
                     <td
                       title={`Impacto CD: ${t.dAtrasoCd} ped. com Atraso CD de ${dailyGrandTotal.ped} totais`}
-                      className="bg-amber-50/30 px-1 py-1 text-center border-l border-slate-200"
+                      className="px-1.5 py-1 text-center border-l border-slate-200 font-mono"
                     >
                       {(() => {
                         const impCd = pctNum(t.dAtrasoCd, dailyGrandTotal.ped)
                         return (
-                          <div
-                            className={`px-1 py-0.5 rounded border font-mono ${
-                              t.dAtrasoCd === 0
-                                ? 'bg-slate-50 text-slate-400 border-slate-200/70'
-                                : 'bg-amber-50 text-amber-800 border-amber-200'
-                            }`}
-                          >
-                            <div className="font-black text-[10px] leading-tight">
+                          <div className={t.dAtrasoCd === 0 ? 'text-slate-300' : 'text-amber-700'}>
+                            <div className="font-bold text-[10.5px] leading-tight">
                               {t.dAtrasoCd > 0 ? `-${impCd.toFixed(2).replace('.', ',')}%` : '0,00%'}
                             </div>
                             {showVolOnDaily && (
@@ -2305,19 +2299,13 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                     </td>
                     <td
                       title={`Impacto Transporte: ${t.dAtrasoTransp} ped. com Atraso Transporte de ${dailyGrandTotal.ped} totais`}
-                      className="bg-rose-50/20 px-1 py-1 text-center border-l border-slate-200"
+                      className="px-1.5 py-1 text-center border-l border-slate-200 font-mono"
                     >
                       {(() => {
                         const impTr = pctNum(t.dAtrasoTransp, dailyGrandTotal.ped)
                         return (
-                          <div
-                            className={`px-1 py-0.5 rounded border font-mono ${
-                              t.dAtrasoTransp === 0
-                                ? 'bg-slate-50 text-slate-400 border-slate-200/70'
-                                : 'bg-rose-50 text-rose-800 border-rose-200'
-                            }`}
-                          >
-                            <div className="font-black text-[10px] leading-tight">
+                          <div className={t.dAtrasoTransp === 0 ? 'text-slate-300' : 'text-rose-700'}>
+                            <div className="font-bold text-[10.5px] leading-tight">
                               {t.dAtrasoTransp > 0 ? `-${impTr.toFixed(2).replace('.', ',')}%` : '0,00%'}
                             </div>
                             {showVolOnDaily && (
@@ -2331,20 +2319,14 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                     </td>
                     <td
                       title={`Impacto total no NS Geral: ${Math.max(0, t.dPed - t.dDentro)} ped. fora de ${dailyGrandTotal.ped} totais`}
-                      className="bg-rose-50/40 px-1 py-1 text-center border-l border-slate-200"
+                      className="px-1.5 py-1 text-center border-l border-slate-200 font-mono"
                     >
                       {(() => {
                         const dFora = Math.max(0, t.dPed - t.dDentro)
                         const impP = pctNum(dFora, dailyGrandTotal.ped)
                         return (
-                          <div
-                            className={`px-1 py-0.5 rounded border font-mono ${
-                              dFora === 0
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                : 'bg-rose-50 text-rose-700 border-rose-200'
-                            }`}
-                          >
-                            <div className="font-black text-[10px] leading-tight">
+                          <div className={dFora === 0 ? 'text-emerald-600' : 'text-rose-700'}>
+                            <div className="font-black text-[10.5px] leading-tight">
                               {dFora > 0 ? `-${impP.toFixed(2).replace('.', ',')}%` : '0,00%'}
                             </div>
                             {showVolOnDaily && (
@@ -2774,16 +2756,10 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                         </td>
                         <td
                           title={`Impacto CD: ${dAtrasoCd} ped. com Atraso CD de ${dailyGrandTotal.ped} totais`}
-                          className="bg-amber-50/30 px-1 py-1 text-center border-l border-slate-200"
+                          className="px-1.5 py-1 text-center border-l border-slate-200 font-mono"
                         >
-                          <div
-                            className={`px-1 py-0.5 rounded border font-mono ${
-                              dAtrasoCd === 0
-                                ? 'bg-slate-50 text-slate-400 border-slate-200/70'
-                                : 'bg-amber-50 text-amber-800 border-amber-200'
-                            }`}
-                          >
-                            <div className="font-black text-[10px] leading-tight">
+                          <div className={dAtrasoCd === 0 ? 'text-slate-300' : 'text-amber-700'}>
+                            <div className="font-bold text-[10.5px] leading-tight">
                               {dAtrasoCd > 0 ? `-${impCd.toFixed(2).replace('.', ',')}%` : '0,00%'}
                             </div>
                             {showVolOnDaily && (
@@ -2795,16 +2771,10 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                         </td>
                         <td
                           title={`Impacto Transporte: ${dAtrasoTransp} ped. com Atraso Transporte de ${dailyGrandTotal.ped} totais`}
-                          className="bg-rose-50/20 px-1 py-1 text-center border-l border-slate-200"
+                          className="px-1.5 py-1 text-center border-l border-slate-200 font-mono"
                         >
-                          <div
-                            className={`px-1 py-0.5 rounded border font-mono ${
-                              dAtrasoTransp === 0
-                                ? 'bg-slate-50 text-slate-400 border-slate-200/70'
-                                : 'bg-rose-50 text-rose-800 border-rose-200'
-                            }`}
-                          >
-                            <div className="font-black text-[10px] leading-tight">
+                          <div className={dAtrasoTransp === 0 ? 'text-slate-300' : 'text-rose-700'}>
+                            <div className="font-bold text-[10.5px] leading-tight">
                               {dAtrasoTransp > 0 ? `-${impTr.toFixed(2).replace('.', ',')}%` : '0,00%'}
                             </div>
                             {showVolOnDaily && (
@@ -2816,16 +2786,10 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                         </td>
                         <td
                           title={`Impacto total no NS Geral: ${dFora} ped. fora de ${dailyGrandTotal.ped} totais`}
-                          className="bg-rose-50/40 px-1 py-1 text-center border-l border-slate-200"
+                          className="px-1.5 py-1 text-center border-l border-slate-200 font-mono"
                         >
-                          <div
-                            className={`px-1 py-0.5 rounded border font-mono ${
-                              dFora === 0
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                : 'bg-rose-50 text-rose-700 border-rose-200'
-                            }`}
-                          >
-                            <div className="font-black text-[10px] leading-tight">
+                          <div className={dFora === 0 ? 'text-emerald-600' : 'text-rose-700'}>
+                            <div className="font-black text-[10.5px] leading-tight">
                               {dFora > 0 ? `-${impP.toFixed(2).replace('.', ',')}%` : '0,00%'}
                             </div>
                             {showVolOnDaily && (
