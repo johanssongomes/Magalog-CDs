@@ -283,9 +283,8 @@ export const PmtsPage: React.FC = () => {
       if (page.id === 7) {
         return (
           hasPermission('pmts', 'sub-pmt-ns') ||
-          hasPermission('pmts', 'sub-pmt-tableau') ||
-          hasPermission('pmts', 'sub-pmt-carteira-cds') ||
-          hasPermission('pmts', 'sub-pmt-expedicao')
+          hasPermission('pmts', 'sub-ns-cliente') ||
+          hasPermission('pmts', 'sub-ns-base')
         )
       }
       return false
@@ -1959,6 +1958,20 @@ export const PmtsPage: React.FC = () => {
     }
   }, [isQuadro, quadroSubPage, hasPermission])
 
+  useEffect(() => {
+    if (activePageId === 7) {
+      const allowed = (
+        [
+          { id: 'ns_cliente', subId: 'sub-ns-cliente' },
+          { id: 'ns_base', subId: 'sub-ns-base' }
+        ] as Array<{ id: NsSubPage; subId: string }>
+      ).filter(sub => hasPermission('pmts', sub.subId) || hasPermission('pmts', 'sub-pmt-ns'))
+      if (allowed.length > 0 && !allowed.some(s => s.id === nsSubPage)) {
+        setNsSubPage(allowed[0].id)
+      }
+    }
+  }, [activePageId, nsSubPage, hasPermission])
+
   if (allowedPmtPages.length === 0) {
     return (
       <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center shadow-xs space-y-4">
@@ -2113,26 +2126,28 @@ export const PmtsPage: React.FC = () => {
             <div className="flex items-center gap-1.5 flex-wrap">
               {(
                 [
-                  { id: 'ns_cliente', label: 'NS Cliente' },
-                  { id: 'ns_base', label: 'NS Base' },
-                ] as Array<{ id: NsSubPage; label: string }>
-              ).map(sub => {
-                const isSubActive = nsSubPage === sub.id
-                return (
-                  <button
-                    key={sub.id}
-                    type="button"
-                    onClick={() => setNsSubPage(sub.id)}
-                    className={`px-3 py-1 rounded-md text-xs font-bold transition-all duration-150 cursor-pointer border ${
-                      isSubActive
-                        ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                        : 'bg-slate-50 text-slate-600 hover:bg-blue-50/60 hover:text-blue-700 border-slate-200'
-                    }`}
-                  >
-                    {sub.label}
-                  </button>
-                )
-              })}
+                  { id: 'ns_cliente', label: 'NS Cliente', subId: 'sub-ns-cliente' },
+                  { id: 'ns_base', label: 'NS Base', subId: 'sub-ns-base' },
+                ] as Array<{ id: NsSubPage; label: string; subId: string }>
+              )
+                .filter(sub => hasPermission('pmts', sub.subId) || hasPermission('pmts', 'sub-pmt-ns'))
+                .map(sub => {
+                  const isSubActive = nsSubPage === sub.id
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => setNsSubPage(sub.id)}
+                      className={`px-3 py-1 rounded-md text-xs font-bold transition-all duration-150 cursor-pointer border ${
+                        isSubActive
+                          ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                          : 'bg-slate-50 text-slate-600 hover:bg-blue-50/60 hover:text-blue-700 border-slate-200'
+                      }`}
+                    >
+                      {sub.label}
+                    </button>
+                  )
+                })}
             </div>
           </div>
         )}

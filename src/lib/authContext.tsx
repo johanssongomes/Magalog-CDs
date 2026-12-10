@@ -100,6 +100,10 @@ export const AVAILABLE_SUBPAGES: { id: string; pageId: string; label: string }[]
   { id: 'sub-pmt-promocionais', pageId: 'pmts', label: 'Itens Promocionais • NE/NO/CO' },
   { id: 'sub-pmt-tableau', pageId: 'pmts', label: 'Tableau Indicadores' },
   { id: 'sub-pmt-carteira-cds', pageId: 'pmts', label: 'Carteira CDs • Looker' },
+  // NS (Nível de Serviço)
+  { id: 'sub-pmt-ns', pageId: 'pmts', label: 'NS (Nível de Serviço)' },
+  { id: 'sub-ns-cliente', pageId: 'pmts', label: 'NS • NS Cliente' },
+  { id: 'sub-ns-base', pageId: 'pmts', label: 'NS • NS Base' },
   // Sub-abas do Quadro
   { id: 'sub-quadro-dashboard', pageId: 'pmts', label: 'Quadro • Dashboard' },
   { id: 'sub-quadro-tt', pageId: 'pmts', label: 'Quadro TT (Base & Cadastro)' },
@@ -130,10 +134,15 @@ export const AVAILABLE_SUBPAGES: { id: string; pageId: string; label: string }[]
   { id: 'sub-supply-painel', pageId: 'supply-lojas', label: 'Supply • Painel Supply' },
   { id: 'sub-supply-dashboard', pageId: 'supply-lojas', label: 'Supply • Dashboard' },
   { id: 'sub-supply-relatorio', pageId: 'supply-lojas', label: 'Supply • Relatório Supply' },
-  // PCP J'S Martins
+  // PCP J'S Martins (PCP Master)
   { id: 'sub-pcp-planejamento', pageId: 'pcp-js-martins', label: "PCP • Planejamento" },
   { id: 'sub-pcp-programacao', pageId: 'pcp-js-martins', label: "PCP • Programação" },
   { id: 'sub-pcp-controle', pageId: 'pcp-js-martins', label: "PCP • Controle & Acompanhamento" },
+  { id: 'sub-pcp-entregas-tracking', pageId: 'pcp-js-martins', label: "PCP • Mobile Tracking (Entregas)" },
+  { id: 'sub-pcp-rpp', pageId: 'pcp-js-martins', label: "PCP • R.P.P (Módulo Completo)" },
+  { id: 'sub-pcp-rpp-preventivo', pageId: 'pcp-js-martins', label: "PCP • R.P.P • Picking Preventivo" },
+  { id: 'sub-pcp-rpp-reverso', pageId: 'pcp-js-martins', label: "PCP • R.P.P • Picking Reverso" },
+  { id: 'sub-pcp-rpp-estoque', pageId: 'pcp-js-martins', label: "PCP • R.P.P • Estoque" },
   // Agenda & Reuniões
   { id: 'sub-agenda-overview', pageId: 'agenda', label: 'Agenda • Visão Geral' },
   { id: 'sub-agenda-calendar', pageId: 'agenda', label: 'Agenda • Calendário' },
