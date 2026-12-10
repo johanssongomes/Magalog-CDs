@@ -788,6 +788,73 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     return matched.length > 0 ? matched : analytics.dailyDates
   }, [analytics.dailyDates, selectedDailyDates])
 
+  // Classificação fixa de Porte pelo volume acumulado total do transportador ÷ TT Geral acumulado (ignora filtro de dias específicos e de transportador)
+  const transpPorteMap = useMemo(() => {
+    const map = new Map<string, { porte: CarrierPorte; sharePct: number; totalPed: number; allPed: number; avgPerDay: number }>()
+    const numAllDays = Math.max(1, analytics.dailyDates.length)
+
+    if (selectedTransps.length === 0) {
+      const allPed = analytics.total.ped || 1
+      for (const t of analytics.transpList) {
+        const sharePct = (t.ped / allPed) * 100
+        map.set(t.key, {
+          porte: getCarrierPorte(sharePct),
+          sharePct,
+          totalPed: t.ped,
+          allPed,
+          avgPerDay: t.ped / numAllDays,
+        })
+      }
+      return map
+    }
+
+    const semSet = new Set(selectedSemanas)
+    const modalSet = new Set(selectedModais)
+    const ofSet = new Set(selectedOfensores)
+    const origSet = new Set(selectedOrigens)
+    const counts = new Map<string, number>()
+    let allPed = 0
+
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i]
+      if (semSet.size > 0 && iSemana >= 0 && !semSet.has(r[iSemana])) continue
+      if (modalSet.size > 0 && iModalTransp >= 0 && !modalSet.has(r[iModalTransp])) continue
+      if (ofSet.size > 0 && iOfensor >= 0 && !ofSet.has(r[iOfensor])) continue
+      if (origSet.size > 0 && iOrigem >= 0 && !origSet.has(r[iOrigem])) continue
+      const tKey = (iTranspGrupo >= 0 && r[iTranspGrupo]) || 'SEM TRANSPORTADOR'
+      counts.set(tKey, (counts.get(tKey) || 0) + 1)
+      allPed += 1
+    }
+
+    const denom = allPed || 1
+    counts.forEach((ped, tKey) => {
+      const sharePct = (ped / denom) * 100
+      map.set(tKey, {
+        porte: getCarrierPorte(sharePct),
+        sharePct,
+        totalPed: ped,
+        allPed: denom,
+        avgPerDay: ped / numAllDays,
+      })
+    })
+    return map
+  }, [
+    rows,
+    selectedTransps.length,
+    selectedSemanas,
+    selectedModais,
+    selectedOfensores,
+    selectedOrigens,
+    analytics.transpList,
+    analytics.total.ped,
+    analytics.dailyDates.length,
+    iSemana,
+    iModalTransp,
+    iOfensor,
+    iOrigem,
+    iTranspGrupo,
+  ])
+
   // Totais por Transportador considerando apenas os dias selecionados no Diarizado
   const dailyTranspRows = useMemo(() => {
     const useSubset = selectedDailyDates.length > 0 && visibleDailyDates.length < analytics.dailyDates.length
@@ -818,11 +885,12 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     return enriched.sort((a, b) => {
       if (dailySortKey === 'ped') return (a.dPed - b.dPed) * dir
       if (dailySortKey === 'porte') {
-        const totPedAll = enriched.reduce((acc, x) => acc + x.dPed, 0) || 1
-        const pA = PORTE_RANK[getCarrierPorte((a.dPed / totPedAll) * 100)]
-        const pB = PORTE_RANK[getCarrierPorte((b.dPed / totPedAll) * 100)]
+        const infoA = transpPorteMap.get(a.key)
+        const infoB = transpPorteMap.get(b.key)
+        const pA = infoA ? PORTE_RANK[infoA.porte] : 0
+        const pB = infoB ? PORTE_RANK[infoB.porte] : 0
         if (pA !== pB) return (pA - pB) * dir
-        return b.dPed - a.dPed
+        return (infoB?.totalPed || b.dPed) - (infoA?.totalPed || a.dPed)
       }
       if (dailySortKey === 'dentro') return (a.dDentro - b.dDentro) * dir
       if (dailySortKey === 'key') return a.key.localeCompare(b.key, 'pt-BR') * dir
@@ -860,7 +928,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       if (pA !== pB) return (pA - pB) * dir
       return cellB!.ped - cellA!.ped
     })
-  }, [analytics.transpList, analytics.dailyByTransp, analytics.dailyDates.length, visibleDailyDates, selectedDailyDates.length, dailySortKey, dailySortDir])
+  }, [analytics.transpList, analytics.dailyByTransp, analytics.dailyDates.length, visibleDailyDates, selectedDailyDates.length, dailySortKey, dailySortDir, transpPorteMap])
 
   const dailyGrandTotal = useMemo(() => {
     let dentro = 0
@@ -993,22 +1061,6 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     }
     return map
   }, [allTranspOps])
-
-  // Classificação dinâmica de Porte por % de Participação no Volume Total (Share % real da operação)
-  const transpPorteMap = useMemo(() => {
-    const totPed = allTranspTotalPed || 1
-    const numDays = Math.max(1, visibleDailyDates.length)
-    const map = new Map<string, { porte: CarrierPorte; sharePct: number; avgPerDay: number }>()
-    for (const t of dailyTranspRows) {
-      const sharePct = (t.dPed / totPed) * 100
-      map.set(t.key, {
-        porte: getCarrierPorte(sharePct),
-        sharePct,
-        avgPerDay: t.dPed / numDays,
-      })
-    }
-    return map
-  }, [dailyTranspRows, allTranspTotalPed, visibleDailyDates.length])
 
   const porteCounts = useMemo(() => {
     const counts: Record<CarrierPorte, number> = { GG: 0, G: 0, M: 0, P: 0 }
@@ -2337,7 +2389,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                       className="sticky left-[46px] z-10 bg-white px-1 py-1.5 text-center border-r border-slate-200"
                       title={
                         porteInfo
-                          ? `Porte ${porteInfo.porte} • ${porteInfo.sharePct.toFixed(1).replace('.', ',')}% do volume total (${t.dPed.toLocaleString('pt-BR')} ped.) • média ~${Math.round(porteInfo.avgPerDay).toLocaleString('pt-BR')} ped./dia`
+                          ? `Porte ${porteInfo.porte} • ${porteInfo.sharePct.toFixed(1).replace('.', ',')}% do TT Geral acumulado (${porteInfo.totalPed.toLocaleString('pt-BR')} de ${porteInfo.allPed.toLocaleString('pt-BR')} ped.) • média ~${Math.round(porteInfo.avgPerDay).toLocaleString('pt-BR')} ped./dia`
                           : ''
                       }
                     >
