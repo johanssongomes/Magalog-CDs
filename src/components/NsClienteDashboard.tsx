@@ -1254,6 +1254,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       rowObj['Qtd Dentro'] = t.dDentro
       rowObj['Qtd Fora'] = Math.max(0, t.dPed - t.dDentro)
       rowObj['TT Geral'] = t.dPed
+      rowObj['Share %'] = fmtPct(t.dPed, dailyGrandTotal.ped)
       return rowObj
     })
     const totRow: Record<string, any> = { Rank: '', Porte: '', Transportador: 'Total Geral' }
@@ -1268,6 +1269,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     totRow['Qtd Dentro'] = dailyGrandTotal.dentro
     totRow['Qtd Fora'] = Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro)
     totRow['TT Geral'] = dailyGrandTotal.ped
+    totRow['Share %'] = dailyGrandTotal.ped > 0 ? '100,00%' : '0,00%'
     dailySheet.push(totRow)
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dailySheet), 'Diarizado Transportador')
 
@@ -1293,6 +1295,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         rowObj['Qtd Dentro'] = c.dDentro
         rowObj['Qtd Fora'] = Math.max(0, c.dPed - c.dDentro)
         rowObj['TT Geral'] = c.dPed
+        rowObj['Share %'] = fmtPct(c.dPed, dailyGrandTotal.ped)
         citySheet.push(rowObj)
       }
     }
@@ -1313,6 +1316,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     cityTotRow['Qtd Dentro'] = dailyGrandTotal.dentro
     cityTotRow['Qtd Fora'] = Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro)
     cityTotRow['TT Geral'] = dailyGrandTotal.ped
+    cityTotRow['Share %'] = dailyGrandTotal.ped > 0 ? '100,00%' : '0,00%'
     citySheet.push(cityTotRow)
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(citySheet), 'Por Cidade Cliente')
 
@@ -2059,6 +2063,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
               <col className="w-[74px]" />
               <col className="w-[66px]" />
               <col className="w-[72px]" />
+              <col className="w-[68px]" />
             </colgroup>
             <thead className="sticky top-0 z-20 bg-[#0b2545] text-white text-[10px]">
               <tr>
@@ -2157,10 +2162,19 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                 <th
                   onClick={() => handleDailySort('ped')}
                   title="Total geral de pedidos do transportador nos dias selecionados"
-                  className="sticky right-0 z-30 bg-[#0b2545] hover:bg-[#12335e] px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
+                  className="bg-[#0b2545] hover:bg-[#12335e] px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
                 >
                   <span className="inline-flex items-center justify-center gap-0.5">
                     TT Geral {renderDailySortIcon('ped')}
+                  </span>
+                </th>
+                <th
+                  onClick={() => handleDailySort('ped')}
+                  title="Participação percentual (%) do transportador no volume total de pedidos"
+                  className="sticky right-0 z-30 bg-indigo-900 hover:bg-indigo-950 px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
+                >
+                  <span className="inline-flex items-center justify-center gap-0.5">
+                    Share % {renderDailySortIcon('ped')}
                   </span>
                 </th>
               </tr>
@@ -2355,8 +2369,14 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                         )
                       })()}
                     </td>
-                    <td className="sticky right-0 z-10 bg-slate-100 px-1.5 py-1 text-center border-l border-slate-200 font-mono font-black text-slate-900 text-[11px]">
+                    <td className="bg-slate-100 px-1.5 py-1 text-center border-l border-slate-200 font-mono font-black text-slate-900 text-[11px]">
                       {t.dPed.toLocaleString('pt-BR')}
+                    </td>
+                    <td
+                      className="sticky right-0 z-10 bg-indigo-50/70 px-1.5 py-1 text-center border-l border-slate-200 font-mono font-black text-indigo-900 text-[10.5px]"
+                      title={`${t.key}: ${pctNum(t.dPed, dailyGrandTotal.ped).toFixed(2).replace('.', ',')}% do volume total (${t.dPed.toLocaleString('pt-BR')} de ${dailyGrandTotal.ped.toLocaleString('pt-BR')})`}
+                    >
+                      {pctNum(t.dPed, dailyGrandTotal.ped).toFixed(1).replace('.', ',')}%
                     </td>
                   </tr>
                 )
@@ -2453,8 +2473,11 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                 <td className="bg-[#0b2545] px-2 py-2 text-center border-l border-white/15 font-mono text-[12px] font-black text-rose-300">
                   {Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro).toLocaleString('pt-BR')}
                 </td>
-                <td className="sticky right-0 z-30 bg-[#12335e] px-2.5 py-2 text-center border-l border-white/20 font-mono text-[12.5px] font-black text-white">
+                <td className="bg-[#12335e] px-2.5 py-2 text-center border-l border-white/20 font-mono text-[12.5px] font-black text-white">
                   {dailyGrandTotal.ped.toLocaleString('pt-BR')}
+                </td>
+                <td className="sticky right-0 z-30 bg-indigo-900 px-2 py-2 text-center border-l border-white/20 font-mono text-[11.5px] font-black text-indigo-100">
+                  {dailyGrandTotal.ped > 0 ? '100,0%' : '0,0%'}
                 </td>
               </tr>
             </tfoot>
@@ -2660,10 +2683,19 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                 <th
                   onClick={() => handleCitySort('ped')}
                   title="Total geral de pedidos da cidade nos dias selecionados"
-                  className="sticky right-0 z-30 bg-[#0b2545] hover:bg-[#12335e] px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
+                  className="bg-[#0b2545] hover:bg-[#12335e] px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
                 >
                   <span className="inline-flex items-center justify-center gap-0.5">
                     TT Geral {renderCitySortIcon('ped')}
+                  </span>
+                </th>
+                <th
+                  onClick={() => handleCitySort('ped')}
+                  title="Participação percentual (%) no volume total de pedidos"
+                  className="sticky right-0 z-30 bg-indigo-900 hover:bg-indigo-950 px-1.5 py-2 text-center font-bold whitespace-nowrap border-l border-white/15 cursor-pointer select-none"
+                >
+                  <span className="inline-flex items-center justify-center gap-0.5">
+                    Share % {renderCitySortIcon('ped')}
                   </span>
                 </th>
               </tr>
@@ -2672,7 +2704,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
               {visibleLocGroups.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={(cityViewMode === 'diarizado' ? visibleDailyDates.length : 0) + 8}
+                    colSpan={(cityViewMode === 'diarizado' ? visibleDailyDates.length : 0) + 9}
                     className="py-10 text-center text-xs text-slate-400"
                   >
                     Nenhuma localização ou cidade encontrada para os filtros selecionados.
@@ -2811,8 +2843,14 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                             {dFora.toLocaleString('pt-BR')}
                           </span>
                         </td>
-                        <td className={`sticky right-0 z-10 ${isGroupRow ? 'bg-slate-200/80' : 'bg-slate-100'} px-1.5 py-1 text-center border-l border-slate-200 font-mono font-black text-slate-900 text-[11px]`}>
+                        <td className={`${isGroupRow ? 'bg-slate-200/80' : 'bg-slate-100'} px-1.5 py-1 text-center border-l border-slate-200 font-mono font-black text-slate-900 text-[11px]`}>
                           {dPed.toLocaleString('pt-BR')}
+                        </td>
+                        <td
+                          className={`sticky right-0 z-10 ${isGroupRow ? 'bg-indigo-100/80' : 'bg-indigo-50/70'} px-1.5 py-1 text-center border-l border-slate-200 font-mono font-black text-indigo-900 text-[10.5px]`}
+                          title={`${label}: ${pctNum(dPed, dailyGrandTotal.ped).toFixed(2).replace('.', ',')}% do volume total`}
+                        >
+                          {pctNum(dPed, dailyGrandTotal.ped).toFixed(1).replace('.', ',')}%
                         </td>
                       </>
                     )
@@ -2960,8 +2998,11 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                 <td className="bg-[#0b2545] px-2 py-2 text-center border-l border-white/15 font-mono text-[12px] font-black text-rose-300">
                   {Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro).toLocaleString('pt-BR')}
                 </td>
-                <td className="sticky right-0 z-30 bg-[#12335e] px-2.5 py-2 text-center border-l border-white/20 font-mono text-[12.5px] font-black text-white">
+                <td className="bg-[#12335e] px-2.5 py-2 text-center border-l border-white/20 font-mono text-[12.5px] font-black text-white">
                   {dailyGrandTotal.ped.toLocaleString('pt-BR')}
+                </td>
+                <td className="sticky right-0 z-30 bg-indigo-900 px-2 py-2 text-center border-l border-white/20 font-mono text-[11.5px] font-black text-indigo-100">
+                  {dailyGrandTotal.ped > 0 ? '100,0%' : '0,0%'}
                 </td>
               </tr>
             </tfoot>
