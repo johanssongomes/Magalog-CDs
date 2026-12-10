@@ -1921,81 +1921,95 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                 )
               })}
             </tbody>
-            <tfoot className="sticky bottom-0 z-20 bg-slate-900 text-white font-black">
+            <tfoot className="sticky bottom-0 z-20 bg-[#0b2545] text-white font-black border-t-2 border-blue-400/50 shadow-[0_-2px_8px_rgba(11,37,69,0.22)]">
               <tr>
-                <td className="sticky left-0 z-30 bg-slate-900 px-2.5 py-2 whitespace-nowrap border-r border-slate-700">
+                <td className="sticky left-0 z-30 bg-[#0b2545] px-3 py-2.5 text-xs font-black uppercase tracking-wide whitespace-nowrap border-r border-white/15">
                   Total Geral
                 </td>
                 {visibleDailyDates.map(d => {
                   const cell = analytics.dailyTotals.get(d.iso)
                   if (!cell || cell.ped === 0) {
                     return (
-                      <td key={d.iso} className="px-1 py-1.5 text-center text-slate-500 border-r border-slate-800 font-mono">
+                      <td key={d.iso} className="px-1.5 py-2 text-center text-slate-400 border-r border-white/10 font-mono text-xs">
                         -
                       </td>
                     )
                   }
                   const p = pctNum(cell.dentro, cell.ped)
                   return (
-                    <td key={d.iso} className="px-1 py-1.5 text-center border-r border-slate-800 font-mono">
-                      <div className={`text-[10.5px] font-black ${p >= 96 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                        {p.toFixed(1).replace('.', ',')}%
-                      </div>
-                      {showVolOnDaily && (
-                        <div className="text-[8.5px] text-slate-400">
-                          {cell.dentro}/{cell.ped}
+                    <td key={d.iso} className="px-1 py-1.5 text-center border-r border-white/10 font-mono">
+                      <div
+                        className={`px-1.5 py-1 rounded-md border ${
+                          p >= 96
+                            ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                            : 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                        }`}
+                      >
+                        <div className="text-[11.5px] font-black leading-tight">
+                          {p.toFixed(1).replace('.', ',')}%
                         </div>
-                      )}
+                        {showVolOnDaily && (
+                          <div className="text-[9.5px] font-semibold text-white/90 leading-tight mt-0.5">
+                            {cell.dentro}/{cell.ped}
+                          </div>
+                        )}
+                      </div>
                     </td>
                   )
                 })}
-                <td className="bg-[#0000cc] px-1.5 py-1.5 text-center border-l border-blue-400/30 font-mono">
-                  <div className="text-[11px] font-black">
+                <td className="bg-[#0000cc] px-2 py-1.5 text-center border-l border-white/20 font-mono">
+                  <div className="text-[12px] font-black text-white leading-tight">
                     {fmtPct(dailyGrandTotal.dentro, dailyGrandTotal.ped)}
                   </div>
                   {showVolOnDaily && (
-                    <div className="text-[8.5px] text-blue-100">
+                    <div className="text-[9.5px] font-semibold text-blue-100 leading-tight mt-0.5">
                       {dailyGrandTotal.dentro}/{dailyGrandTotal.ped}
                     </div>
                   )}
                 </td>
-                <td className="bg-amber-700 px-1.5 py-1.5 text-center border-l border-amber-400/30 font-mono">
-                  <div className="text-[10.5px] font-black">
-                    -{fmtPct(dailyGrandTotal.atrasoCd, dailyGrandTotal.ped)}
-                  </div>
-                  {showVolOnDaily && (
-                    <div className="text-[8.5px] text-amber-100">
-                      {dailyGrandTotal.atrasoCd} cd
+                <td className="bg-[#0b2545] px-1 py-1.5 text-center border-l border-white/15 font-mono">
+                  <div className="px-1.5 py-1 rounded-md border bg-amber-500/20 border-amber-400/50 text-amber-200">
+                    <div className="text-[11.5px] font-black leading-tight">
+                      -{fmtPct(dailyGrandTotal.atrasoCd, dailyGrandTotal.ped)}
                     </div>
-                  )}
-                </td>
-                <td className="bg-rose-900 px-1.5 py-1.5 text-center border-l border-rose-400/30 font-mono">
-                  <div className="text-[10.5px] font-black">
-                    -{fmtPct(dailyGrandTotal.atrasoTransp, dailyGrandTotal.ped)}
+                    {showVolOnDaily && (
+                      <div className="text-[9.5px] font-semibold text-amber-100 leading-tight mt-0.5">
+                        {dailyGrandTotal.atrasoCd} cd
+                      </div>
+                    )}
                   </div>
-                  {showVolOnDaily && (
-                    <div className="text-[8.5px] text-rose-100">
-                      {dailyGrandTotal.atrasoTransp} transp
-                    </div>
-                  )}
                 </td>
-                <td className="bg-[#9b0f2c] px-1.5 py-1.5 text-center border-l border-rose-400/30 font-mono">
-                  <div className="text-[10.5px] font-black">
-                    -{fmtPct(Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro), dailyGrandTotal.ped)}
+                <td className="bg-[#0b2545] px-1 py-1.5 text-center border-l border-white/15 font-mono">
+                  <div className="px-1.5 py-1 rounded-md border bg-rose-500/20 border-rose-400/50 text-rose-200">
+                    <div className="text-[11.5px] font-black leading-tight">
+                      -{fmtPct(dailyGrandTotal.atrasoTransp, dailyGrandTotal.ped)}
+                    </div>
+                    {showVolOnDaily && (
+                      <div className="text-[9.5px] font-semibold text-rose-100 leading-tight mt-0.5">
+                        {dailyGrandTotal.atrasoTransp} transp
+                      </div>
+                    )}
                   </div>
-                  {showVolOnDaily && (
-                    <div className="text-[8.5px] text-rose-100">
-                      {Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro)} fora
-                    </div>
-                  )}
                 </td>
-                <td className="bg-emerald-800 px-1.5 py-1.5 text-center border-l border-emerald-600 font-mono text-[11px] font-black text-emerald-100">
+                <td className="bg-[#0b2545] px-1 py-1.5 text-center border-l border-white/15 font-mono">
+                  <div className="px-1.5 py-1 rounded-md border bg-rose-600/35 border-rose-400/60 text-white">
+                    <div className="text-[11.5px] font-black leading-tight">
+                      -{fmtPct(Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro), dailyGrandTotal.ped)}
+                    </div>
+                    {showVolOnDaily && (
+                      <div className="text-[9.5px] font-semibold text-rose-100 leading-tight mt-0.5">
+                        {Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro)} fora
+                      </div>
+                    )}
+                  </div>
+                </td>
+                <td className="bg-[#0b2545] px-2 py-2 text-center border-l border-white/15 font-mono text-[12px] font-black text-emerald-300">
                   {dailyGrandTotal.dentro.toLocaleString('pt-BR')}
                 </td>
-                <td className="bg-slate-800 px-1.5 py-1.5 text-center border-l border-slate-600 font-mono text-[11px] font-black text-rose-300">
+                <td className="bg-[#0b2545] px-2 py-2 text-center border-l border-white/15 font-mono text-[12px] font-black text-rose-300">
                   {Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro).toLocaleString('pt-BR')}
                 </td>
-                <td className="sticky right-0 z-30 bg-[#0b2545] px-1.5 py-1.5 text-center border-l border-slate-600 font-mono text-[11px] font-black text-white">
+                <td className="sticky right-0 z-30 bg-[#12335e] px-2.5 py-2 text-center border-l border-white/20 font-mono text-[12.5px] font-black text-white">
                   {dailyGrandTotal.ped.toLocaleString('pt-BR')}
                 </td>
               </tr>
@@ -2348,9 +2362,9 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                 })
               )}
             </tbody>
-            <tfoot className="sticky bottom-0 z-20 bg-slate-900 text-white font-black">
+            <tfoot className="sticky bottom-0 z-20 bg-[#0b2545] text-white font-black border-t-2 border-blue-400/50 shadow-[0_-2px_8px_rgba(11,37,69,0.22)]">
               <tr>
-                <td className="sticky left-0 z-30 bg-slate-900 px-2.5 py-2 whitespace-nowrap border-r border-slate-700">
+                <td className="sticky left-0 z-30 bg-[#0b2545] px-3 py-2.5 text-xs font-black uppercase tracking-wide whitespace-nowrap border-r border-white/15">
                   Total Geral
                 </td>
                 {cityViewMode === 'diarizado' &&
@@ -2358,72 +2372,86 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                     const cell = analytics.dailyTotals.get(d.iso)
                     if (!cell || cell.ped === 0) {
                       return (
-                        <td key={d.iso} className="px-1 py-1.5 text-center text-slate-500 border-r border-slate-800 font-mono">
+                        <td key={d.iso} className="px-1.5 py-2 text-center text-slate-400 border-r border-white/10 font-mono text-xs">
                           -
                         </td>
                       )
                     }
                     const p = pctNum(cell.dentro, cell.ped)
                     return (
-                      <td key={d.iso} className="px-1 py-1.5 text-center border-r border-slate-800 font-mono">
-                        <div className={`text-[10.5px] font-black ${p >= 96 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                          {p.toFixed(1).replace('.', ',')}%
-                        </div>
-                        {showVolOnDaily && (
-                          <div className="text-[8.5px] text-slate-400">
-                            {cell.dentro}/{cell.ped}
+                      <td key={d.iso} className="px-1 py-1.5 text-center border-r border-white/10 font-mono">
+                        <div
+                          className={`px-1.5 py-1 rounded-md border ${
+                            p >= 96
+                              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                              : 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                          }`}
+                        >
+                          <div className="text-[11.5px] font-black leading-tight">
+                            {p.toFixed(1).replace('.', ',')}%
                           </div>
-                        )}
+                          {showVolOnDaily && (
+                            <div className="text-[9.5px] font-semibold text-white/90 leading-tight mt-0.5">
+                              {cell.dentro}/{cell.ped}
+                            </div>
+                          )}
+                        </div>
                       </td>
                     )
                   })}
-                <td className="bg-[#0000cc] px-1.5 py-1.5 text-center border-l border-blue-400/30 font-mono">
-                  <div className="text-[11px] font-black">
+                <td className="bg-[#0000cc] px-2 py-1.5 text-center border-l border-white/20 font-mono">
+                  <div className="text-[12px] font-black text-white leading-tight">
                     {fmtPct(dailyGrandTotal.dentro, dailyGrandTotal.ped)}
                   </div>
                   {showVolOnDaily && (
-                    <div className="text-[8.5px] text-blue-100">
+                    <div className="text-[9.5px] font-semibold text-blue-100 leading-tight mt-0.5">
                       {dailyGrandTotal.dentro}/{dailyGrandTotal.ped}
                     </div>
                   )}
                 </td>
-                <td className="bg-amber-700 px-1.5 py-1.5 text-center border-l border-amber-400/30 font-mono">
-                  <div className="text-[10.5px] font-black">
-                    -{fmtPct(dailyGrandTotal.atrasoCd, dailyGrandTotal.ped)}
-                  </div>
-                  {showVolOnDaily && (
-                    <div className="text-[8.5px] text-amber-100">
-                      {dailyGrandTotal.atrasoCd} cd
+                <td className="bg-[#0b2545] px-1 py-1.5 text-center border-l border-white/15 font-mono">
+                  <div className="px-1.5 py-1 rounded-md border bg-amber-500/20 border-amber-400/50 text-amber-200">
+                    <div className="text-[11.5px] font-black leading-tight">
+                      -{fmtPct(dailyGrandTotal.atrasoCd, dailyGrandTotal.ped)}
                     </div>
-                  )}
-                </td>
-                <td className="bg-rose-900 px-1.5 py-1.5 text-center border-l border-rose-400/30 font-mono">
-                  <div className="text-[10.5px] font-black">
-                    -{fmtPct(dailyGrandTotal.atrasoTransp, dailyGrandTotal.ped)}
+                    {showVolOnDaily && (
+                      <div className="text-[9.5px] font-semibold text-amber-100 leading-tight mt-0.5">
+                        {dailyGrandTotal.atrasoCd} cd
+                      </div>
+                    )}
                   </div>
-                  {showVolOnDaily && (
-                    <div className="text-[8.5px] text-rose-100">
-                      {dailyGrandTotal.atrasoTransp} transp
-                    </div>
-                  )}
                 </td>
-                <td className="bg-[#9b0f2c] px-1.5 py-1.5 text-center border-l border-rose-400/30 font-mono">
-                  <div className="text-[10.5px] font-black">
-                    -{fmtPct(Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro), dailyGrandTotal.ped)}
+                <td className="bg-[#0b2545] px-1 py-1.5 text-center border-l border-white/15 font-mono">
+                  <div className="px-1.5 py-1 rounded-md border bg-rose-500/20 border-rose-400/50 text-rose-200">
+                    <div className="text-[11.5px] font-black leading-tight">
+                      -{fmtPct(dailyGrandTotal.atrasoTransp, dailyGrandTotal.ped)}
+                    </div>
+                    {showVolOnDaily && (
+                      <div className="text-[9.5px] font-semibold text-rose-100 leading-tight mt-0.5">
+                        {dailyGrandTotal.atrasoTransp} transp
+                      </div>
+                    )}
                   </div>
-                  {showVolOnDaily && (
-                    <div className="text-[8.5px] text-rose-100">
-                      {Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro)} fora
-                    </div>
-                  )}
                 </td>
-                <td className="bg-emerald-800 px-1.5 py-1.5 text-center border-l border-emerald-600 font-mono text-[11px] font-black text-emerald-100">
+                <td className="bg-[#0b2545] px-1 py-1.5 text-center border-l border-white/15 font-mono">
+                  <div className="px-1.5 py-1 rounded-md border bg-rose-600/35 border-rose-400/60 text-white">
+                    <div className="text-[11.5px] font-black leading-tight">
+                      -{fmtPct(Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro), dailyGrandTotal.ped)}
+                    </div>
+                    {showVolOnDaily && (
+                      <div className="text-[9.5px] font-semibold text-rose-100 leading-tight mt-0.5">
+                        {Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro)} fora
+                      </div>
+                    )}
+                  </div>
+                </td>
+                <td className="bg-[#0b2545] px-2 py-2 text-center border-l border-white/15 font-mono text-[12px] font-black text-emerald-300">
                   {dailyGrandTotal.dentro.toLocaleString('pt-BR')}
                 </td>
-                <td className="bg-slate-800 px-1.5 py-1.5 text-center border-l border-slate-600 font-mono text-[11px] font-black text-rose-300">
+                <td className="bg-[#0b2545] px-2 py-2 text-center border-l border-white/15 font-mono text-[12px] font-black text-rose-300">
                   {Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro).toLocaleString('pt-BR')}
                 </td>
-                <td className="sticky right-0 z-30 bg-[#0b2545] px-1.5 py-1.5 text-center border-l border-slate-600 font-mono text-[11px] font-black text-white">
+                <td className="sticky right-0 z-30 bg-[#12335e] px-2.5 py-2 text-center border-l border-white/20 font-mono text-[12.5px] font-black text-white">
                   {dailyGrandTotal.ped.toLocaleString('pt-BR')}
                 </td>
               </tr>
