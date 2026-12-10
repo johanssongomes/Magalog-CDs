@@ -1970,9 +1970,9 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       </div>
       )}
 
-      {/* 3. MATRIZ DIARIZADA POR TRANSPORTADOR + CARD EXECUTIVO DE CAUSAS/IMPACTOS (< 96%) LADO A LADO */}
-      <div className="flex flex-col xl:flex-row items-stretch gap-4">
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden w-fit max-w-full shrink-0 flex flex-col">
+      {/* 3. MATRIZ DIARIZADA POR TRANSPORTADOR + PAINEL POR LOCALIZAÇÃO / CIDADE (100% LARGURA EMPILHADOS) */}
+      <div className="flex flex-col gap-4 w-full">
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden w-full flex flex-col">
         <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 space-y-2.5">
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div>
@@ -2643,8 +2643,8 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         </div>
       </div>
 
-      {/* PAINEL LATERAL: POR LOCALIZAÇÃO COMERCIAL / CIDADE CLIENTE (DIARIZADO / ACUMULADO) */}
-      <div className="flex-1 min-w-[340px] bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
+      {/* PAINEL INFERIOR: POR LOCALIZAÇÃO COMERCIAL / CIDADE CLIENTE (DIARIZADO / ACUMULADO) */}
+      <div className="w-full bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
         {/* Cabeçalho do Painel por Localização / Cidade Cliente */}
         <div className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2 flex-wrap bg-slate-50/70">
           <div>
