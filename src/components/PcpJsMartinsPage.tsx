@@ -100,6 +100,7 @@ import { ApiPcpTab } from './ApiPcpTab'
 import { ControleCargaTab } from './ControleCargaTab'
 import { MobileEntregasTab } from './MobileEntregasTab'
 import { RppTab } from './RppTab'
+import { getGradeLotesCache, fetchGradeLotes } from '../lib/pcpCargaService'
 
 // Mapeamento oficial da coluna STATUS para a descrição da Operação
 export const STATUS_PEDIDO_MAP: Record<string, string> = {
@@ -1894,6 +1895,42 @@ export const PcpJsMartinsPage: React.FC = () => {
   // Feedback visual ao copiar lista de pedidos separados por vírgula
   const [copiedPedidosKey, setCopiedPedidosKey] = useState<string | null>(null)
   const [copyToast, setCopyToast] = useState<string | null>(null)
+
+  // Verificação de lotes Em Processo contra a Grade de Produção (Google Sheets)
+  const [gradeLotesSet, setGradeLotesSet] = useState<Set<string>>(() => new Set())
+  const [gradeCheckedAt, setGradeCheckedAt] = useState<string>('')
+  const [gradeLoading, setGradeLoading] = useState<boolean>(false)
+  const [planFilterForaGrade, setPlanFilterForaGrade] = useState<boolean>(false)
+
+  useEffect(() => {
+    let active = true
+    getGradeLotesCache().then(cache => {
+      if (!active || !cache || !Array.isArray(cache.lotes)) return
+      setGradeLotesSet(new Set(cache.lotes.map(l => String(l).trim())))
+      if (cache.checked_at) setGradeCheckedAt(cache.checked_at)
+    })
+    return () => { active = false }
+  }, [])
+
+  const handleRefreshGradeLotes = useCallback(async (e?: React.MouseEvent) => {
+    if (e) e.stopPropagation()
+    if (gradeLoading) return
+    setGradeLoading(true)
+    try {
+      const res = await fetchGradeLotes()
+      if (res.success && Array.isArray(res.lotes)) {
+        setGradeLotesSet(new Set(res.lotes.map(l => String(l).trim())))
+        if (res.checked_at) setGradeCheckedAt(res.checked_at)
+        setCopyToast(`Grade atualizada: ${res.lotes.length.toLocaleString('pt-BR')} lotes verificados`)
+        setTimeout(() => setCopyToast(null), 2600)
+      } else {
+        setCopyToast(res.error || 'Não foi possível verificar a Grade agora.')
+        setTimeout(() => setCopyToast(null), 3200)
+      }
+    } finally {
+      setGradeLoading(false)
+    }
+  }, [gradeLoading])
 
   const handleCopyPedidosList = useCallback((pedidosRaw: string[], key: string, kind: 'pedido' | 'lote' = 'pedido') => {
     const unique = Array.from(
@@ -4696,6 +4733,63 @@ export const PcpJsMartinsPage: React.FC = () => {
           prazoCounts[f] = prazoMetrics[f].pedidos
         })
 
+        // Monitoramento permanente de lotes EM PROCESSO fora da Grade de Produção
+        // (sempre avalia EM PROCESSO mesmo quando "Em Carteira" estiver marcado no topo)
+        const normalizeLoteNum = (r: any) =>
+          String(r.numlote || r.NUMLOTE || '')
+            .replace(/\.0+$/, '')
+            .trim()
+        const isRowEmProcessoForaGrade = (r: any) => {
+          const rawOp = String(r.calc_status_op || '').toUpperCase()
+          if (!rawOp.includes('PROCESSO')) return false
+          const lote = normalizeLoteNum(r)
+          if (!lote || lote === '0' || lote === '-') return false
+          return gradeLotesSet.size > 0 && !gradeLotesSet.has(lote)
+        }
+
+        const semGradeLotesForaSet = new Set<string>()
+        const semGradeTotalLotesSet = new Set<string>()
+        const semGradePedsSet = new Set<string>()
+        let semGradePecas = 0
+        let semGradeCub = 0
+        let semGradeItems = 0
+
+        enrichedBase.forEach(r => {
+          const rawOp = String(r.calc_status_op || '').toUpperCase()
+          if (!rawOp.includes('PROCESSO')) return
+          if (planFilterRegioes.length > 0 && !planFilterRegioes.includes(r.calc_regiao)) return
+          if (planFilterDestinos.length > 0 && !planFilterDestinos.includes(r.calc_destino)) return
+          if (planFilterModalidades.length > 0 && !planFilterModalidades.includes(r.calc_modalidade)) return
+          if (planFilterCodModais.length > 0 && !planFilterCodModais.includes(r.calc_codmodal)) return
+          if (planFilterLinhas.length > 0 && !planFilterLinhas.includes(r.calc_linha)) return
+          if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return
+          if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return
+          if (planFilterFllibfat.length > 0 && !planFilterFllibfat.includes(r.calc_fllibfat)) return
+          if (planFilterCanal.length > 0 && !planFilterCanal.includes(r.calc_canal)) return
+          if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return
+          if (!matchSearch(r)) return
+
+          const lote = normalizeLoteNum(r)
+          if (!lote || lote === '0' || lote === '-') return
+          semGradeTotalLotesSet.add(lote)
+          if (gradeLotesSet.size > 0 && !gradeLotesSet.has(lote)) {
+            semGradeLotesForaSet.add(lote)
+            if (r.calc_ped) semGradePedsSet.add(r.calc_ped)
+            semGradePecas += Number(r.calc_qtd) || 0
+            semGradeCub += Number(r.calc_cub) || 0
+            semGradeItems++
+          }
+        })
+
+        const semGradeMetrics = {
+          lotesFora: semGradeLotesForaSet.size,
+          lotesForaList: Array.from(semGradeLotesForaSet),
+          totalLotesProcesso: semGradeTotalLotesSet.size,
+          pedidos: semGradePedsSet.size || semGradeItems,
+          pecas: semGradePecas,
+          cubagem: semGradeCub,
+        }
+
         const enrichedFiltered = enrichedBase.filter(r => {
           if (planFilterRegioes.length > 0 && !planFilterRegioes.includes(r.calc_regiao)) return false
           if (planFilterDestinos.length > 0 && !planFilterDestinos.includes(r.calc_destino)) return false
@@ -4708,7 +4802,9 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (planFilterPrazos.length > 0 && !planFilterPrazos.includes(r.calc_prazo)) return false
           if (planFilterCanal.length > 0 && !planFilterCanal.includes(r.calc_canal)) return false
           if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return false
-          if (planFilterStatusOp.length > 0) {
+          if (planFilterForaGrade) {
+            if (!isRowEmProcessoForaGrade(r)) return false
+          } else if (planFilterStatusOp.length > 0) {
             const raw = String(r.calc_status_op || '').toUpperCase()
             const matchStatus = planFilterStatusOp.some(st => {
               if (st === 'EM CARTEIRA') return raw.includes('CARTEIRA')
@@ -4722,8 +4818,8 @@ export const PcpJsMartinsPage: React.FC = () => {
         })
 
         // Controle de visibilidade dinâmica das colunas conforme o filtro STATUS OPERAÇÃO
-        const showCarteira = planFilterStatusOp.length === 0 || planFilterStatusOp.includes('EM CARTEIRA')
-        const showProcesso = planFilterStatusOp.length === 0 || planFilterStatusOp.includes('EM PROCESSO')
+        const showCarteira = !planFilterForaGrade && (planFilterStatusOp.length === 0 || planFilterStatusOp.includes('EM CARTEIRA'))
+        const showProcesso = planFilterForaGrade || planFilterStatusOp.length === 0 || planFilterStatusOp.includes('EM PROCESSO')
 
         // Base para a Visão Comparativa (aplica filtros ativos incluindo Status Operação quando filtrado)
         const enrichedForComparative = enrichedBase.filter(r => {
@@ -4738,7 +4834,9 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (planFilterPrazos.length > 0 && !planFilterPrazos.includes(r.calc_prazo)) return false
           if (planFilterCanal.length > 0 && !planFilterCanal.includes(r.calc_canal)) return false
           if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return false
-          if (planFilterStatusOp.length > 0) {
+          if (planFilterForaGrade) {
+            if (!isRowEmProcessoForaGrade(r)) return false
+          } else if (planFilterStatusOp.length > 0) {
             const raw = String(r.calc_status_op || '').toUpperCase()
             const matchStatus = planFilterStatusOp.some(st => {
               if (st === 'EM CARTEIRA') return raw.includes('CARTEIRA')
@@ -7000,17 +7098,20 @@ export const PcpJsMartinsPage: React.FC = () => {
                   </span>
                   <button
                     type="button"
-                    onClick={() => setPlanFilterPrazos([])}
+                    onClick={() => {
+                      setPlanFilterPrazos([])
+                      setPlanFilterForaGrade(false)
+                    }}
                     title="Exibir todos os prazos"
                     className={`flex flex-col rounded-xl border transition-all cursor-pointer text-left overflow-hidden w-[104px] sm:w-[112px] shrink-0 shadow-2xs hover:shadow-xs ${
-                      planFilterPrazos.length === 0
+                      planFilterPrazos.length === 0 && !planFilterForaGrade
                         ? 'ring-2 ring-slate-800 border-slate-800 shadow-sm'
                         : 'border-slate-200/90 hover:border-slate-300 bg-white'
                     }`}
                   >
                     <div
                       className={`px-2 py-1.5 text-center flex items-center justify-center leading-tight ${
-                        planFilterPrazos.length === 0
+                        planFilterPrazos.length === 0 && !planFilterForaGrade
                           ? 'bg-[#071739] text-white border-b border-[#071739]'
                           : 'bg-slate-100 text-slate-700 border-b border-slate-200'
                       }`}
@@ -7041,6 +7142,109 @@ export const PcpJsMartinsPage: React.FC = () => {
                     </div>
                   </button>
                 </div>
+
+                {/* Card: Lotes Em Processo x Grade de Produção (antes do Vencido) */}
+                {(() => {
+                  const hasGradeData = gradeLotesSet.size > 0
+                  const hasFora = hasGradeData && semGradeMetrics.lotesFora > 0
+                  const hasPed = semGradeMetrics.pedidos > 0
+                  const hasPcs = semGradeMetrics.pecas > 0
+                  const hasCub = Number((semGradeMetrics.cubagem || 0).toFixed(1)) > 0
+                  const headerStyle = !hasGradeData
+                    ? 'bg-slate-200 text-slate-700 border-b border-slate-300'
+                    : hasFora
+                    ? planFilterForaGrade
+                      ? 'bg-orange-600 text-white border-b border-orange-700'
+                      : 'bg-orange-100 text-orange-900 border-b border-orange-200'
+                    : planFilterForaGrade
+                    ? 'bg-emerald-600 text-white border-b border-emerald-700'
+                    : 'bg-emerald-100 text-emerald-900 border-b border-emerald-200'
+                  const ringStyle = hasFora
+                    ? 'ring-2 ring-orange-600 border-orange-600'
+                    : 'ring-2 ring-emerald-600 border-emerald-600'
+                  const topLabelStyle = !hasGradeData
+                    ? 'text-slate-500'
+                    : hasFora
+                    ? 'text-orange-700'
+                    : 'text-emerald-700'
+
+                  return (
+                    <div className="flex flex-col items-center gap-1 shrink-0">
+                      <div className="flex items-center gap-1 leading-none">
+                        <span className={`text-[11px] font-black tracking-tight whitespace-nowrap ${topLabelStyle}`}>
+                          {!hasGradeData
+                            ? 'Grade'
+                            : hasFora
+                            ? `${semGradeMetrics.lotesFora} lote${semGradeMetrics.lotesFora > 1 ? 's' : ''} fora`
+                            : `OK • ${semGradeMetrics.totalLotesProcesso} L`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleRefreshGradeLotes}
+                          disabled={gradeLoading}
+                          title={
+                            gradeCheckedAt
+                              ? `Atualizar Grade ao vivo (última: ${gradeCheckedAt} • ${gradeLotesSet.size} lotes na Grade)`
+                              : 'Verificar lotes na Grade de Produção (Google Sheets)'
+                          }
+                          className="p-0.5 rounded hover:bg-slate-200/80 text-slate-500 hover:text-blue-700 cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw size={10} className={gradeLoading ? 'animate-spin text-blue-600' : ''} />
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!hasGradeData) {
+                            handleRefreshGradeLotes()
+                            return
+                          }
+                          setPlanFilterForaGrade(v => !v)
+                        }}
+                        title={
+                          !hasGradeData
+                            ? 'Clique para consultar a Grade de Produção no Google Sheets'
+                            : hasFora
+                            ? `${semGradeMetrics.lotesFora} de ${semGradeMetrics.totalLotesProcesso} lote(s) Em Processo ainda não lançados na Grade. Clique para filtrar.${gradeCheckedAt ? ` (Grade: ${gradeCheckedAt})` : ''}`
+                            : `Todos os ${semGradeMetrics.totalLotesProcesso} lote(s) Em Processo já estão lançados na Grade!${gradeCheckedAt ? ` (Grade: ${gradeCheckedAt})` : ''}`
+                        }
+                        className={`flex flex-col rounded-xl border transition-all cursor-pointer text-left overflow-hidden w-[108px] sm:w-[116px] shrink-0 shadow-2xs hover:shadow-xs ${
+                          planFilterForaGrade
+                            ? `${ringStyle} shadow-sm`
+                            : 'border-slate-200/90 hover:border-slate-300 bg-white'
+                        }`}
+                      >
+                        <div className={`px-2 py-1.5 text-center flex items-center justify-center leading-tight ${headerStyle}`}>
+                          <span className="text-[12px] font-black italic tracking-wide whitespace-nowrap">
+                            {!hasGradeData ? 'Ver Grade' : hasFora ? 'Sem Grade' : 'Na Grade ✓'}
+                          </span>
+                        </div>
+                        <div className="px-2.5 py-2 flex flex-col gap-1.5 bg-white leading-none">
+                          <div className="flex items-baseline justify-between gap-1">
+                            <span className="text-slate-500 font-extrabold text-[10px] uppercase tracking-wide">Ped</span>
+                            <span className={`font-sans tabular-nums text-[14px] ${!hasPed ? 'font-bold text-slate-300' : 'font-black text-orange-700'}`}>
+                              {hasPed ? semGradeMetrics.pedidos.toLocaleString('pt-BR') : '-'}
+                            </span>
+                          </div>
+                          <div className="flex items-baseline justify-between gap-1">
+                            <span className="text-slate-500 font-extrabold text-[10px] uppercase tracking-wide">Pçs</span>
+                            <span className={`font-sans tabular-nums text-[12.5px] ${hasPcs ? 'font-extrabold text-slate-800' : 'font-bold text-slate-300'}`}>
+                              {hasPcs ? Math.round(semGradeMetrics.pecas).toLocaleString('pt-BR') : '-'}
+                            </span>
+                          </div>
+                          <div className="flex items-baseline justify-between gap-1">
+                            <span className="text-slate-500 font-extrabold text-[10px] uppercase tracking-wide">m³</span>
+                            <span className={`font-sans tabular-nums text-[12.5px] ${hasCub ? 'font-extrabold text-slate-800' : 'font-bold text-slate-300'}`}>
+                              {hasCub
+                                ? semGradeMetrics.cubagem.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+                                : '-'}
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                    </div>
+                  )
+                })()}
 
                 {/* Cards de cada Faixa de Prazo */}
                 {PRAZO_FAIXAS.map(faixa => {
