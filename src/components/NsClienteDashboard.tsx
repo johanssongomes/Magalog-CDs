@@ -893,9 +893,51 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     return map
   }, [dailyTranspRows])
 
-  // Classificação dinâmica de Porte por % de Participação no Volume Total (Share %)
+  // Total de pedidos da operação SEM o filtro de Transportador (para manter Porte e Share % reais ao filtrar 1 ou mais transportadores)
+  const allTranspTotalPed = useMemo(() => {
+    if (selectedTransps.length === 0) return dailyGrandTotal.ped
+    const semSet = new Set(selectedSemanas)
+    const modalSet = new Set(selectedModais)
+    const ofSet = new Set(selectedOfensores)
+    const origSet = new Set(selectedOrigens)
+    const useDateSubset = selectedDailyDates.length > 0 && visibleDailyDates.length < analytics.dailyDates.length
+    const allowedDates = useDateSubset ? new Set(visibleDailyDates.map(d => d.iso)) : null
+
+    let count = 0
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i]
+      if (semSet.size > 0 && iSemana >= 0 && !semSet.has(r[iSemana])) continue
+      if (modalSet.size > 0 && iModalTransp >= 0 && !modalSet.has(r[iModalTransp])) continue
+      if (ofSet.size > 0 && iOfensor >= 0 && !ofSet.has(r[iOfensor])) continue
+      if (origSet.size > 0 && iOrigem >= 0 && !origSet.has(r[iOrigem])) continue
+      const rawDt = iDtPrev >= 0 ? r[iDtPrev] : ''
+      const dtInfo = parseBrDateToIso(rawDt)
+      if (!dtInfo) continue
+      if (allowedDates && !allowedDates.has(dtInfo.iso)) continue
+      count += 1
+    }
+    return count > 0 ? count : dailyGrandTotal.ped
+  }, [
+    rows,
+    selectedTransps.length,
+    selectedSemanas,
+    selectedModais,
+    selectedOfensores,
+    selectedOrigens,
+    selectedDailyDates.length,
+    visibleDailyDates,
+    analytics.dailyDates.length,
+    dailyGrandTotal.ped,
+    iSemana,
+    iModalTransp,
+    iOfensor,
+    iOrigem,
+    iDtPrev,
+  ])
+
+  // Classificação dinâmica de Porte por % de Participação no Volume Total (Share % real da operação)
   const transpPorteMap = useMemo(() => {
-    const totPed = dailyGrandTotal.ped || 1
+    const totPed = allTranspTotalPed || 1
     const numDays = Math.max(1, visibleDailyDates.length)
     const map = new Map<string, { porte: CarrierPorte; sharePct: number; avgPerDay: number }>()
     for (const t of dailyTranspRows) {
@@ -907,7 +949,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       })
     }
     return map
-  }, [dailyTranspRows, dailyGrandTotal.ped, visibleDailyDates.length])
+  }, [dailyTranspRows, allTranspTotalPed, visibleDailyDates.length])
 
   const porteCounts = useMemo(() => {
     const counts: Record<CarrierPorte, number> = { GG: 0, G: 0, M: 0, P: 0 }
@@ -1254,7 +1296,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       rowObj['Qtd Dentro'] = t.dDentro
       rowObj['Qtd Fora'] = Math.max(0, t.dPed - t.dDentro)
       rowObj['TT Geral'] = t.dPed
-      rowObj['Share %'] = fmtPct(t.dPed, dailyGrandTotal.ped)
+      rowObj['Share %'] = fmtPct(t.dPed, allTranspTotalPed)
       return rowObj
     })
     const totRow: Record<string, any> = { Rank: '', Porte: '', Transportador: 'Total Geral' }
@@ -1269,7 +1311,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     totRow['Qtd Dentro'] = dailyGrandTotal.dentro
     totRow['Qtd Fora'] = Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro)
     totRow['TT Geral'] = dailyGrandTotal.ped
-    totRow['Share %'] = dailyGrandTotal.ped > 0 ? '100,00%' : '0,00%'
+    totRow['Share %'] = fmtPct(dailyGrandTotal.ped, allTranspTotalPed)
     dailySheet.push(totRow)
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dailySheet), 'Diarizado Transportador')
 
@@ -2356,9 +2398,9 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                     </td>
                     <td
                       className="sticky right-0 z-10 bg-indigo-50/70 px-1.5 py-1 text-center border-l border-slate-200 font-mono font-black text-indigo-900 text-[10.5px]"
-                      title={`${t.key}: ${pctNum(t.dPed, dailyGrandTotal.ped).toFixed(2).replace('.', ',')}% do volume total (${t.dPed.toLocaleString('pt-BR')} de ${dailyGrandTotal.ped.toLocaleString('pt-BR')})`}
+                      title={`${t.key}: ${pctNum(t.dPed, allTranspTotalPed).toFixed(2).replace('.', ',')}% do volume total (${t.dPed.toLocaleString('pt-BR')} de ${allTranspTotalPed.toLocaleString('pt-BR')})`}
                     >
-                      {pctNum(t.dPed, dailyGrandTotal.ped).toFixed(1).replace('.', ',')}%
+                      {pctNum(t.dPed, allTranspTotalPed).toFixed(1).replace('.', ',')}%
                     </td>
                   </tr>
                 )
@@ -2459,7 +2501,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                   {dailyGrandTotal.ped.toLocaleString('pt-BR')}
                 </td>
                 <td className="sticky right-0 z-30 bg-indigo-900 px-2 py-2 text-center border-l border-white/20 font-mono text-[11.5px] font-black text-indigo-100">
-                  {dailyGrandTotal.ped > 0 ? '100,0%' : '0,0%'}
+                  {pctNum(dailyGrandTotal.ped, allTranspTotalPed).toFixed(1).replace('.', ',')}%
                 </td>
               </tr>
             </tfoot>
