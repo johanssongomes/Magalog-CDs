@@ -65,7 +65,7 @@ ORACLE_PORT = int(os.environ.get("ORACLE_PORT", 1524))
 ORACLE_SERVICE = os.environ.get("ORACLE_SERVICE", "MLPDW")
 
 # Credenciais Supabase com fallback seguro embutido
-DEFAULT_SUPABASE_URL = "https://alwkfgqylejckbgienju.supabase.co"
+DEFAULT_SUPABASE_URL = "https://lihxhfcduoaftsvxhsio.supabase.co"
 _B64_KEY = "c2Jfc2VjcmV0XzRpOG5HSnpHQmFSSkYySE5YS1RDbEFfWVV1aTRLQ3k="
 DEFAULT_SUPABASE_KEY = base64.b64decode(_B64_KEY).decode("utf-8")
 

@@ -2,8 +2,8 @@ const fs = require('fs');
 const xlsx = require('xlsx');
 const { createClient } = require('@supabase/supabase-js');
 
-const supabaseUrl = 'https://alwkfgqylejckbgienju.supabase.co';
-const supabaseKey = 'sb_publishable_dG6fHMjcet0Iek_PiS52IA_1xiveTKh';
+const supabaseUrl = 'https://lihxhfcduoaftsvxhsio.supabase.co';
+const supabaseKey = 'sb_publishable_5nov7U2W5WelFQnB_c8vJQ_4D8gI4Sh';
 const supabase = createClient(supabaseUrl, supabaseKey);
 
 async function uploadSupply() {

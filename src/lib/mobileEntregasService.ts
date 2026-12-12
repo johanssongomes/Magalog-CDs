@@ -1,6 +1,7 @@
 import { supabase } from './supabase'
+import { fetchVersionedStorageJson } from './storageCache'
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || 'https://alwkfgqylejckbgienju.supabase.co'
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || 'https://lihxhfcduoaftsvxhsio.supabase.co'
 export const MOBILE_ENTREGAS_BUCKET = 'pcp-mobile-entregas'
 
 export interface MobileStatusOption {
@@ -110,10 +111,13 @@ export async function fetchMobileEntregasSnapshot(): Promise<{
     if (!mRes.ok) return { manifest: null, records: [] }
     const manifest = (await mRes.json()) as MobileEntregasManifest
     const file = manifest.file || 'latest.json'
-    const dUrl = `${SUPABASE_URL}/storage/v1/object/public/${MOBILE_ENTREGAS_BUCKET}/${file}?t=${encodeURIComponent(manifest.updated_at || String(Date.now()))}`
-    const dRes = await fetch(dUrl, { cache: 'no-store' })
-    if (!dRes.ok) return { manifest, records: [] }
-    const data = await dRes.json()
+    const baseUrl = `${SUPABASE_URL}/storage/v1/object/public/${MOBILE_ENTREGAS_BUCKET}/${file}`
+    const data = await fetchVersionedStorageJson<{ records?: MobileDeliveryOrder[] }>(
+      `${MOBILE_ENTREGAS_BUCKET}/${file}`,
+      manifest.updated_at,
+      baseUrl
+    )
+    if (!data) return { manifest, records: [] }
     return {
       manifest,
       records: Array.isArray(data?.records) ? (data.records as MobileDeliveryOrder[]) : [],

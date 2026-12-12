@@ -92,11 +92,11 @@ export default async function handler(req, res) {
   }
 
   try {
-    const supabaseUrl = process.env.VITE_SUPABASE_URL || 'https://alwkfgqylejckbgienju.supabase.co'
+    const supabaseUrl = process.env.VITE_SUPABASE_URL || 'https://lihxhfcduoaftsvxhsio.supabase.co'
     const supabaseKey =
       process.env.SUPABASE_SERVICE_ROLE_KEY ||
       process.env.VITE_SUPABASE_ANON_KEY ||
-      'sb_publishable_dG6fHMjcet0Iek_PiS52IA_1xiveTKh'
+      'sb_publishable_5nov7U2W5WelFQnB_c8vJQ_4D8gI4Sh'
 
     const supabase = createClient(supabaseUrl, supabaseKey, {
       auth: { persistSession: false }

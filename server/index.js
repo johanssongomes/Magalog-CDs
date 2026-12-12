@@ -15,8 +15,8 @@ const __dirname = path.dirname(__filename)
 const DATA_FILE = path.join(__dirname, '../data.json')
 
 // Supabase Client no Server Node
-const supabaseUrl = process.env.VITE_SUPABASE_URL || 'https://alwkfgqylejckbgienju.supabase.co'
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_dG6fHMjcet0Iek_PiS52IA_1xiveTKh'
+const supabaseUrl = process.env.VITE_SUPABASE_URL || 'https://lihxhfcduoaftsvxhsio.supabase.co'
+const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_5nov7U2W5WelFQnB_c8vJQ_4D8gI4Sh'
 
 // Desativa verificação SSL restritiva do Node local se houver proxy corporativo/VPN
 if (process.env.NODE_ENV !== 'production') {

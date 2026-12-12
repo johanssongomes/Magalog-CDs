@@ -27,7 +27,7 @@ if env_file.exists():
         k, v = line.split("=", 1)
         os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
-SUPABASE_URL = os.environ.get("VITE_SUPABASE_URL") or "https://alwkfgqylejckbgienju.supabase.co"
+SUPABASE_URL = os.environ.get("VITE_SUPABASE_URL") or "https://lihxhfcduoaftsvxhsio.supabase.co"
 SUPABASE_KEY = (
     os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
     or os.environ.get("VITE_SUPABASE_ANON_KEY")

@@ -24,7 +24,7 @@ WIS_USER = os.environ.get("WIS_USER", "joh_gomes")
 WIS_PWD = os.environ.get("WIS_PWD", "vAstLW3Ut4Opr2FAhoD251uj!H")
 
 # Configuração Supabase
-SUPABASE_URL = "https://alwkfgqylejckbgienju.supabase.co"
+SUPABASE_URL = "https://lihxhfcduoaftsvxhsio.supabase.co"
 _B64_KEY = "c2Jfc2VjcmV0XzRpOG5HSnpHQmFSSkYySE5YS1RDbEFfWVV1aTRLQ3k="
 SUPABASE_KEY = base64.b64decode(_B64_KEY).decode("utf-8")
 

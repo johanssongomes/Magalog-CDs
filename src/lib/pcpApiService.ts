@@ -1,6 +1,7 @@
 import { supabase } from './supabase'
+import { fetchVersionedStorageJson } from './storageCache'
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || 'https://alwkfgqylejckbgienju.supabase.co'
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || 'https://lihxhfcduoaftsvxhsio.supabase.co'
 export const PCP_API_BUCKET = 'pcp-api-orders'
 
 export const PCP_API_STATUS_MAP: Record<number, string> = {
@@ -153,10 +154,13 @@ export async function fetchPcpApiManifest(): Promise<PcpApiManifest | null> {
 }
 
 export async function fetchPcpApiChunk(file: string, cacheKey?: string): Promise<PcpApiOrder[]> {
-  const url = `${SUPABASE_URL}/storage/v1/object/public/${PCP_API_BUCKET}/${file}?t=${encodeURIComponent(cacheKey || String(Date.now()))}`
-  const res = await fetch(url, { cache: 'no-store' })
-  if (!res.ok) return []
-  const data = (await res.json()) as CompactChunkFile
+  const baseUrl = `${SUPABASE_URL}/storage/v1/object/public/${PCP_API_BUCKET}/${file}`
+  const data = await fetchVersionedStorageJson<CompactChunkFile>(
+    `${PCP_API_BUCKET}/${file}`,
+    cacheKey,
+    baseUrl
+  )
+  if (!data) return []
   const plans = data.plans || []
   const rows = data.rows || []
 

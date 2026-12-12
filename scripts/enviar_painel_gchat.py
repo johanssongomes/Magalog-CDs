@@ -30,7 +30,7 @@ import requests
 
 urllib3.disable_warnings()
 
-DEFAULT_SUPABASE_URL = "https://alwkfgqylejckbgienju.supabase.co"
+DEFAULT_SUPABASE_URL = "https://lihxhfcduoaftsvxhsio.supabase.co"
 _B64_KEY = "c2Jfc2VjcmV0XzRpOG5HSnpHQmFSSkYySE5YS1RDbEFfWVV1aTRLQ3k="
 DEFAULT_SUPABASE_KEY = base64.b64decode(_B64_KEY).decode("utf-8")
 
