@@ -10,6 +10,9 @@ import hashlib
 import datetime
 from pathlib import Path
 import requests
+import urllib3
+
+urllib3.disable_warnings()
 
 
 def _load_local_env():
@@ -105,6 +108,7 @@ def upload_bytes_to_r2(object_key: str, data: bytes, content_type: str = "applic
         url,
         data=data,
         timeout=timeout,
+        verify=False,
         headers={
             "Content-Type": content_type,
             "x-amz-content-sha256": payload_hash,

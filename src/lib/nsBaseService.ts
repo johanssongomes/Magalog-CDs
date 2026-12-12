@@ -131,53 +131,76 @@ export async function fetchNsBaseSnapshot(): Promise<{
     if (chosen.storage_mode === 'metrics') {
       const version = chosen.updated_at || ''
       const cacheKey = `${NS_BASE_BUCKET}/metrics_all`
+      const expectedRows = Number(chosen.total_rows || 0)
       if (version) {
         const cachedRows = await getCachedBlob<string[][]>(cacheKey, version)
-        if (cachedRows) {
+        if (cachedRows && (expectedRows === 0 || cachedRows.length >= expectedRows)) {
           return { manifest: chosen, columns, rows: cachedRows }
         }
       }
-      const chunks = await Promise.all(
-        files.map(async cellKey => {
-          const { data, error } = await supabase
-            .from('performance_metrics')
-            .select('value')
-            .eq('cell_key', cellKey)
-            .maybeSingle()
-          if (error || !data?.value) return [] as string[][]
-          try {
-            const parsed = JSON.parse(data.value)
-            return Array.isArray(parsed?.rows) ? (parsed.rows as string[][]) : []
-          } catch {
-            return [] as string[][]
-          }
-        })
-      )
+      // Carrega em lotes de 3 com retry para evitar timeout/limite de conexões simultâneas
+      const chunks: string[][][] = new Array(files.length).fill([])
+      const concurrency = 3
+      for (let i = 0; i < files.length; i += concurrency) {
+        const batch = files.slice(i, i + concurrency)
+        await Promise.all(
+          batch.map(async (cellKey, bIdx) => {
+            for (let attempt = 0; attempt < 3; attempt++) {
+              const { data, error } = await supabase
+                .from('performance_metrics')
+                .select('value')
+                .eq('cell_key', cellKey)
+                .maybeSingle()
+              if (!error && data?.value) {
+                try {
+                  const parsed = JSON.parse(data.value)
+                  if (Array.isArray(parsed?.rows)) {
+                    chunks[i + bIdx] = parsed.rows as string[][]
+                    return
+                  }
+                } catch {}
+              }
+              await new Promise(r => setTimeout(r, 400 * (attempt + 1)))
+            }
+          })
+        )
+      }
       const rows: string[][] = []
       for (const ch of chunks) {
         for (let i = 0; i < ch.length; i++) rows.push(ch[i])
       }
-      if (version && rows.length > 0) {
+      if (version && rows.length > 0 && (expectedRows === 0 || rows.length >= expectedRows)) {
         await setCachedBlob(cacheKey, version, rows)
       }
       return { manifest: chosen, columns, rows }
     }
 
-    // Modo Storage público: R2 (Egress grátis) + cache IndexedDB + fallback Supabase
+    // Modo Storage público: R2 (Egress grátis) + cache IndexedDB + fallback Supabase (em lotes de 4)
     const version = chosen.updated_at || ''
-    const chunks = await Promise.all(
-      files.map(async fname => {
-        const r2Url = buildR2Url(NS_BASE_BUCKET, fname)
-        const sbUrl = `${SUPABASE_URL}/storage/v1/object/public/${NS_BASE_BUCKET}/${fname}`
-        const json = await fetchVersionedStorageJson<{ rows?: string[][] }>(
-          `${NS_BASE_BUCKET}/${fname}`,
-          version,
-          r2Url,
-          sbUrl
-        )
-        return Array.isArray(json?.rows) ? (json.rows as string[][]) : []
-      })
-    )
+    const chunks: string[][][] = new Array(files.length).fill([])
+    const r2Concurrency = 4
+    for (let i = 0; i < files.length; i += r2Concurrency) {
+      const batch = files.slice(i, i + r2Concurrency)
+      await Promise.all(
+        batch.map(async (fname, bIdx) => {
+          const r2Url = buildR2Url(NS_BASE_BUCKET, fname)
+          const sbUrl = `${SUPABASE_URL}/storage/v1/object/public/${NS_BASE_BUCKET}/${fname}`
+          for (let attempt = 0; attempt < 2; attempt++) {
+            const json = await fetchVersionedStorageJson<{ rows?: string[][] }>(
+              `${NS_BASE_BUCKET}/${fname}`,
+              version,
+              r2Url,
+              sbUrl
+            )
+            if (Array.isArray(json?.rows)) {
+              chunks[i + bIdx] = json.rows as string[][]
+              return
+            }
+            await new Promise(r => setTimeout(r, 300 * (attempt + 1)))
+          }
+        })
+      )
+    }
 
     const rows: string[][] = []
     for (const ch of chunks) {
@@ -212,8 +235,8 @@ export async function uploadNsBaseSnapshot(
     const nowIso = new Date().toISOString()
 
     // 1. Tenta primeiro via endpoint serverless (/api/ns/upload -> Cloudflare R2 / Storage)
-    // 2.000 linhas (~2,2 MB) para ficar sempre abaixo do limite de 4,5 MB da Vercel Serverless
-    const storageChunkSize = 2000
+    // 1.500 linhas (~1,6 MB) para ficar sempre bem abaixo do limite de 4,5 MB da Vercel Serverless
+    const storageChunkSize = 1500
     const firstSlice = rows.slice(0, storageChunkSize)
     onProgress?.(22, 'Verificando canal de armazenamento...')
     const canUseServerless = await tryUploadViaServerless('chunk_0.json', { rows: firstSlice })
