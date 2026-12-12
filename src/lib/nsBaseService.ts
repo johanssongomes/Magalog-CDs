@@ -1,5 +1,5 @@
 import { supabase } from './supabase'
-import { buildR2Url, fetchStorageManifestJson, fetchVersionedStorageJson } from './storageCache'
+import { buildR2Url, fetchStorageManifestJson, fetchVersionedStorageJson, getCachedBlob, setCachedBlob } from './storageCache'
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || 'https://lihxhfcduoaftsvxhsio.supabase.co'
 
@@ -129,6 +129,14 @@ export async function fetchNsBaseSnapshot(): Promise<{
     if (files.length === 0) return { manifest: chosen, columns, rows: [] }
 
     if (chosen.storage_mode === 'metrics') {
+      const version = chosen.updated_at || ''
+      const cacheKey = `${NS_BASE_BUCKET}/metrics_all`
+      if (version) {
+        const cachedRows = await getCachedBlob<string[][]>(cacheKey, version)
+        if (cachedRows) {
+          return { manifest: chosen, columns, rows: cachedRows }
+        }
+      }
       const chunks = await Promise.all(
         files.map(async cellKey => {
           const { data, error } = await supabase
@@ -148,6 +156,9 @@ export async function fetchNsBaseSnapshot(): Promise<{
       const rows: string[][] = []
       for (const ch of chunks) {
         for (let i = 0; i < ch.length; i++) rows.push(ch[i])
+      }
+      if (version && rows.length > 0) {
+        await setCachedBlob(cacheKey, version, rows)
       }
       return { manifest: chosen, columns, rows }
     }
@@ -200,8 +211,9 @@ export async function uploadNsBaseSnapshot(
   try {
     const nowIso = new Date().toISOString()
 
-    // 1. Tenta primeiro via endpoint serverless (/api/ns/upload -> Storage ns-base com Service Role)
-    const storageChunkSize = 4000
+    // 1. Tenta primeiro via endpoint serverless (/api/ns/upload -> Cloudflare R2 / Storage)
+    // 2.000 linhas (~2,2 MB) para ficar sempre abaixo do limite de 4,5 MB da Vercel Serverless
+    const storageChunkSize = 2000
     const firstSlice = rows.slice(0, storageChunkSize)
     onProgress?.(22, 'Verificando canal de armazenamento...')
     const canUseServerless = await tryUploadViaServerless('chunk_0.json', { rows: firstSlice })
