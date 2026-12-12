@@ -56,6 +56,19 @@ def ensure_bucket(session: requests.Session):
 
 def upload_json(session: requests.Session, fname: str, obj):
     raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    try:
+        import r2_storage
+        if r2_storage.is_r2_configured():
+            for attempt in range(3):
+                try:
+                    if r2_storage.upload_bytes_to_r2(f"{BUCKET}/{fname}", raw, "application/json", timeout=90):
+                        return True
+                except Exception as r2e:
+                    print(f"[NS BASE] R2 upload '{fname}' tentativa {attempt+1} falhou: {r2e}")
+                    time.sleep(1.5)
+    except Exception:
+        pass
+
     url = f"{SUPABASE_URL}/storage/v1/object/{BUCKET}/{fname}"
     hdrs = {
         "apikey": SUPABASE_KEY,

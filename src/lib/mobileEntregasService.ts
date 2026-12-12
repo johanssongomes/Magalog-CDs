@@ -1,5 +1,5 @@
 import { supabase } from './supabase'
-import { fetchVersionedStorageJson } from './storageCache'
+import { buildR2Url, fetchStorageManifestJson, fetchVersionedStorageJson } from './storageCache'
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || 'https://lihxhfcduoaftsvxhsio.supabase.co'
 export const MOBILE_ENTREGAS_BUCKET = 'pcp-mobile-entregas'
@@ -106,16 +106,16 @@ export async function fetchMobileEntregasSnapshot(): Promise<{
   records: MobileDeliveryOrder[]
 }> {
   try {
-    const mUrl = `${SUPABASE_URL}/storage/v1/object/public/${MOBILE_ENTREGAS_BUCKET}/manifest.json?t=${Date.now()}`
-    const mRes = await fetch(mUrl, { cache: 'no-store' })
-    if (!mRes.ok) return { manifest: null, records: [] }
-    const manifest = (await mRes.json()) as MobileEntregasManifest
+    const manifest = await fetchStorageManifestJson<MobileEntregasManifest>(MOBILE_ENTREGAS_BUCKET, SUPABASE_URL)
+    if (!manifest) return { manifest: null, records: [] }
     const file = manifest.file || 'latest.json'
-    const baseUrl = `${SUPABASE_URL}/storage/v1/object/public/${MOBILE_ENTREGAS_BUCKET}/${file}`
+    const r2Url = buildR2Url(MOBILE_ENTREGAS_BUCKET, file)
+    const sbUrl = `${SUPABASE_URL}/storage/v1/object/public/${MOBILE_ENTREGAS_BUCKET}/${file}`
     const data = await fetchVersionedStorageJson<{ records?: MobileDeliveryOrder[] }>(
       `${MOBILE_ENTREGAS_BUCKET}/${file}`,
       manifest.updated_at,
-      baseUrl
+      r2Url,
+      sbUrl
     )
     if (!data) return { manifest, records: [] }
     return {

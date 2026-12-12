@@ -1,5 +1,5 @@
 import { supabase } from './supabase'
-import { fetchVersionedStorageJson } from './storageCache'
+import { buildR2Url, fetchStorageManifestJson, fetchVersionedStorageJson } from './storageCache'
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || 'https://lihxhfcduoaftsvxhsio.supabase.co'
 export const PCP_CARGA_BUCKET = 'pcp-controle-carga'
@@ -125,22 +125,17 @@ export function formatDateTimeBR(raw?: string | null): string {
 }
 
 export async function fetchPcpCargaManifest(): Promise<PcpCargaManifest | null> {
-  try {
-    const url = `${SUPABASE_URL}/storage/v1/object/public/${PCP_CARGA_BUCKET}/manifest.json?t=${Date.now()}`
-    const res = await fetch(url, { cache: 'no-store' })
-    if (!res.ok) return null
-    return (await res.json()) as PcpCargaManifest
-  } catch {
-    return null
-  }
+  return fetchStorageManifestJson<PcpCargaManifest>(PCP_CARGA_BUCKET, SUPABASE_URL)
 }
 
 export async function fetchPcpCargaChunk(file: string, cacheKey?: string): Promise<PcpCarga[]> {
-  const baseUrl = `${SUPABASE_URL}/storage/v1/object/public/${PCP_CARGA_BUCKET}/${file}`
+  const r2Url = buildR2Url(PCP_CARGA_BUCKET, file)
+  const sbUrl = `${SUPABASE_URL}/storage/v1/object/public/${PCP_CARGA_BUCKET}/${file}`
   const data = await fetchVersionedStorageJson<{ records?: PcpCarga[] }>(
     `${PCP_CARGA_BUCKET}/${file}`,
     cacheKey,
-    baseUrl
+    r2Url,
+    sbUrl
   )
   return Array.isArray(data?.records) ? (data.records as PcpCarga[]) : []
 }

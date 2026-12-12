@@ -1,5 +1,5 @@
 import { supabase } from './supabase'
-import { fetchVersionedStorageJson } from './storageCache'
+import { buildR2Url, fetchStorageManifestJson, fetchVersionedStorageJson } from './storageCache'
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || 'https://lihxhfcduoaftsvxhsio.supabase.co'
 export const PCP_API_BUCKET = 'pcp-api-orders'
@@ -143,22 +143,17 @@ export function parseTransportPlanUrl(desc: string): string | null {
 }
 
 export async function fetchPcpApiManifest(): Promise<PcpApiManifest | null> {
-  try {
-    const url = `${SUPABASE_URL}/storage/v1/object/public/${PCP_API_BUCKET}/manifest.json?t=${Date.now()}`
-    const res = await fetch(url, { cache: 'no-store' })
-    if (!res.ok) return null
-    return (await res.json()) as PcpApiManifest
-  } catch {
-    return null
-  }
+  return fetchStorageManifestJson<PcpApiManifest>(PCP_API_BUCKET, SUPABASE_URL)
 }
 
 export async function fetchPcpApiChunk(file: string, cacheKey?: string): Promise<PcpApiOrder[]> {
-  const baseUrl = `${SUPABASE_URL}/storage/v1/object/public/${PCP_API_BUCKET}/${file}`
+  const r2Url = buildR2Url(PCP_API_BUCKET, file)
+  const sbUrl = `${SUPABASE_URL}/storage/v1/object/public/${PCP_API_BUCKET}/${file}`
   const data = await fetchVersionedStorageJson<CompactChunkFile>(
     `${PCP_API_BUCKET}/${file}`,
     cacheKey,
-    baseUrl
+    r2Url,
+    sbUrl
   )
   if (!data) return []
   const plans = data.plans || []

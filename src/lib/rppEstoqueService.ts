@@ -1,5 +1,5 @@
 import { supabase } from './supabase'
-import { fetchVersionedStorageJson } from './storageCache'
+import { buildR2Url, fetchStorageManifestJson, fetchVersionedStorageJson } from './storageCache'
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || 'https://lihxhfcduoaftsvxhsio.supabase.co'
 export const RPP_ESTOQUE_BUCKET = 'rpp-estoque'
@@ -29,12 +29,10 @@ export async function fetchRppEstoqueSnapshot(): Promise<{
   rows: RppEstoqueCell[][]
 }> {
   try {
-    const mUrl = `${SUPABASE_URL}/storage/v1/object/public/${RPP_ESTOQUE_BUCKET}/manifest.json?t=${Date.now()}`
-    const mRes = await fetch(mUrl, { cache: 'no-store' })
-    if (!mRes.ok) {
+    const manifest = await fetchStorageManifestJson<RppEstoqueManifest>(RPP_ESTOQUE_BUCKET, SUPABASE_URL)
+    if (!manifest) {
       return { manifest: null, columns: [], rows: [] }
     }
-    const manifest = (await mRes.json()) as RppEstoqueManifest
     const columns = Array.isArray(manifest.columns) ? manifest.columns : []
     const files = Array.isArray(manifest.files) ? manifest.files : []
 
@@ -45,11 +43,13 @@ export async function fetchRppEstoqueSnapshot(): Promise<{
     const version = manifest.updated_at || ''
     const chunks = await Promise.all(
       files.map(async fname => {
-        const baseUrl = `${SUPABASE_URL}/storage/v1/object/public/${RPP_ESTOQUE_BUCKET}/${fname}`
+        const r2Url = buildR2Url(RPP_ESTOQUE_BUCKET, fname)
+        const sbUrl = `${SUPABASE_URL}/storage/v1/object/public/${RPP_ESTOQUE_BUCKET}/${fname}`
         const json = await fetchVersionedStorageJson<{ rows?: RppEstoqueCell[][] }>(
           `${RPP_ESTOQUE_BUCKET}/${fname}`,
           version,
-          baseUrl
+          r2Url,
+          sbUrl
         )
         return Array.isArray(json?.rows) ? (json.rows as RppEstoqueCell[][]) : []
       })

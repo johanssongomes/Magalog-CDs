@@ -1,5 +1,5 @@
 import { supabase } from './supabase'
-import { fetchVersionedStorageJson } from './storageCache'
+import { buildR2Url, fetchStorageManifestJson, fetchVersionedStorageJson } from './storageCache'
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || 'https://lihxhfcduoaftsvxhsio.supabase.co'
 
@@ -82,11 +82,8 @@ export function parseNsCsvText(rawText: string): { columns: string[]; rows: stri
 
 async function fetchStorageManifest(): Promise<NsBaseManifest | null> {
   try {
-    const mUrl = `${SUPABASE_URL}/storage/v1/object/public/${NS_BASE_BUCKET}/manifest.json?t=${Date.now()}`
-    const mRes = await fetch(mUrl, { cache: 'no-store' })
-    if (!mRes.ok) return null
-    const m = (await mRes.json()) as NsBaseManifest
-    return { ...m, storage_mode: 'storage' }
+    const m = await fetchStorageManifestJson<NsBaseManifest>(NS_BASE_BUCKET, SUPABASE_URL)
+    return m ? { ...m, storage_mode: 'storage' } : null
   } catch {
     return null
   }
@@ -155,15 +152,17 @@ export async function fetchNsBaseSnapshot(): Promise<{
       return { manifest: chosen, columns, rows }
     }
 
-    // Modo Storage público com cache IndexedDB versionado por updated_at (~95% menos Egress)
+    // Modo Storage público: R2 (Egress grátis) + cache IndexedDB + fallback Supabase
     const version = chosen.updated_at || ''
     const chunks = await Promise.all(
       files.map(async fname => {
-        const baseUrl = `${SUPABASE_URL}/storage/v1/object/public/${NS_BASE_BUCKET}/${fname}`
+        const r2Url = buildR2Url(NS_BASE_BUCKET, fname)
+        const sbUrl = `${SUPABASE_URL}/storage/v1/object/public/${NS_BASE_BUCKET}/${fname}`
         const json = await fetchVersionedStorageJson<{ rows?: string[][] }>(
           `${NS_BASE_BUCKET}/${fname}`,
           version,
-          baseUrl
+          r2Url,
+          sbUrl
         )
         return Array.isArray(json?.rows) ? (json.rows as string[][]) : []
       })

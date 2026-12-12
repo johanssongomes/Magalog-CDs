@@ -201,8 +201,21 @@ def ensure_storage_bucket(bucket_name: str = STORAGE_BUCKET):
 
 
 def upload_storage_json(filename: str, data_obj, bucket_name: str = STORAGE_BUCKET) -> bool:
-    """Faz upload/upsert de um arquivo JSON em um bucket público do Supabase Storage (com Keep-Alive)."""
+    """Faz upload/upsert de um arquivo JSON priorizando Cloudflare R2 (Egress ilimitado) com fallback para Supabase Storage."""
     raw = json.dumps(data_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    try:
+        import r2_storage
+        if r2_storage.is_r2_configured():
+            for attempt in range(3):
+                try:
+                    if r2_storage.upload_bytes_to_r2(f"{bucket_name}/{filename}", raw, "application/json", timeout=90):
+                        return True
+                except Exception as r2e:
+                    print(f"[API PCP] R2 upload '{bucket_name}/{filename}' tentativa {attempt+1}: {r2e}", flush=True)
+                    time.sleep(1.5)
+    except Exception:
+        pass
+
     url = f"{SUPABASE_URL}/storage/v1/object/{bucket_name}/{filename}"
     headers = {
         "apikey": SUPABASE_KEY,

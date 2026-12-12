@@ -1344,6 +1344,21 @@ def sync_estoque():
 
         def _upload_rpp_json(fname, obj):
             raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            try:
+                for cand in (str(BASE_DIR), str(BASE_DIR / "scripts")):
+                    if cand not in sys.path:
+                        sys.path.insert(0, cand)
+                import r2_storage
+                if r2_storage.is_r2_configured():
+                    for attempt in range(3):
+                        try:
+                            if r2_storage.upload_bytes_to_r2(f"{bucket_name}/{fname}", raw, "application/json", timeout=90):
+                                return True
+                        except Exception as r2e:
+                            print(f"[RPP ESTOQUE] R2 upload '{fname}' tentativa {attempt+1} falhou: {r2e}")
+                            time.sleep(1.2)
+            except Exception:
+                pass
             u_url = f"{SUPABASE_URL}/storage/v1/object/{bucket_name}/{fname}"
             u_hdrs = {
                 **storage_hdrs,

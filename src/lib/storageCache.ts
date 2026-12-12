@@ -1,8 +1,12 @@
 // Cache persistente em IndexedDB versionado por `manifest.updated_at`
-// Evita re-download de dezenas de MB do Supabase Storage em F5 / trocas de aba (~95% menos Egress)
+// + Leitura prioritária no Cloudflare R2 (Egress grátis ilimitado) com fallback automático para Supabase Storage
 
 const DB_NAME = 'magalog_storage_cache_v1'
 const STORE_NAME = 'blobs'
+
+export const R2_PUBLIC_URL = (
+  import.meta.env.VITE_R2_PUBLIC_URL || 'https://pub-53871ee50c0e40e1b7ddb8d3777b792b.r2.dev'
+).replace(/\/+$/, '')
 
 interface CachedEntry<T = any> {
   key: string
@@ -65,14 +69,49 @@ export async function setCachedBlob<T = any>(key: string, version: string, data:
   } catch {}
 }
 
+export function buildR2Url(bucket: string, file: string): string {
+  return `${R2_PUBLIC_URL}/${bucket}/${file}`
+}
+
 /**
- * Busca um JSON de URL do Supabase Storage usando cache IndexedDB versionado.
- * Se a versão (ex.: `manifest.updated_at`) já estiver salva localmente, retorna em 0ms sem gastar banda (Egress).
+ * Busca manifest.json priorizando Cloudflare R2 (Egress grátis ilimitado),
+ * com fallback automático para Supabase Storage se R2 não responder (ex.: CORS pendente).
+ */
+export async function fetchStorageManifestJson<T = any>(
+  bucket: string,
+  supabaseUrl: string
+): Promise<T | null> {
+  const ts = Date.now()
+  try {
+    const r2Res = await fetch(`${buildR2Url(bucket, 'manifest.json')}?t=${ts}`, { cache: 'no-store' })
+    if (r2Res.ok) {
+      return (await r2Res.json()) as T
+    }
+  } catch {}
+
+  try {
+    const sbRes = await fetch(`${supabaseUrl}/storage/v1/object/public/${bucket}/manifest.json?t=${ts}`, {
+      cache: 'no-store',
+    })
+    if (sbRes.ok) {
+      return (await sbRes.json()) as T
+    }
+  } catch {}
+
+  return null
+}
+
+/**
+ * Busca um JSON versionado usando:
+ * 1) Cache local IndexedDB (0 ms, 0 bytes de rede) se a versão coincidir;
+ * 2) Cloudflare R2 (Egress grátis ilimitado);
+ * 3) Fallback automático para Supabase Storage.
  */
 export async function fetchVersionedStorageJson<T = any>(
   cacheKey: string,
   version: string | undefined,
-  baseUrl: string
+  primaryUrl: string,
+  fallbackUrl?: string
 ): Promise<T | null> {
   const cleanVersion = (version || '').trim()
   if (cleanVersion) {
@@ -80,11 +119,27 @@ export async function fetchVersionedStorageJson<T = any>(
     if (cached !== null) return cached
   }
 
-  const sep = baseUrl.includes('?') ? '&' : '?'
-  const url = cleanVersion ? `${baseUrl}${sep}v=${encodeURIComponent(cleanVersion)}` : baseUrl
-  const res = await fetch(url)
-  if (!res.ok) return null
-  const json = (await res.json()) as T
+  const withVersion = (u: string) => {
+    const sep = u.includes('?') ? '&' : '?'
+    return cleanVersion ? `${u}${sep}v=${encodeURIComponent(cleanVersion)}` : u
+  }
+
+  let json: T | null = null
+  try {
+    const res = await fetch(withVersion(primaryUrl))
+    if (res.ok) {
+      json = (await res.json()) as T
+    }
+  } catch {}
+
+  if (json === null && fallbackUrl) {
+    try {
+      const res2 = await fetch(withVersion(fallbackUrl))
+      if (res2.ok) {
+        json = (await res2.json()) as T
+      }
+    } catch {}
+  }
 
   if (cleanVersion && json !== null) {
     await setCachedBlob(cacheKey, cleanVersion, json)
