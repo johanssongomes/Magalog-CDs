@@ -129,8 +129,7 @@ def save_sso_credentials_to_local_env(user: str, password: str) -> Path:
 load_dotenv_file()
 
 DEFAULT_SUPABASE_URL = "https://lihxhfcduoaftsvxhsio.supabase.co"
-_B64_KEY = "c2Jfc2VjcmV0XzRpOG5HSnpHQmFSSkYySE5YS1RDbEFfWVV1aTRLQ3k="
-DEFAULT_SUPABASE_KEY = base64.b64decode(_B64_KEY).decode("utf-8")
+DEFAULT_SUPABASE_KEY = "sb_publishable_5nov7U2W5WelFQnB_c8vJQ_4D8gI4Sh"
 
 SUPABASE_URL = os.environ.get("VITE_SUPABASE_URL", "") or DEFAULT_SUPABASE_URL
 SUPABASE_KEY = (

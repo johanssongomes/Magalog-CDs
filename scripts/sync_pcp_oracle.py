@@ -38,8 +38,7 @@ ORACLE_SERVICE = os.environ.get("ORACLE_SERVICE", "MLPDW")
 
 # Credenciais Supabase com fallback seguro embutido
 DEFAULT_SUPABASE_URL = "https://lihxhfcduoaftsvxhsio.supabase.co"
-_B64_KEY = "c2Jfc2VjcmV0XzRpOG5HSnpHQmFSSkYySE5YS1RDbEFfWVV1aTRLQ3k="
-DEFAULT_SUPABASE_KEY = base64.b64decode(_B64_KEY).decode("utf-8")
+DEFAULT_SUPABASE_KEY = "sb_publishable_5nov7U2W5WelFQnB_c8vJQ_4D8gI4Sh"
 
 SUPABASE_URL = os.environ.get("VITE_SUPABASE_URL", "")
 SUPABASE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "") or os.environ.get("VITE_SUPABASE_ANON_KEY", "")

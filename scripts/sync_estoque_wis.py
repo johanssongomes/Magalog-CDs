@@ -25,8 +25,7 @@ WIS_PWD = os.environ.get("WIS_PWD", "vAstLW3Ut4Opr2FAhoD251uj!H")
 
 # Configuração Supabase
 SUPABASE_URL = "https://lihxhfcduoaftsvxhsio.supabase.co"
-_B64_KEY = "c2Jfc2VjcmV0XzRpOG5HSnpHQmFSSkYySE5YS1RDbEFfWVV1aTRLQ3k="
-SUPABASE_KEY = base64.b64decode(_B64_KEY).decode("utf-8")
+SUPABASE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "") or os.environ.get("VITE_SUPABASE_ANON_KEY", "") or "sb_publishable_5nov7U2W5WelFQnB_c8vJQ_4D8gI4Sh"
 
 MAPPING_CATEGORIAS = {
     '99ACE': 'Madeira',
