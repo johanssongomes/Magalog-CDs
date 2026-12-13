@@ -73,6 +73,8 @@ SSO_REDIRECT_URI = "https://magalulog.magazineluiza.com.br"
 LOGISTIC_AUTH_URL = "https://logistic-auth-api-ui.magazineluiza.com.br/v1/logistic-auth-api-ui/bf/authentication-sso"
 PCP_API_BASE = f"https://pcp-api-ui.magazineluiza.com.br/api"
 MOBILE_ENTREGAS_API_BASE = "https://mobile-entregas-api.magazineluiza.com.br"
+SANDIEGO_API_BASE = "https://sandiego.magazineluiza.com.br/api"
+SANDIEGO_SESSION_FILE = BASE_DIR / ".cache" / "sandiego_session.json"
 STORAGE_BUCKET = "pcp-api-orders"
 CARGA_STORAGE_BUCKET = "pcp-controle-carga"
 ENTREGAS_STORAGE_BUCKET = "pcp-mobile-entregas"
@@ -2365,14 +2367,155 @@ def _delete_metric(cell_key: str):
         pass
 
 
+class SandiegoClient:
+    """Cliente autenticado da API San Diego (sandiego.magazineluiza.com.br/api)."""
+
+    def __init__(self):
+        self.session = _make_pooled_session(8)
+        self._lock = threading.Lock()
+        self._authenticated = False
+        self._load_cached_session()
+
+    def _load_cached_session(self):
+        try:
+            if not SANDIEGO_SESSION_FILE.exists():
+                return
+            data = json.loads(SANDIEGO_SESSION_FILE.read_text(encoding="utf-8"))
+            saved_at = float(data.get("saved_at") or 0)
+            token = data.get("sandiego_token") or ""
+            user_cookie = data.get("sandiego_user") or ""
+            # Reutiliza sessão em cache por até 6 horas
+            if token and (time.time() - saved_at) < 21600:
+                self.session.cookies.set("sandiego_token", token, domain="sandiego.magazineluiza.com.br", path="/")
+                if user_cookie:
+                    self.session.cookies.set("sandiego_user", user_cookie, domain="sandiego.magazineluiza.com.br", path="/")
+                self._authenticated = True
+        except Exception:
+            pass
+
+    def _save_cached_session(self):
+        try:
+            token = self.session.cookies.get("sandiego_token") or ""
+            user_cookie = self.session.cookies.get("sandiego_user") or ""
+            if token:
+                SANDIEGO_SESSION_FILE.parent.mkdir(parents=True, exist_ok=True)
+                SANDIEGO_SESSION_FILE.write_text(
+                    json.dumps(
+                        {
+                            "sandiego_token": token,
+                            "sandiego_user": user_cookie,
+                            "saved_at": time.time(),
+                        },
+                        ensure_ascii=False,
+                    ),
+                    encoding="utf-8",
+                )
+        except Exception:
+            pass
+
+    def authenticate(self, force: bool = False):
+        with self._lock:
+            if self._authenticated and not force and self.session.cookies.get("sandiego_token"):
+                return
+            user = os.environ.get("MAGALU_SSO_USER", "").strip()
+            pwd = os.environ.get("MAGALU_SSO_PASS", "").strip()
+            if not user or not pwd:
+                raise RuntimeError("Credenciais MAGALU_SSO_USER / MAGALU_SSO_PASS não configuradas no .env.")
+            self.session.cookies.clear()
+            r = self.session.post(
+                f"{SANDIEGO_API_BASE}/login",
+                json={"username": user, "password": pwd},
+                timeout=20,
+                verify=False,
+            )
+            if r.status_code not in (200, 201):
+                raise RuntimeError(f"Falha no login San Diego (HTTP {r.status_code}): {r.text[:200]}")
+            # Garante cookie sandiego_token mesmo se vier só no JSON
+            if not self.session.cookies.get("sandiego_token"):
+                try:
+                    tok = (r.json() or {}).get("token") or ""
+                    if tok:
+                        self.session.cookies.set("sandiego_token", tok, domain="sandiego.magazineluiza.com.br", path="/")
+                except Exception:
+                    pass
+            self._authenticated = True
+            self._save_cached_session()
+
+    def _get_orders(self, param_name: str, value: str, limit: int = 5):
+        if not self._authenticated:
+            self.authenticate()
+        url = f"{SANDIEGO_API_BASE}/orders"
+        params = {param_name: value, "limit": limit, "offset": 0}
+        r = self.session.get(url, params=params, timeout=25, verify=False)
+        if r.status_code == 401:
+            self.authenticate(force=True)
+            r = self.session.get(url, params=params, timeout=25, verify=False)
+        if r.status_code == 404:
+            return []
+        if r.status_code != 200:
+            raise RuntimeError(f"Erro API San Diego (HTTP {r.status_code}): {r.text[:250]}")
+        data = r.json() or {}
+        return data.get("records") or []
+
+    def query_order(self, raw_query: str, search_type: str = "auto", limit: int = 5) -> dict:
+        q = str(raw_query or "").strip()
+        if not q:
+            return {"success": False, "error": "Informe um número de Pacote, Pedido ou CPF.", "records": []}
+        digits = re.sub(r"\D+", "", q)
+        attempts = []
+        if search_type == "suborder":
+            attempts = [("suborders.id", q)]
+        elif search_type == "order":
+            attempts = [("id", q)]
+        elif search_type == "cpf":
+            attempts = [("customer.cpf", digits or q)]
+        else:
+            # Auto: detecta melhor ordem de busca
+            if len(digits) >= 14:
+                attempts = [("id", digits), ("suborders.id", digits)]
+            elif len(digits) == 11:
+                attempts = [("suborders.id", digits), ("customer.cpf", digits), ("id", digits)]
+            else:
+                attempts = [("suborders.id", digits or q), ("id", digits or q)]
+
+        for param_name, val in attempts:
+            recs = self._get_orders(param_name, val, limit=limit)
+            if recs:
+                return {
+                    "success": True,
+                    "query": q,
+                    "matched_by": param_name,
+                    "total": len(recs),
+                    "records": recs,
+                }
+
+        return {
+            "success": True,
+            "query": q,
+            "matched_by": None,
+            "total": 0,
+            "records": [],
+        }
+
+
+def run_san_live_query(filters: dict, san_client: SandiegoClient = None) -> dict:
+    """Executa consulta ao vivo na API San Diego (Pacote, Pedido Cliente ou CPF)."""
+    client = san_client or SandiegoClient()
+    query = str(filters.get("query") or filters.get("id") or filters.get("packageId") or "").strip()
+    search_type = str(filters.get("searchType") or "auto").strip().lower()
+    limit = min(max(int(filters.get("limit") or 10), 1), 20)
+    return client.query_order(query, search_type=search_type, limit=limit)
+
+
 def _cleanup_old_live_queries():
-    """Remove chaves temporárias pcp_api_qreq_*/qres_*, pcp_carga_qreq_*/qres_* e pcp_entregas_qreq_*/qres_* com mais de 5 minutos."""
+    """Remove chaves temporárias pcp_api_qreq_*/qres_*, pcp_carga_qreq_*/qres_*, pcp_entregas_qreq_*/qres_* e pcp_san_qreq_*/qres_* com mais de 5 minutos."""
     try:
         cutoff = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
         for prefix in (
             "pcp_api_qreq_", "pcp_api_qres_",
             "pcp_carga_qreq_", "pcp_carga_qres_",
             "pcp_entregas_qreq_", "pcp_entregas_qres_",
+            "pcp_san_qreq_", "pcp_san_qres_",
         ):
             SUPA_SESSION.delete(
                 f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=like.{prefix}*&updated_at=lt.{urllib.parse.quote(cutoff, safe='')}",
@@ -2397,6 +2540,7 @@ def start_live_query_listener(shared_client: PcpApiClient = None):
         _LIVE_SENTINEL_STARTED = True
 
     client = shared_client or PcpApiClient()
+    san_client = SandiegoClient()
     query_pool = ThreadPoolExecutor(max_workers=6)
 
     def _handle_one_query(req_key: str, cmd: dict, is_legacy: bool = False, mode: str = "orders"):
@@ -2409,6 +2553,9 @@ def start_live_query_listener(shared_client: PcpApiClient = None):
         elif mode == "entregas":
             res_key = f"pcp_entregas_qres_{req_id}"
             tag = "ENTREGAS LIVE"
+        elif mode == "san":
+            res_key = f"pcp_san_qres_{req_id}"
+            tag = "SAN DIEGO LIVE"
         else:
             res_key = "pcp_api_query_result" if is_legacy else f"pcp_api_qres_{req_id}"
             tag = "API PCP LIVE"
@@ -2420,6 +2567,8 @@ def start_live_query_listener(shared_client: PcpApiClient = None):
                 res = run_carga_live_query(filters, client=client)
             elif mode == "entregas":
                 res = run_mobile_entregas_live_query(filters, client=client)
+            elif mode == "san":
+                res = run_san_live_query(filters, san_client=san_client)
             else:
                 res = run_live_query(filters, client=client)
             res["request_id"] = req_id
@@ -2508,6 +2657,27 @@ def start_live_query_listener(shared_client: PcpApiClient = None):
                         if req_id and req_id not in _PROCESSED_QUERY_IDS:
                             _PROCESSED_QUERY_IDS.add(req_id)
                             query_pool.submit(_handle_one_query, ck, cmd, False, "entregas")
+
+                # 1d. Busca todas as requisições pendentes do San Diego (pcp_san_qreq_*)
+                r_s = SUPA_SESSION.get(
+                    f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=like.pcp_san_qreq_*&select=cell_key,value",
+                    headers=supa_headers(None),
+                    timeout=10,
+                    verify=False,
+                )
+                if r_s.status_code == 200:
+                    for row in (r_s.json() or []):
+                        ck = row.get("cell_key") or ""
+                        val = row.get("value")
+                        if not val:
+                            continue
+                        cmd = json.loads(val) if isinstance(val, str) else val
+                        if not isinstance(cmd, dict) or cmd.get("status") != "requested":
+                            continue
+                        req_id = str(cmd.get("request_id") or "")
+                        if req_id and req_id not in _PROCESSED_QUERY_IDS:
+                            _PROCESSED_QUERY_IDS.add(req_id)
+                            query_pool.submit(_handle_one_query, ck, cmd, False, "san")
 
                 # 2. Compatibilidade com canal legado (pcp_api_query_command)
                 r_leg = SUPA_SESSION.get(
@@ -2664,6 +2834,7 @@ if __name__ == "__main__":
     parser.add_argument("--cargas-live-query", type=str, default="", help="JSON com filtros para consulta ao vivo de Controle de Carga")
     parser.add_argument("--entregas", action="store_true", help="Sincroniza snapshot recente do Mobile Entregas (pcp-mobile-entregas)")
     parser.add_argument("--entregas-live-query", type=str, default="", help="JSON com filtros para consulta ao vivo do Mobile Entregas")
+    parser.add_argument("--san-live-query", type=str, default="", help="JSON com filtros para consulta ao vivo no San Diego")
     args = parser.parse_args()
 
     try:
@@ -2675,6 +2846,9 @@ if __name__ == "__main__":
             print(json.dumps(res, ensure_ascii=False))
         elif args.entregas_live_query:
             res = run_mobile_entregas_live_query(json.loads(args.entregas_live_query))
+            print(json.dumps(res, ensure_ascii=False))
+        elif args.san_live_query:
+            res = run_san_live_query(json.loads(args.san_live_query))
             print(json.dumps(res, ensure_ascii=False))
         elif args.cargas:
             res = sync_controle_carga(days=args.days, force=args.force)
@@ -2710,7 +2884,7 @@ if __name__ == "__main__":
         print("\n[API PCP] Encerrado pelo usuário.", flush=True)
     except Exception as exc:
         print(f"\n[ERRO CRÍTICO API PCP] {exc}", flush=True)
-        is_cli_mode = bool(args.once or args.live_query or args.cargas_live_query or args.entregas_live_query)
+        is_cli_mode = bool(args.once or args.live_query or args.cargas_live_query or args.entregas_live_query or args.san_live_query)
         if not is_cli_mode and sys.stdin and sys.stdin.isatty():
             if "inválid" in str(exc).lower() or "credenciais" in str(exc).lower():
                 try:

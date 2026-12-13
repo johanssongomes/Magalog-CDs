@@ -143,6 +143,7 @@ export const AVAILABLE_SUBPAGES: { id: string; pageId: string; label: string }[]
   { id: 'sub-pcp-rpp-preventivo', pageId: 'pcp-js-martins', label: "PCP • R.P.P • Picking Preventivo" },
   { id: 'sub-pcp-rpp-reverso', pageId: 'pcp-js-martins', label: "PCP • R.P.P • Picking Reverso" },
   { id: 'sub-pcp-rpp-estoque', pageId: 'pcp-js-martins', label: "PCP • R.P.P • Estoque" },
+  { id: 'sub-pcp-san', pageId: 'pcp-js-martins', label: "PCP • SAN (Consulta Pedido San Diego)" },
   // Agenda & Reuniões
   { id: 'sub-agenda-overview', pageId: 'agenda', label: 'Agenda • Visão Geral' },
   { id: 'sub-agenda-calendar', pageId: 'agenda', label: 'Agenda • Calendário' },

@@ -100,6 +100,8 @@ import { ApiPcpTab } from './ApiPcpTab'
 import { ControleCargaTab } from './ControleCargaTab'
 import { MobileEntregasTab } from './MobileEntregasTab'
 import { RppTab } from './RppTab'
+import { SanTab } from './SanTab'
+import { useAuth } from '../lib/authContext'
 import { getGradeLotesCache, fetchGradeLotes } from '../lib/pcpCargaService'
 
 // Mapeamento oficial da coluna STATUS para a descrição da Operação
@@ -685,10 +687,11 @@ const MultiSelectDropdown: React.FC<MultiSelectDropdownProps> = ({
 }
 
 export const PcpJsMartinsPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'planejamento' | 'programacao' | 'controle' | 'cadastros' | 'api_pcp' | 'controle_carga' | 'mobile_entregas' | 'rpp'>(() => {
+  const { hasPermission } = useAuth()
+  const [activeTab, setActiveTab] = useState<'planejamento' | 'programacao' | 'controle' | 'cadastros' | 'api_pcp' | 'controle_carga' | 'mobile_entregas' | 'rpp' | 'san'>(() => {
     try {
       const saved = localStorage.getItem('magalog_pcp_active_tab')
-      if (saved && ['planejamento', 'programacao', 'controle', 'cadastros', 'api_pcp', 'controle_carga', 'mobile_entregas', 'rpp'].includes(saved)) {
+      if (saved && ['planejamento', 'programacao', 'controle', 'cadastros', 'api_pcp', 'controle_carga', 'mobile_entregas', 'rpp', 'san'].includes(saved)) {
         return saved as any
       }
     } catch { }
@@ -2919,10 +2922,28 @@ export const PcpJsMartinsPage: React.FC = () => {
       isApi: true,
       subtitle: 'Picking Preventivo, Picking Reverso e Estoque',
       icon: <Boxes size={14} />
+    },
+    {
+      id: 'san',
+      label: 'SAN',
+      shortLabel: 'SAN',
+      isApi: true,
+      subtitle: 'Consulta de Pedidos San Diego (Linha do Tempo, Transportadora, Prazo e CDs)',
+      icon: <Search size={14} />
     }
   ] as const
 
-  const currentTabInfo = tabs.find(t => t.id === activeTab) || tabs[0]
+  const visibleTabs = tabs.filter(t => {
+    if (t.id === 'planejamento') return hasPermission('pcp-js-martins', 'sub-pcp-planejamento')
+    if (t.id === 'programacao') return hasPermission('pcp-js-martins', 'sub-pcp-programacao')
+    if (t.id === 'controle') return hasPermission('pcp-js-martins', 'sub-pcp-controle')
+    if (t.id === 'mobile_entregas') return hasPermission('pcp-js-martins', 'sub-pcp-entregas-tracking')
+    if (t.id === 'rpp') return hasPermission('pcp-js-martins', 'sub-pcp-rpp')
+    if (t.id === 'san') return hasPermission('pcp-js-martins', 'sub-pcp-san')
+    return true
+  })
+
+  const currentTabInfo = visibleTabs.find(t => t.id === activeTab) || visibleTabs[0] || tabs[0]
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize))
 
   // Renderizador formatado de célula
@@ -3066,7 +3087,7 @@ export const PcpJsMartinsPage: React.FC = () => {
 
           {/* Menus / Abas Principais — Barra Única Compacta (Glass Pills sem quebra de linha) */}
           <div className="flex items-center gap-1 p-1 bg-white/5 rounded-xl border border-white/10 overflow-x-auto min-w-0">
-            {tabs.map(tab => {
+            {visibleTabs.map(tab => {
               const isActive = activeTab === tab.id
               return (
                 <React.Fragment key={tab.id}>
@@ -3212,7 +3233,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           {isMenuHovered && (
             <div className="absolute top-0 left-0 z-50 bg-[#07173b]/95 backdrop-blur-md rounded-2xl border border-blue-500/40 shadow-2xl p-2 flex items-center justify-between gap-3 animate-in fade-in slide-in-from-top-1 duration-150 min-w-[520px] text-white">
               <div className="flex items-center p-0.5 bg-[#020716]/60 rounded-xl border border-blue-500/20 shadow-inner gap-0.5 flex-wrap sm:flex-nowrap">
-                {tabs.map(tab => {
+                {visibleTabs.map(tab => {
                   const isActive = activeTab === tab.id
                   return (
                     <button
@@ -11662,6 +11683,13 @@ export const PcpJsMartinsPage: React.FC = () => {
           />
         )
       })()}
+
+      {/* ------------------------------------------------------------------ */}
+      {/* ABA 9: SAN (CONSULTA DE PEDIDOS SAN DIEGO)                         */}
+      {/* ------------------------------------------------------------------ */}
+      {activeTab === 'san' && hasPermission('pcp-js-martins', 'sub-pcp-san') && (
+        <SanTab />
+      )}
 
       {/* ------------------------------------------------------------------ */}
       {activeTab === 'programacao' && (

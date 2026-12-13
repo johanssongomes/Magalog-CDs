@@ -1645,6 +1645,29 @@ app.post('/api/pcp-entregas/sync', (req, res) => {
   }
 })
 
+// Consulta ao vivo no San Diego (executa scripts/sync_pcp_api.py --san-live-query localmente)
+app.post('/api/pcp-san/live-query', (req, res) => {
+  const filters = req.body || {}
+  const scriptPath = path.join(__dirname, '../scripts/sync_pcp_api.py')
+  execFile(
+    'python',
+    [scriptPath, '--san-live-query', JSON.stringify(filters)],
+    { cwd: path.join(__dirname, '..'), maxBuffer: 25 * 1024 * 1024, timeout: 60000 },
+    (err, stdout, stderr) => {
+      if (err) {
+        console.error('Erro /api/pcp-san/live-query:', stderr || err.message)
+        return res.status(500).json({ success: false, error: stderr || err.message })
+      }
+      try {
+        const parsed = JSON.parse(stdout.trim())
+        return res.json(parsed)
+      } catch (e) {
+        return res.status(500).json({ success: false, error: 'Resposta inválida do script Python', raw: stdout.slice(0, 500) })
+      }
+    }
+  )
+})
+
 app.listen(PORT, () => {
   console.log(`Backend API rodando com Supabase em http://localhost:${PORT}`)
 })
