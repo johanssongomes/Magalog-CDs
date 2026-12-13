@@ -466,8 +466,8 @@ export const PainelCronogramaPanel: React.FC = () => {
         </div>
       )}
 
-      {/* TABELA DO CRONOGRAMA (FIEL AOS 4 BLOCOS DA PLANILHA) */}
-      <div className={`overflow-auto ${isFullscreen ? 'flex-1' : 'max-h-[600px]'}`}>
+      {/* TABELA DO CRONOGRAMA (COMPACTA SEM BARRA DE ROLAGEM INTERNA) */}
+      <div className={isFullscreen ? 'flex-1 overflow-auto' : 'w-full overflow-x-auto'}>
         {loading && (!data || data.rows.length === 0) ? (
           <div className="p-10 flex flex-col items-center justify-center gap-2 text-slate-500">
             <Loader2 size={24} className="animate-spin text-blue-600" />
@@ -478,103 +478,103 @@ export const PainelCronogramaPanel: React.FC = () => {
             Nenhuma carga encontrada para os filtros selecionados.
           </div>
         ) : (
-          <table className="w-full border-collapse text-[11px] whitespace-nowrap">
+          <table className="w-full table-auto border-collapse text-[10px]">
             <thead className="sticky top-0 z-20 shadow-xs">
               {/* LINHA 1: GRUPOS (PCP | TRANSPORTE | MESÁRIO | INFORMAÇÕES) */}
-              <tr className="text-[10px] font-black uppercase tracking-wider text-center">
+              <tr className="text-[9.5px] font-black uppercase tracking-wider text-center">
                 {selectedDate === 'ALL' && (
-                  <th className="bg-yellow-300 text-slate-950 py-1 px-2 border-r border-slate-300">
+                  <th className="bg-yellow-300 text-slate-950 py-1 px-1 border-r border-slate-300">
                     DATA
                   </th>
                 )}
-                <th colSpan={9} className="bg-[#cfe2f3] text-[#0e3b66] py-1 px-2 border-r border-slate-300">
+                <th colSpan={9} className="bg-[#cfe2f3] text-[#0e3b66] py-1 px-1 border-r border-slate-300">
                   PCP
                 </th>
-                <th colSpan={6} className="bg-[#d9d2e9] text-[#351c75] py-1 px-2 border-r border-slate-300">
+                <th colSpan={6} className="bg-[#d9d2e9] text-[#351c75] py-1 px-1 border-r border-slate-300">
                   TRANSPORTE
                 </th>
-                <th colSpan={1} className="bg-[#d9ead3] text-[#274e13] py-1 px-2 border-r border-slate-300">
+                <th colSpan={1} className="bg-[#d9ead3] text-[#274e13] py-1 px-1 border-r border-slate-300">
                   MESÁRIO
                 </th>
-                <th colSpan={4} className="bg-[#0e3b66] text-white py-1 px-2">
+                <th colSpan={4} className="bg-[#0e3b66] text-white py-1 px-1">
                   INFORMAÇÕES
                 </th>
               </tr>
 
-              {/* LINHA 2: COLUNAS */}
-              <tr className="bg-[#0f3460] text-white text-[9.5px] font-extrabold uppercase tracking-wide select-none">
+              {/* LINHA 2: COLUNAS COMPACTAS */}
+              <tr className="bg-[#0f3460] text-white text-[8.5px] font-extrabold uppercase tracking-tight leading-tight select-none">
                 {selectedDate === 'ALL' && (
-                  <th onClick={() => handleSort('data')} className="py-1.5 px-2 text-center border-r border-white/15 cursor-pointer hover:bg-white/10">
+                  <th onClick={() => handleSort('data')} className="py-1.5 px-1 text-center border-r border-white/15 cursor-pointer hover:bg-white/10">
                     DATA{renderSortIcon('data')}
                   </th>
                 )}
-                <th onClick={() => handleSort('idCarga')} className="py-1.5 px-2 text-center border-r border-white/15 cursor-pointer hover:bg-white/10">
+                <th onClick={() => handleSort('idCarga')} className="py-1.5 px-1 text-center border-r border-white/15 cursor-pointer hover:bg-white/10">
                   IDCARGA{renderSortIcon('idCarga')}
                 </th>
-                <th onClick={() => handleSort('turno')} className="py-1.5 px-1.5 text-center border-r border-white/15 cursor-pointer hover:bg-white/10">
+                <th onClick={() => handleSort('turno')} className="py-1.5 px-1 text-center border-r border-white/15 cursor-pointer hover:bg-white/10">
                   TURNO{renderSortIcon('turno')}
                 </th>
-                <th onClick={() => handleSort('faixaCarreg')} className="py-1.5 px-2 text-center border-r border-white/15 cursor-pointer hover:bg-white/10">
-                  FAIXA CARREG.{renderSortIcon('faixaCarreg')}
+                <th onClick={() => handleSort('faixaCarreg')} className="py-1.5 px-1 text-center border-r border-white/15 cursor-pointer hover:bg-white/10">
+                  FAIXA<br />CARREG.{renderSortIcon('faixaCarreg')}
                 </th>
-                <th onClick={() => handleSort('rota')} className="py-1.5 px-2.5 text-left border-r border-white/15 cursor-pointer hover:bg-white/10">
+                <th onClick={() => handleSort('rota')} className="py-1.5 px-1.5 text-left border-r border-white/15 cursor-pointer hover:bg-white/10">
                   ROTA{renderSortIcon('rota')}
                 </th>
-                <th onClick={() => handleSort('pedidos')} className="py-1.5 px-2 text-center border-r border-white/15 cursor-pointer hover:bg-white/10">
-                  PEDIDOS{renderSortIcon('pedidos')}
+                <th onClick={() => handleSort('pedidos')} className="py-1.5 px-1 text-center border-r border-white/15 cursor-pointer hover:bg-white/10">
+                  PED.{renderSortIcon('pedidos')}
                 </th>
-                <th onClick={() => handleSort('pecas')} className="py-1.5 px-2 text-center border-r border-white/15 cursor-pointer hover:bg-white/10">
-                  PEÇAS{renderSortIcon('pecas')}
+                <th onClick={() => handleSort('pecas')} className="py-1.5 px-1 text-center border-r border-white/15 cursor-pointer hover:bg-white/10">
+                  PÇS{renderSortIcon('pecas')}
                 </th>
-                <th onClick={() => handleSort('cubTotal')} className="py-1.5 px-2 text-right border-r border-white/15 cursor-pointer hover:bg-white/10">
-                  CUB. TOTAL{renderSortIcon('cubTotal')}
+                <th onClick={() => handleSort('cubTotal')} className="py-1.5 px-1 text-right border-r border-white/15 cursor-pointer hover:bg-white/10">
+                  CUB.<br />TOTAL{renderSortIcon('cubTotal')}
                 </th>
-                <th onClick={() => handleSort('peso')} className="py-1.5 px-2 text-right border-r border-white/15 cursor-pointer hover:bg-white/10">
+                <th onClick={() => handleSort('peso')} className="py-1.5 px-1 text-right border-r border-white/15 cursor-pointer hover:bg-white/10">
                   PESO{renderSortIcon('peso')}
                 </th>
-                <th onClick={() => handleSort('valorTotal')} className="py-1.5 px-2 text-right border-r border-white/25 cursor-pointer hover:bg-white/10">
-                  VALOR TOTAL{renderSortIcon('valorTotal')}
+                <th onClick={() => handleSort('valorTotal')} className="py-1.5 px-1 text-right border-r border-white/25 cursor-pointer hover:bg-white/10">
+                  VALOR<br />TOTAL{renderSortIcon('valorTotal')}
                 </th>
 
-                <th onClick={() => handleSort('ocupacao')} className="py-1.5 px-2 text-right border-r border-white/15 cursor-pointer hover:bg-white/10">
-                  OCUPAÇÃO{renderSortIcon('ocupacao')}
+                <th onClick={() => handleSort('ocupacao')} className="py-1.5 px-1 text-right border-r border-white/15 cursor-pointer hover:bg-white/10">
+                  OCUP.<br />%{renderSortIcon('ocupacao')}
                 </th>
-                <th onClick={() => handleSort('cubCarro')} className="py-1.5 px-2 text-right border-r border-white/15 cursor-pointer hover:bg-white/10">
-                  CUB. CARRO{renderSortIcon('cubCarro')}
+                <th onClick={() => handleSort('cubCarro')} className="py-1.5 px-1 text-right border-r border-white/15 cursor-pointer hover:bg-white/10">
+                  CUB.<br />CARRO{renderSortIcon('cubCarro')}
                 </th>
-                <th onClick={() => handleSort('placa')} className="py-1.5 px-2 text-center border-r border-white/15 cursor-pointer hover:bg-white/10">
+                <th onClick={() => handleSort('placa')} className="py-1.5 px-1 text-center border-r border-white/15 cursor-pointer hover:bg-white/10">
                   PLACA{renderSortIcon('placa')}
                 </th>
-                <th onClick={() => handleSort('tipo')} className="py-1.5 px-2 text-center border-r border-white/15 cursor-pointer hover:bg-white/10">
+                <th onClick={() => handleSort('tipo')} className="py-1.5 px-1 text-center border-r border-white/15 cursor-pointer hover:bg-white/10">
                   TIPO{renderSortIcon('tipo')}
                 </th>
-                <th onClick={() => handleSort('motorista')} className="py-1.5 px-2 text-left border-r border-white/15 cursor-pointer hover:bg-white/10">
+                <th onClick={() => handleSort('motorista')} className="py-1.5 px-1 text-left border-r border-white/15 cursor-pointer hover:bg-white/10">
                   MOTORISTA{renderSortIcon('motorista')}
                 </th>
-                <th onClick={() => handleSort('transportador')} className="py-1.5 px-2 text-left border-r border-white/25 cursor-pointer hover:bg-white/10">
-                  TRANSPORTADOR{renderSortIcon('transportador')}
+                <th onClick={() => handleSort('transportador')} className="py-1.5 px-1 text-left border-r border-white/25 cursor-pointer hover:bg-white/10">
+                  TRANSP.{renderSortIcon('transportador')}
                 </th>
 
-                <th onClick={() => handleSort('docado')} className="py-1.5 px-2 text-center bg-[#38761d] border-r border-white/25 cursor-pointer hover:brightness-110">
+                <th onClick={() => handleSort('docado')} className="py-1.5 px-1 text-center bg-[#38761d] border-r border-white/25 cursor-pointer hover:brightness-110">
                   DOCADO{renderSortIcon('docado')}
                 </th>
 
-                <th onClick={() => handleSort('pecasNDocado')} className="py-1.5 px-2 text-center bg-[#38761d] border-r border-white/15 cursor-pointer hover:brightness-110">
-                  PEÇAS N DOCADO{renderSortIcon('pecasNDocado')}
+                <th onClick={() => handleSort('pecasNDocado')} className="py-1.5 px-1 text-center bg-[#38761d] border-r border-white/15 cursor-pointer hover:brightness-110">
+                  PÇS N<br />DOC.{renderSortIcon('pecasNDocado')}
                 </th>
-                <th onClick={() => handleSort('status')} className="py-1.5 px-2.5 text-center bg-[#595959] border-r border-white/15 cursor-pointer hover:brightness-110">
+                <th onClick={() => handleSort('status')} className="py-1.5 px-1.5 text-center bg-[#595959] border-r border-white/15 cursor-pointer hover:brightness-110">
                   STATUS{renderSortIcon('status')}
                 </th>
-                <th onClick={() => handleSort('dataSaida')} className="py-1.5 px-2 text-center bg-[#595959] border-r border-white/15 cursor-pointer hover:brightness-110">
-                  DATA SAÍDA{renderSortIcon('dataSaida')}
+                <th onClick={() => handleSort('dataSaida')} className="py-1.5 px-1 text-center bg-[#595959] border-r border-white/15 cursor-pointer hover:bg-white/10">
+                  DATA<br />SAÍDA{renderSortIcon('dataSaida')}
                 </th>
-                <th onClick={() => handleSort('hsSaida')} className="py-1.5 px-2 text-center bg-[#595959] cursor-pointer hover:brightness-110">
-                  HS SAÍDA{renderSortIcon('hsSaida')}
+                <th onClick={() => handleSort('hsSaida')} className="py-1.5 px-1 text-center bg-[#595959] cursor-pointer hover:bg-white/10">
+                  HS<br />SAÍDA{renderSortIcon('hsSaida')}
                 </th>
               </tr>
             </thead>
 
-            <tbody className="divide-y divide-slate-200/80">
+            <tbody className="divide-y divide-slate-200/80 whitespace-nowrap">
               {filteredRows.map((r, idx) => {
                 const docOk = isRowDocado(r.docado)
                 return (
@@ -583,59 +583,59 @@ export const PainelCronogramaPanel: React.FC = () => {
                     className="hover:bg-blue-50/60 transition-colors"
                   >
                     {selectedDate === 'ALL' && (
-                      <td className="py-1.5 px-2 text-center font-mono text-[10.5px] font-bold text-slate-700 border-r border-slate-200 bg-yellow-50/40">
-                        {r.data}
+                      <td className="py-1 px-1 text-center font-mono text-[9.5px] font-bold text-slate-700 border-r border-slate-200 bg-yellow-50/40">
+                        {r.data.slice(0, 5)}
                       </td>
                     )}
-                    <td className="py-1.5 px-2 text-center font-mono font-bold text-slate-900 border-r border-slate-100">
+                    <td className="py-1 px-1 text-center font-mono font-bold text-slate-900 border-r border-slate-100">
                       {r.idCarga || '—'}
                     </td>
-                    <td className="py-1.5 px-1.5 text-center font-bold text-slate-700 border-r border-slate-100">
+                    <td className="py-1 px-1 text-center font-bold text-slate-700 border-r border-slate-100">
                       {r.turno || '—'}
                     </td>
-                    <td className="py-1.5 px-2 text-center font-mono font-semibold text-slate-700 border-r border-slate-100">
-                      {r.faixaCarreg || '—'}
+                    <td className="py-1 px-1 text-center font-mono font-semibold text-slate-700 border-r border-slate-100">
+                      {r.faixaCarreg ? r.faixaCarreg.slice(0, 5) : '—'}
                     </td>
-                    <td className="py-1.5 px-2.5 font-bold text-slate-900 border-r border-slate-100 max-w-[240px] truncate" title={r.rota}>
+                    <td className="py-1 px-1.5 font-bold text-slate-900 border-r border-slate-100 max-w-[155px] truncate" title={r.rota}>
                       {r.rota || '—'}
                     </td>
-                    <td className="py-1.5 px-2 text-center font-bold text-slate-800 border-r border-slate-100">
+                    <td className="py-1 px-1 text-center font-bold text-slate-800 border-r border-slate-100">
                       {formatNumber(r.pedidos)}
                     </td>
-                    <td className="py-1.5 px-2 text-center font-bold text-slate-800 border-r border-slate-100">
+                    <td className="py-1 px-1 text-center font-bold text-slate-800 border-r border-slate-100">
                       {formatNumber(r.pecas)}
                     </td>
-                    <td className="py-1.5 px-2 text-right font-mono font-bold text-slate-800 border-r border-slate-100">
+                    <td className="py-1 px-1 text-right font-mono font-bold text-slate-800 border-r border-slate-100">
                       {formatNumber(r.cubTotal, 1)}
                     </td>
-                    <td className="py-1.5 px-2 text-right font-mono text-slate-700 border-r border-slate-100">
-                      {formatNumber(r.peso, 1)}
+                    <td className="py-1 px-1 text-right font-mono text-slate-700 border-r border-slate-100">
+                      {formatNumber(r.peso, 0)}
                     </td>
-                    <td className="py-1.5 px-2 text-right font-mono font-semibold text-slate-800 border-r border-slate-200">
+                    <td className="py-1 px-1 text-right font-mono font-semibold text-slate-800 border-r border-slate-200">
                       {formatCurrency(r.valorTotal)}
                     </td>
 
-                    <td className="py-1.5 px-2 text-right font-mono text-slate-500 border-r border-slate-100">
-                      {formatNumber(r.ocupacao, 2)}%
+                    <td className="py-1 px-1 text-right font-mono text-slate-500 border-r border-slate-100">
+                      {formatNumber(r.ocupacao, 1)}%
                     </td>
-                    <td className="py-1.5 px-2 text-right font-mono text-slate-600 border-r border-slate-100">
+                    <td className="py-1 px-1 text-right font-mono text-slate-600 border-r border-slate-100">
                       {r.cubCarro > 0 ? formatNumber(r.cubCarro, 1) : ''}
                     </td>
-                    <td className="py-1.5 px-2 text-center font-mono font-bold text-slate-800 border-r border-slate-100">
+                    <td className="py-1 px-1 text-center font-mono font-bold text-slate-800 border-r border-slate-100">
                       {r.placa}
                     </td>
-                    <td className="py-1.5 px-2 text-center text-slate-700 border-r border-slate-100">
+                    <td className="py-1 px-1 text-center text-slate-700 border-r border-slate-100 max-w-[65px] truncate" title={r.tipo}>
                       {r.tipo}
                     </td>
-                    <td className="py-1.5 px-2 font-semibold text-slate-800 border-r border-slate-100 max-w-[150px] truncate" title={r.motorista}>
+                    <td className="py-1 px-1 font-semibold text-slate-800 border-r border-slate-100 max-w-[95px] truncate" title={r.motorista}>
                       {r.motorista}
                     </td>
-                    <td className="py-1.5 px-2 font-bold text-slate-900 border-r border-slate-200 max-w-[170px] truncate" title={r.transportador}>
+                    <td className="py-1 px-1 font-bold text-slate-900 border-r border-slate-200 max-w-[110px] truncate" title={r.transportador}>
                       {r.transportador}
                     </td>
 
                     <td
-                      className={`py-1.5 px-2 text-center font-bold border-r border-slate-200 ${
+                      className={`py-1 px-1 text-center font-bold border-r border-slate-200 ${
                         docOk
                           ? 'bg-[#d9ead3] text-[#1e4620]'
                           : 'bg-[#f4cccc] text-[#990000]'
@@ -645,7 +645,7 @@ export const PainelCronogramaPanel: React.FC = () => {
                     </td>
 
                     <td
-                      className={`py-1.5 px-2 text-center font-mono font-black border-r border-slate-200 ${
+                      className={`py-1 px-1 text-center font-mono font-black border-r border-slate-200 ${
                         r.pecasNDocado > 0
                           ? 'bg-red-100 text-red-700'
                           : 'bg-slate-100/70 text-slate-600'
@@ -653,17 +653,17 @@ export const PainelCronogramaPanel: React.FC = () => {
                     >
                       {formatNumber(r.pecasNDocado)}
                     </td>
-                    <td className="py-1 px-1.5 text-center border-r border-slate-200">
+                    <td className="py-0.5 px-1 text-center border-r border-slate-200">
                       <span
-                        className={`inline-block w-full px-2 py-0.5 rounded font-black text-[10px] tracking-wide ${getStatusBadgeStyle(r.status)}`}
+                        className={`inline-block w-full px-1.5 py-0.5 rounded font-black text-[9px] tracking-tight ${getStatusBadgeStyle(r.status)}`}
                       >
                         {r.status || '—'}
                       </span>
                     </td>
-                    <td className="py-1.5 px-2 text-center font-mono text-slate-700 border-r border-slate-100 bg-slate-50/80">
+                    <td className="py-1 px-1 text-center font-mono text-slate-700 border-r border-slate-100 bg-slate-50/80">
                       {r.dataSaida}
                     </td>
-                    <td className="py-1.5 px-2 text-center font-mono text-slate-700 bg-slate-50/80">
+                    <td className="py-1 px-1 text-center font-mono text-slate-700 bg-slate-50/80">
                       {r.hsSaida}
                     </td>
                   </tr>
@@ -671,20 +671,20 @@ export const PainelCronogramaPanel: React.FC = () => {
               })}
             </tbody>
 
-            <tfoot className="sticky bottom-0 z-10">
-              <tr className="bg-[#0e3b66] text-white font-black text-[11px]">
-                <td colSpan={selectedDate === 'ALL' ? 5 : 4} className="py-2 px-2.5 text-left uppercase tracking-wide border-r border-white/15">
+            <tfoot>
+              <tr className="bg-[#0e3b66] text-white font-black text-[10px]">
+                <td colSpan={selectedDate === 'ALL' ? 5 : 4} className="py-1.5 px-2 text-left uppercase tracking-wide border-r border-white/15">
                   Total Geral ({totals.cargas} cargas)
                 </td>
-                <td className="py-2 px-2 text-center border-r border-white/15">{formatNumber(totals.pedidos)}</td>
-                <td className="py-2 px-2 text-center border-r border-white/15">{formatNumber(totals.pecas)}</td>
-                <td className="py-2 px-2 text-right font-mono border-r border-white/15">{formatNumber(totals.cubTotal, 1)}</td>
-                <td className="py-2 px-2 text-right font-mono border-r border-white/15">{formatNumber(totals.peso, 1)}</td>
-                <td className="py-2 px-2 text-right font-mono border-r border-white/25">{formatCurrency(totals.valorTotal)}</td>
-                <td colSpan={7} className="py-2 px-2 text-center text-sky-200 text-[10px] border-r border-white/25">
+                <td className="py-1.5 px-1 text-center border-r border-white/15">{formatNumber(totals.pedidos)}</td>
+                <td className="py-1.5 px-1 text-center border-r border-white/15">{formatNumber(totals.pecas)}</td>
+                <td className="py-1.5 px-1 text-right font-mono border-r border-white/15">{formatNumber(totals.cubTotal, 1)}</td>
+                <td className="py-1.5 px-1 text-right font-mono border-r border-white/15">{formatNumber(totals.peso, 0)}</td>
+                <td className="py-1.5 px-1 text-right font-mono border-r border-white/25">{formatCurrency(totals.valorTotal)}</td>
+                <td colSpan={7} className="py-1.5 px-1.5 text-center text-sky-200 text-[9.5px] border-r border-white/25">
                   Docadas: {totals.docadas} · Não Docadas: {totals.naoDocadas}
                 </td>
-                <td className="py-2 px-2 text-center font-mono border-r border-white/15">{formatNumber(totals.pecasNDocado)}</td>
+                <td className="py-1.5 px-1 text-center font-mono border-r border-white/15">{formatNumber(totals.pecasNDocado)}</td>
                 <td colSpan={3} />
               </tr>
             </tfoot>
