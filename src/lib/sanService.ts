@@ -131,6 +131,8 @@ export interface SanOrderRecord {
 export interface SanQueryResult {
   success: boolean
   query: string
+  queries?: string[]
+  not_found?: string[]
   matched_by?: string | null
   total: number
   records: SanOrderRecord[]
@@ -138,16 +140,47 @@ export interface SanQueryResult {
   source?: 'local' | 'sentinel'
 }
 
+export function parseSanQueries(raw: string): string[] {
+  const tokens = raw
+    .split(/[\s,;|\n\r\t]+/)
+    .map(t => t.trim())
+    .filter(Boolean)
+  const seen = new Set<string>()
+  const unique: string[] = []
+  for (const t of tokens) {
+    if (!seen.has(t)) {
+      seen.add(t)
+      unique.push(t)
+    }
+    if (unique.length >= 50) break
+  }
+  return unique
+}
+
 export async function querySanOrder(
   query: string,
   searchType: 'auto' | 'suborder' | 'order' | 'cpf' = 'auto'
 ): Promise<SanQueryResult> {
-  const cleanQuery = query.trim()
-  if (!cleanQuery) {
-    return { success: false, query: '', total: 0, records: [], error: 'Informe um número de Pacote, Pedido ou CPF.' }
+  const queries = parseSanQueries(query)
+  const cleanQuery = queries.join(', ')
+  if (queries.length === 0) {
+    return {
+      success: false,
+      query: '',
+      queries: [],
+      not_found: [],
+      total: 0,
+      records: [],
+      error: 'Informe ao menos um número de Pacote, Pedido ou CPF.',
+    }
   }
 
-  const filters = { query: cleanQuery, searchType, limit: 10 }
+  const filters = {
+    query: queries.length === 1 ? queries[0] : cleanQuery,
+    queries,
+    searchType,
+    limit: 10,
+  }
 
   // 1. Tenta backend local Express primeiro (instantâneo no servidor / dev local)
   try {
@@ -162,6 +195,8 @@ export async function querySanOrder(
         return {
           success: json.success,
           query: cleanQuery,
+          queries: json.queries || queries,
+          not_found: json.not_found || [],
           matched_by: json.matched_by ?? null,
           total: json.total ?? (json.records?.length || 0),
           records: json.records || [],
@@ -197,7 +232,8 @@ export async function querySanOrder(
         { onConflict: 'cell_key' }
       )
 
-    const deadline = Date.now() + 30000
+    const timeoutMs = queries.length > 3 ? 50000 : 30000
+    const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
       await new Promise(r => setTimeout(r, 800))
       const { data } = await supabase
@@ -214,6 +250,8 @@ export async function querySanOrder(
               return {
                 success: false,
                 query: cleanQuery,
+                queries,
+                not_found: [],
                 total: 0,
                 records: [],
                 error: parsed.error || 'Erro ao consultar pedido no San Diego.',
@@ -222,6 +260,8 @@ export async function querySanOrder(
             return {
               success: true,
               query: cleanQuery,
+              queries: parsed.queries || queries,
+              not_found: parsed.not_found || [],
               matched_by: parsed.matched_by ?? null,
               total: parsed.total ?? (parsed.records?.length || 0),
               records: parsed.records || [],
@@ -235,6 +275,8 @@ export async function querySanOrder(
     return {
       success: false,
       query: cleanQuery,
+      queries,
+      not_found: [],
       total: 0,
       records: [],
       error: 'Tempo esgotado aguardando o servidor corporativo (verifique se o sync_pcp_api.py atualizado está rodando no servidor).',
@@ -243,6 +285,8 @@ export async function querySanOrder(
     return {
       success: false,
       query: cleanQuery,
+      queries,
+      not_found: [],
       total: 0,
       records: [],
       error: err?.message || 'Erro ao consultar San Diego.',

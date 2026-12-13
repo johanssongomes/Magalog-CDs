@@ -2499,12 +2499,87 @@ class SandiegoClient:
 
 
 def run_san_live_query(filters: dict, san_client: SandiegoClient = None) -> dict:
-    """Executa consulta ao vivo na API San Diego (Pacote, Pedido Cliente ou CPF)."""
+    """Executa consulta ao vivo na API San Diego (um ou vários Pacotes, Pedidos Cliente ou CPFs)."""
     client = san_client or SandiegoClient()
-    query = str(filters.get("query") or filters.get("id") or filters.get("packageId") or "").strip()
     search_type = str(filters.get("searchType") or "auto").strip().lower()
     limit = min(max(int(filters.get("limit") or 10), 1), 20)
-    return client.query_order(query, search_type=search_type, limit=limit)
+
+    raw_queries = filters.get("queries")
+    query_list = []
+    if isinstance(raw_queries, list):
+        for item in raw_queries:
+            s = str(item or "").strip()
+            if s:
+                query_list.append(s)
+    if not query_list:
+        raw_str = str(filters.get("query") or filters.get("id") or filters.get("packageId") or "").strip()
+        if raw_str:
+            query_list = [tok.strip() for tok in re.split(r"[\s,;|]+", raw_str) if tok.strip()]
+
+    # Deduplica mantendo ordem (limite de 50 consultas simultâneas)
+    seen_q = set()
+    clean_queries = []
+    for q in query_list:
+        if q not in seen_q:
+            seen_q.add(q)
+            clean_queries.append(q)
+        if len(clean_queries) >= 50:
+            break
+
+    if not clean_queries:
+        return {"success": False, "error": "Informe ao menos um Pacote, Pedido ou CPF.", "records": [], "queries": [], "not_found": []}
+
+    # Consulta única: mantém comportamento direto
+    if len(clean_queries) == 1:
+        res = client.query_order(clean_queries[0], search_type=search_type, limit=limit)
+        res["queries"] = clean_queries
+        res["not_found"] = [] if res.get("records") else clean_queries
+        return res
+
+    # Consulta múltipla em paralelo: autentica uma vez antes de disparar threads
+    if not client._authenticated:
+        client.authenticate()
+
+    results_by_q = {}
+    with ThreadPoolExecutor(max_workers=min(6, len(clean_queries))) as pool:
+        futs = {pool.submit(client.query_order, q, search_type, limit): q for q in clean_queries}
+        for fut in as_completed(futs):
+            q = futs[fut]
+            try:
+                results_by_q[q] = fut.result()
+            except Exception as exc:
+                results_by_q[q] = {"success": False, "query": q, "error": str(exc), "records": []}
+
+    merged_records = []
+    seen_order_ids = set()
+    not_found = []
+    matched_types = set()
+
+    for q in clean_queries:
+        r = results_by_q.get(q) or {}
+        recs = r.get("records") or []
+        if not recs:
+            not_found.append(q)
+            continue
+        if r.get("matched_by"):
+            matched_types.add(r["matched_by"])
+        for rec in recs:
+            oid = str(rec.get("id") or rec.get("uuid") or "")
+            if oid and oid in seen_order_ids:
+                continue
+            if oid:
+                seen_order_ids.add(oid)
+            merged_records.append(rec)
+
+    return {
+        "success": True,
+        "query": ", ".join(clean_queries),
+        "queries": clean_queries,
+        "matched_by": ", ".join(sorted(matched_types)) if matched_types else None,
+        "total": len(merged_records),
+        "records": merged_records,
+        "not_found": not_found,
+    }
 
 
 def _cleanup_old_live_queries():
