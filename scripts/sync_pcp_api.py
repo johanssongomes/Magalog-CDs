@@ -16,6 +16,7 @@ import re
 import json
 import time
 import html
+import hmac
 import base64
 import hashlib
 import secrets
@@ -202,21 +203,92 @@ def ensure_storage_bucket(bucket_name: str = STORAGE_BUCKET):
     return False
 
 
+def _r2_is_configured() -> bool:
+    return bool(
+        os.environ.get("R2_ACCOUNT_ID", "").strip()
+        and os.environ.get("R2_ACCESS_KEY_ID", "").strip()
+        and os.environ.get("R2_SECRET_ACCESS_KEY", "").strip()
+    )
+
+
+def _r2_upload_bytes(object_key: str, data: bytes, content_type: str = "application/json", timeout: int = 90) -> bool:
+    """Upload direto para Cloudflare R2 (AWS SigV4 puro, sem depender de boto3 nem arquivo externo)."""
+    account_id = os.environ.get("R2_ACCOUNT_ID", "").strip()
+    bucket = os.environ.get("R2_BUCKET", "magalog-dados").strip() or "magalog-dados"
+    access_key = os.environ.get("R2_ACCESS_KEY_ID", "").strip()
+    secret_key = os.environ.get("R2_SECRET_ACCESS_KEY", "").strip()
+    if not (account_id and access_key and secret_key):
+        return False
+
+    clean_key = object_key.lstrip("/")
+    host = f"{account_id}.r2.cloudflarestorage.com"
+    path = f"/{bucket}/{clean_key}"
+    now = datetime.now(timezone.utc)
+    amz_date = now.strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = now.strftime("%Y%m%d")
+    region = "auto"
+    service = "s3"
+
+    payload_hash = hashlib.sha256(data).hexdigest()
+    headers_to_sign = {
+        "content-type": content_type,
+        "host": host,
+        "x-amz-content-sha256": payload_hash,
+        "x-amz-date": amz_date,
+    }
+    signed_keys = sorted(headers_to_sign.keys())
+    canonical_headers = "".join(f"{k}:{headers_to_sign[k]}\n" for k in signed_keys)
+    signed_headers = ";".join(signed_keys)
+    canonical_req = "\n".join(["PUT", path, "", canonical_headers, signed_headers, payload_hash])
+    cred_scope = f"{date_stamp}/{region}/{service}/aws4_request"
+    string_to_sign = "\n".join([
+        "AWS4-HMAC-SHA256",
+        amz_date,
+        cred_scope,
+        hashlib.sha256(canonical_req.encode("utf-8")).hexdigest(),
+    ])
+
+    def _sign(key: bytes, msg: str) -> bytes:
+        return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).digest()
+
+    k_date = _sign(("AWS4" + secret_key).encode("utf-8"), date_stamp)
+    k_region = _sign(k_date, region)
+    k_service = _sign(k_region, service)
+    k_signing = _sign(k_service, "aws4_request")
+    signature = hmac.new(k_signing, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    auth_header = f"AWS4-HMAC-SHA256 Credential={access_key}/{cred_scope}, SignedHeaders={signed_headers}, Signature={signature}"
+    url = f"https://{host}{path}"
+    r = SUPA_SESSION.put(
+        url,
+        data=data,
+        headers={
+            "Content-Type": content_type,
+            "x-amz-content-sha256": payload_hash,
+            "x-amz-date": amz_date,
+            "Authorization": auth_header,
+        },
+        timeout=timeout,
+        verify=False,
+    )
+    if r.status_code in (200, 201, 204):
+        return True
+    raise RuntimeError(f"R2 HTTP {r.status_code}: {r.text[:160]}")
+
+
 def upload_storage_json(filename: str, data_obj, bucket_name: str = STORAGE_BUCKET) -> bool:
     """Faz upload/upsert de um arquivo JSON priorizando Cloudflare R2 (Egress ilimitado) com fallback para Supabase Storage."""
     raw = json.dumps(data_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    try:
-        import r2_storage
-        if r2_storage.is_r2_configured():
-            for attempt in range(3):
-                try:
-                    if r2_storage.upload_bytes_to_r2(f"{bucket_name}/{filename}", raw, "application/json", timeout=90):
-                        return True
-                except Exception as r2e:
-                    print(f"[API PCP] R2 upload '{bucket_name}/{filename}' tentativa {attempt+1}: {r2e}", flush=True)
-                    time.sleep(1.5)
-    except Exception:
-        pass
+    if _r2_is_configured():
+        for attempt in range(3):
+            try:
+                if _r2_upload_bytes(f"{bucket_name}/{filename}", raw, "application/json", timeout=90):
+                    return True
+            except Exception as r2e:
+                print(f"[API PCP] R2 upload '{bucket_name}/{filename}' tentativa {attempt+1}: {r2e}", flush=True)
+                time.sleep(1.5)
+    else:
+        print(f"[API PCP AVISO] R2_ACCOUNT_ID/R2_ACCESS_KEY_ID/R2_SECRET_ACCESS_KEY não encontrados no .env — subindo '{bucket_name}/{filename}' apenas no Supabase Storage!", flush=True)
 
     url = f"{SUPABASE_URL}/storage/v1/object/{bucket_name}/{filename}"
     headers = {
