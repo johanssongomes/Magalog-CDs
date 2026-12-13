@@ -101,6 +101,7 @@ import { ControleCargaTab } from './ControleCargaTab'
 import { MobileEntregasTab } from './MobileEntregasTab'
 import { RppTab } from './RppTab'
 import { SanTab } from './SanTab'
+import { PainelCronogramaPanel } from './PainelCronogramaPanel'
 import { useAuth } from '../lib/authContext'
 import { getGradeLotesCache, fetchGradeLotes } from '../lib/pcpCargaService'
 
@@ -1214,11 +1215,11 @@ export const PcpJsMartinsPage: React.FC = () => {
     return false
   }, [planFilterTipoModal, planFilterModalidades, planFilterCodModais])
 
-  // Alternância de visualização do painel lateral direito: 'linha' (Por Linha & Itens) | 'datas' (Dt. Pedido x Prev. Entrega) | 'visao3' (Painel Operacional) | 'agingModal' (Aging x Modalidade)
-  const [planRightTab, setPlanRightTab] = useState<'linha' | 'datas' | 'visao3' | 'agingModal'>(() => {
+  // Alternância de visualização do painel lateral direito: 'linha' | 'datas' | 'visao3' | 'agingModal' | 'cronograma'
+  const [planRightTab, setPlanRightTab] = useState<'linha' | 'datas' | 'visao3' | 'agingModal' | 'cronograma'>(() => {
     try {
       const saved = localStorage.getItem('magalog_pcp_plan_right_tab')
-      return (saved === 'datas' || saved === 'visao3' || saved === 'agingModal') ? saved : 'linha'
+      return (saved === 'datas' || saved === 'visao3' || saved === 'agingModal' || saved === 'cronograma') ? saved : 'linha'
     } catch {
       return 'linha'
     }
@@ -8506,7 +8507,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             )}
 
               {/* LADO DIREITO: ÁREA RESERVADA PARA TABELAS/VISÕES DO PAINEL LATERAL */}
-              <div className={`space-y-3 w-full min-w-0 ${planRightTab === 'visao3' || planRightTab === 'agingModal' || isLeftPanelCollapsed ? 'flex-1' : 'flex-1 xl:max-w-[700px] 2xl:max-w-[740px]'}`}>
+              <div className={`space-y-3 w-full min-w-0 ${planRightTab === 'visao3' || planRightTab === 'agingModal' || planRightTab === 'cronograma' || isLeftPanelCollapsed ? 'flex-1' : 'flex-1 xl:max-w-[700px] 2xl:max-w-[740px]'}`}>
                 {/* BOTÃO EXPANDIR MOBILE SE ESTIVER RECOLHIDO */}
                 {isLeftPanelCollapsed && (
                   <div className="xl:hidden flex items-center justify-between p-2.5 bg-[#0e3b66] text-white rounded-xl shadow-xs">
@@ -8574,6 +8575,21 @@ export const PcpJsMartinsPage: React.FC = () => {
                     <Layers size={14} className={planRightTab === 'agingModal' ? 'text-sky-300' : 'text-slate-400'} />
                     <span>Aging x Modalidade</span>
                   </button>
+
+                  {hasPermission('pcp-js-martins', 'sub-pcp-painel-cronograma') && (
+                    <button
+                      type="button"
+                      onClick={() => setPlanRightTab('cronograma')}
+                      className={`flex-1 min-w-[130px] py-1.5 px-2.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                        planRightTab === 'cronograma'
+                          ? 'bg-[#0e3b66] text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                      }`}
+                    >
+                      <ClipboardList size={14} className={planRightTab === 'cronograma' ? 'text-sky-300' : 'text-slate-400'} />
+                      <span>Painel Cronograma</span>
+                    </button>
+                  )}
                 </div>
 
                 {/* ------------------------------------------------------------ */}
@@ -11580,6 +11596,13 @@ export const PcpJsMartinsPage: React.FC = () => {
                       </div>
                     )}
                   </div>
+                )}
+
+                {/* ------------------------------------------------------------ */}
+                {/* VISÃO 5: PAINEL DO CRONOGRAMA (GRADE DE PRODUÇÃO)            */}
+                {/* ------------------------------------------------------------ */}
+                {planRightTab === 'cronograma' && hasPermission('pcp-js-martins', 'sub-pcp-painel-cronograma') && (
+                  <PainelCronogramaPanel />
                 )}
               </div>
             </div>

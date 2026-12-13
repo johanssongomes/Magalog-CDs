@@ -447,3 +447,95 @@ export async function runPcpCargaLiveQuery(
     return { success: false, records: [], totalRecords: 0, error: err?.message || 'Erro ao consultar API ao vivo.' }
   }
 }
+
+export interface GradeCronogramaRow {
+  data: string
+  idCarga: string
+  turno: string
+  faixaCarreg: string
+  rota: string
+  pedidos: number
+  pecas: number
+  cubTotal: number
+  peso: number
+  valorTotal: number
+  ocupacao: number
+  cubCarro: number
+  placa: string
+  tipo: string
+  motorista: string
+  transportador: string
+  docado: string
+  pecasNDocado: number
+  status: string
+  dataSaida: string
+  hsSaida: string
+}
+
+export interface GradeCronogramaData {
+  spreadsheetId?: string
+  sheetUrl?: string
+  dates: string[]
+  rows: GradeCronogramaRow[]
+  count: number
+  updated_at?: string
+}
+
+export async function getGradeCronogramaCache(): Promise<GradeCronogramaData | null> {
+  try {
+    const { data, error } = await supabase
+      .from('performance_metrics')
+      .select('value')
+      .eq('cell_key', 'pcp_grade_cronograma_cache')
+      .maybeSingle()
+    if (!error && data?.value) {
+      const parsed = typeof data.value === 'string' ? JSON.parse(data.value) : data.value
+      if (Array.isArray(parsed?.rows)) {
+        return {
+          spreadsheetId: parsed.spreadsheetId,
+          sheetUrl: parsed.sheetUrl,
+          dates: Array.isArray(parsed.dates) ? parsed.dates : [],
+          rows: parsed.rows,
+          count: parsed.count ?? parsed.rows.length,
+          updated_at: parsed.updated_at,
+        }
+      }
+    }
+  } catch {}
+  return null
+}
+
+export async function fetchGradeCronograma(
+  sheetUrl?: string
+): Promise<{ success: boolean; data?: GradeCronogramaData; error?: string }> {
+  try {
+    const res = await fetch('/api/pcp-carga/grade-cronograma', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(sheetUrl ? { sheetUrl } : {}),
+    })
+    const json = await res.json().catch(() => ({}))
+    if (!res.ok || !json.success) {
+      return {
+        success: false,
+        error: json.error || `Erro HTTP ${res.status} ao consultar Painel do Cronograma.`,
+      }
+    }
+    return {
+      success: true,
+      data: {
+        spreadsheetId: json.spreadsheetId,
+        sheetUrl: json.sheetUrl,
+        dates: json.dates || [],
+        rows: json.rows || [],
+        count: json.count ?? (json.rows?.length || 0),
+        updated_at: json.updated_at,
+      },
+    }
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'Erro ao conectar ao servidor para ler o Cronograma.',
+    }
+  }
+}

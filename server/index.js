@@ -1559,6 +1559,17 @@ app.all('/api/pcp-carga/grade-lotes', async (req, res) => {
   }
 })
 
+// Consulta o Painel do Cronograma diretamente da aba GRADE_V1 da planilha da Grade
+app.all('/api/pcp-carga/grade-cronograma', async (req, res) => {
+  try {
+    const mod = await import('../api/pcp-carga/grade-cronograma.js')
+    return await mod.default(req, res)
+  } catch (err) {
+    console.error('Erro /api/pcp-carga/grade-cronograma:', err)
+    return res.status(500).json({ success: false, error: err?.message || 'Erro ao consultar Cronograma.' })
+  }
+})
+
 // Consulta ao vivo no Controle de Carga (executa scripts/sync_pcp_api.py --cargas-live-query localmente)
 app.post('/api/pcp-carga/live-query', (req, res) => {
   const filters = req.body || {}
