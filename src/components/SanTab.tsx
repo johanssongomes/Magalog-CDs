@@ -37,6 +37,48 @@ import {
 } from '../lib/sanService'
 
 const RECENT_STORAGE_KEY = 'magalog_san_recent_queries_v1'
+const HIDE_PII_STORAGE_KEY = 'magalog_san_hide_pii_v1'
+
+function buildCarrierChargeText(order: SanOrderRecord, sub: SanSubOrder): string {
+  const customer = order.customer || {}
+  const shipping = sub.shipping || {}
+  const recipient = shipping.recipient || {}
+  const deadline = shipping.deadline || {}
+  const carriers = shipping.carriers || []
+  const currentCarrier = carriers.find(c => c.current) || carriers[carriers.length - 1]
+  const billingCd = shipping.branch?.billing?.id
+  const departureCd = shipping.branch?.departure?.id
+  const addr = recipient.address
+  const addrParts = [
+    [addr?.street, addr?.number].filter(Boolean).join(', '),
+    addr?.complement,
+    addr?.district,
+    [addr?.city, addr?.state].filter(Boolean).join(' - '),
+  ].filter(Boolean)
+  const recipientPhones = (recipient.phones && recipient.phones.length > 0 ? recipient.phones : customer.phones || [])
+    .map(p => formatPhone(p))
+    .filter(Boolean)
+    .join(' / ')
+  const lastEventText =
+    typeof sub.lastEvent === 'string'
+      ? sub.lastEvent
+      : sub.lastEvent?.description || sub.status?.description || ''
+
+  const lines: string[] = [
+    `*Pacote:* ${sub.id} | *Pedido:* ${order.id}`,
+    `*Transportadora:* ${currentCarrier?.name || '—'}${shipping.service?.name ? ` (${shipping.service.name})` : ''}`,
+    `*Cliente:* ${recipient.name || customer.name || '—'}`,
+  ]
+  if (addrParts.length > 0) lines.push(`*Endereço:* ${addrParts.join(' - ')}`)
+  if (addr?.zipcode) lines.push(`*CEP:* ${addr.zipcode}`)
+  if (recipientPhones) lines.push(`*Tel:* ${recipientPhones}`)
+  lines.push(
+    `*Prev. Entrega:* ${deadline.date || '—'}${deadline.deliveredAt ? ` (Entregue: ${formatDateTimeBR(deadline.deliveredAt)})` : ''} | *Prazo:* ${formatWorkday(deadline.workday)}`
+  )
+  lines.push(`*CD Fatur.:* ${billingCd ?? '—'} | *CD Entrega:* ${departureCd ?? '—'}`)
+  if (lastEventText) lines.push(`*Status:* ${lastEventText}`)
+  return lines.join('\n')
+}
 
 function formatCurrencyBR(value?: number | string | null): string {
   if (value === null || value === undefined || value === '') return '—'
@@ -130,6 +172,13 @@ export const SanTab: React.FC = () => {
   const [lastQuery, setLastQuery] = useState<string>('')
   const [source, setSource] = useState<'local' | 'sentinel' | undefined>(undefined)
   const [showPrivateEvents, setShowPrivateEvents] = useState<Record<string, boolean>>({})
+  const [hideCustomerPii, setHideCustomerPii] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(HIDE_PII_STORAGE_KEY) === 'true'
+    } catch {
+      return false
+    }
+  })
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [recentQueries, setRecentQueries] = useState<string[]>(() => {
     try {
@@ -145,6 +194,12 @@ export const SanTab: React.FC = () => {
       localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(recentQueries.slice(0, 10)))
     } catch {}
   }, [recentQueries])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(HIDE_PII_STORAGE_KEY, String(hideCustomerPii))
+    } catch {}
+  }, [hideCustomerPii])
 
   const parsedInputTokens = useMemo(() => parseSanQueries(queryInput), [queryInput])
 
@@ -245,17 +300,33 @@ export const SanTab: React.FC = () => {
             </div>
           </div>
 
-          {flatPackages.length === 1 && (
-            <a
-              href={`https://sandiego.magazineluiza.com.br/pedidos?id=${encodeURIComponent(flatPackages[0].sub.id)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 transition-colors self-start sm:self-auto"
+          <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
+            <button
+              type="button"
+              onClick={() => setHideCustomerPii(prev => !prev)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                hideCustomerPii
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+              }`}
+              title="Ocultar/exibir CPF, Código, Telefone e E-mail do cliente"
             >
-              <ExternalLink size={12} />
-              Abrir no San Diego
-            </a>
-          )}
+              {hideCustomerPii ? <EyeOff size={12} /> : <Eye size={12} />}
+              {hideCustomerPii ? 'Dados cliente ocultos' : 'Ocultar dados cliente'}
+            </button>
+
+            {flatPackages.length === 1 && (
+              <a
+                href={`https://sandiego.magazineluiza.com.br/pedidos?id=${encodeURIComponent(flatPackages[0].sub.id)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 transition-colors"
+              >
+                <ExternalLink size={12} />
+                Abrir no San Diego
+              </a>
+            )}
+          </div>
         </div>
 
         <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row items-stretch sm:items-start gap-2">
@@ -414,14 +485,36 @@ export const SanTab: React.FC = () => {
               </a>
             ))}
           </div>
-          <button
-            type="button"
-            onClick={() => executeSearch(lastQuery)}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-800 cursor-pointer"
-          >
-            <RefreshCw size={12} />
-            Atualizar todos
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const allText = flatPackages
+                  .map(({ order, sub }) => buildCarrierChargeText(order, sub))
+                  .join('\n\n────────────────────\n\n')
+                handleCopy(allText, 'copy_all_charge')
+              }}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                copiedKey === 'copy_all_charge'
+                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border-emerald-200'
+              }`}
+              title="Copiar todos os pacotes formatados para enviar no grupo dos transportadores"
+            >
+              {copiedKey === 'copy_all_charge' ? <Check size={12} /> : <Copy size={12} />}
+              {copiedKey === 'copy_all_charge'
+                ? 'Todos copiados!'
+                : `Copiar Todos p/ Cobrança (${flatPackages.length})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => executeSearch(lastQuery)}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-800 cursor-pointer"
+            >
+              <RefreshCw size={12} />
+              Atualizar todos
+            </button>
+          </div>
         </div>
       )}
 
@@ -553,26 +646,35 @@ export const SanTab: React.FC = () => {
                       <User size={13} className="text-blue-500" />
                       {customer.name || 'Cliente não informado'}
                     </span>
-                    {customer.cpf && (
-                      <span>
-                        <strong className="text-slate-500">CPF:</strong> {formatCpf(customer.cpf)}
-                      </span>
-                    )}
-                    {customer.integrationCode && (
-                      <span>
-                        <strong className="text-slate-500">Cód:</strong> {customer.integrationCode}
-                      </span>
-                    )}
-                    {phones.length > 0 && (
-                      <span className="inline-flex items-center gap-1">
-                        <Phone size={11} className="text-slate-400" />
-                        {phones.map(p => formatPhone(p)).filter(Boolean).join(' / ')}
-                      </span>
-                    )}
-                    {customer.email && (
-                      <span className="inline-flex items-center gap-1 truncate max-w-[260px]" title={customer.email}>
-                        <Mail size={11} className="text-slate-400" />
-                        {customer.email}
+                    {!hideCustomerPii ? (
+                      <>
+                        {customer.cpf && (
+                          <span>
+                            <strong className="text-slate-500">CPF:</strong> {formatCpf(customer.cpf)}
+                          </span>
+                        )}
+                        {customer.integrationCode && (
+                          <span>
+                            <strong className="text-slate-500">Cód:</strong> {customer.integrationCode}
+                          </span>
+                        )}
+                        {phones.length > 0 && (
+                          <span className="inline-flex items-center gap-1">
+                            <Phone size={11} className="text-slate-400" />
+                            {phones.map(p => formatPhone(p)).filter(Boolean).join(' / ')}
+                          </span>
+                        )}
+                        {customer.email && (
+                          <span className="inline-flex items-center gap-1 truncate max-w-[260px]" title={customer.email}>
+                            <Mail size={11} className="text-slate-400" />
+                            {customer.email}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[11px] italic text-slate-400">
+                        <EyeOff size={11} />
+                        CPF, código, telefone e e-mail ocultos
                       </span>
                     )}
                   </div>
@@ -773,16 +875,31 @@ export const SanTab: React.FC = () => {
                             </button>
                           </span>
                         </div>
-                        {shipping.tracking?.url && (
-                          <a
-                            href={shipping.tracking.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100"
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(buildCarrierChargeText(order, sub), `charge_${sub.id}`)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
+                              copiedKey === `charge_${sub.id}`
+                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border-emerald-200'
+                            }`}
+                            title="Copiar dados de entrega e logística para cobrar a transportadora"
                           >
-                            Rastrear <ExternalLink size={10} />
-                          </a>
-                        )}
+                            {copiedKey === `charge_${sub.id}` ? <Check size={11} /> : <Copy size={11} />}
+                            {copiedKey === `charge_${sub.id}` ? 'Copiado!' : 'Copiar p/ Cobrança'}
+                          </button>
+                          {shipping.tracking?.url && (
+                            <a
+                              href={shipping.tracking.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100"
+                            >
+                              Rastrear <ExternalLink size={10} />
+                            </a>
+                          )}
+                        </div>
                       </div>
 
                       {/* Destinatário */}
