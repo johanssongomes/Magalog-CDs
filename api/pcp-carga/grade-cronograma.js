@@ -3,8 +3,9 @@ import { createClient } from '@supabase/supabase-js'
 export const maxDuration = 60
 
 const DEFAULT_GRADE_URL = 'https://docs.google.com/spreadsheets/d/1ZyYr_e4ylQ0w-3daE3Ji8BGm524mXd7VzzW1nJkX0II/edit?usp=sharing'
+const DEFAULT_GRADE_GID = '429711062'
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = 25000) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = 35000) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
@@ -22,6 +23,24 @@ function parseSheetUrl(url) {
     spreadsheetId: idMatch ? idMatch[1] : '',
     gid: gidMatch ? gidMatch[1] : ''
   }
+}
+
+async function discoverGradeGid(spreadsheetId, cachedGid = '') {
+  if (cachedGid) return cachedGid
+  try {
+    const htmlRes = await fetchWithTimeout(
+      `https://docs.google.com/spreadsheets/d/${spreadsheetId}/htmlview`,
+      { headers: { 'User-Agent': 'Mozilla/5.0' } },
+      10000
+    )
+    if (htmlRes.ok) {
+      const html = await htmlRes.text()
+      const matches = [...html.matchAll(/name:\s*"([^"]+)",\s*pageUrl:\s*"[^"]+",\s*gid:\s*"(\d+)"/g)]
+      const gradeTab = matches.find(m => /grade/i.test(m[1])) || matches[0]
+      if (gradeTab?.[2]) return gradeTab[2]
+    }
+  } catch {}
+  return DEFAULT_GRADE_GID
 }
 
 function parseCsvLine(line) {
@@ -55,12 +74,10 @@ function parsePtBrNumber(raw) {
     .replace(/\s+/g, '')
     .trim()
   if (!s) return 0
-  // Se contém vírgula, ponto é separador de milhar e vírgula é decimal
   if (s.includes(',')) {
     const num = Number(s.replace(/\./g, '').replace(',', '.'))
     return Number.isFinite(num) ? num : 0
   }
-  // Se contém ponto com 3 dígitos depois (ex: 8.177), trata como milhar
   if (/^\d{1,3}(\.\d{3})+$/.test(s)) {
     const num = Number(s.replace(/\./g, ''))
     return Number.isFinite(num) ? num : 0
@@ -69,7 +86,8 @@ function parsePtBrNumber(raw) {
   return Number.isFinite(num) ? num : 0
 }
 
-function parseCronogramaCsv(csvText) {
+// Parseia o CSV bruto de A1:AC10000 da aba GRADE_V1 (preserva 100% de textos mistos em ROTA, MOTORISTA, PLACA, TIPO)
+function parseCronogramaExportCsv(csvText) {
   const rows = []
   const lines = String(csvText || '').split(/\r?\n/)
   for (const rawLine of lines) {
@@ -83,20 +101,20 @@ function parseCronogramaCsv(csvText) {
     const faixaCarreg = String(c[3] || '').trim()
     const dataSaida = String(c[4] || '').trim()
     const hsSaida = String(c[5] || '').trim()
-    const idCarga = String(c[6] || '').trim()
-    const status = String(c[7] || '').trim()
-    const pedidos = Math.round(parsePtBrNumber(c[8]))
-    const pecas = Math.round(parsePtBrNumber(c[9]))
-    const cubTotal = parsePtBrNumber(c[10])
-    const peso = parsePtBrNumber(c[11])
-    const valorTotal = parsePtBrNumber(c[12])
-    const transportador = String(c[13] || '').trim()
-    const motorista = String(c[14] || '').trim()
-    const placa = String(c[15] || '').trim()
-    const cubCarro = parsePtBrNumber(c[16])
-    const tipo = String(c[17] || '').trim()
-    const pecasNDocado = Math.round(parsePtBrNumber(c[18]))
-    const docado = String(c[19] || '').trim()
+    const idCarga = String(c[7] || '').trim()
+    const status = String(c[9] || '').trim()
+    const pedidos = Math.round(parsePtBrNumber(c[13]))
+    const pecas = Math.round(parsePtBrNumber(c[14]))
+    const cubTotal = parsePtBrNumber(c[15])
+    const peso = parsePtBrNumber(c[16])
+    const valorTotal = parsePtBrNumber(c[17])
+    const transportador = String(c[20] || '').trim()
+    const motorista = String(c[21] || '').trim()
+    const placa = String(c[22] || '').trim()
+    const cubCarro = parsePtBrNumber(c[23])
+    const tipo = String(c[24] || '').trim()
+    const pecasNDocado = Math.round(parsePtBrNumber(c[27]))
+    const docado = String(c[28] || '').trim()
 
     // Ignora linhas template vazias sem IDCARGA e sem ROTA
     if (!idCarga && !rota) continue
@@ -152,68 +170,68 @@ export default async function handler(req, res) {
     })
 
     let sheetUrl = String(req.body?.sheetUrl || req.query?.sheetUrl || '').trim()
-    if (!sheetUrl) {
-      try {
-        const { data } = await supabase
-          .from('performance_metrics')
-          .select('value')
-          .eq('cell_key', 'pcp_carga_grade_config')
-          .maybeSingle()
-        if (data?.value) {
-          const parsed = typeof data.value === 'string' ? JSON.parse(data.value) : data.value
-          if (parsed?.sheetUrl) sheetUrl = String(parsed.sheetUrl).trim()
+    let cachedGradeGid = ''
+    let cachedSpreadsheetId = ''
+
+    try {
+      const { data: rows } = await supabase
+        .from('performance_metrics')
+        .select('cell_key, value')
+        .in('cell_key', ['pcp_carga_grade_config', 'pcp_carga_grade_cache'])
+
+      for (const row of rows || []) {
+        if (row.cell_key === 'pcp_carga_grade_config' && row.value) {
+          const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value
+          if (!sheetUrl && parsed?.sheetUrl) sheetUrl = String(parsed.sheetUrl).trim()
         }
-      } catch {}
-    }
+        if (row.cell_key === 'pcp_carga_grade_cache' && row.value) {
+          const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value
+          if (parsed?.spreadsheetId) cachedSpreadsheetId = String(parsed.spreadsheetId)
+          if (parsed?.tabs?.gradeGid) cachedGradeGid = String(parsed.tabs.gradeGid)
+        }
+      }
+    } catch {}
 
     if (!sheetUrl) sheetUrl = DEFAULT_GRADE_URL
-    const { spreadsheetId, gid } = parseSheetUrl(sheetUrl)
+    const { spreadsheetId, gid: urlGid } = parseSheetUrl(sheetUrl)
     if (!spreadsheetId) {
       return res.status(400).json({ success: false, error: 'URL da planilha da Grade inválida.' })
     }
 
-    const tq = encodeURIComponent('select A,B,C,D,E,F,H,J,N,O,P,Q,R,U,V,W,X,Y,AB,AC where A is not null')
+    const gid =
+      urlGid ||
+      (await discoverGradeGid(
+        spreadsheetId,
+        cachedSpreadsheetId === spreadsheetId ? cachedGradeGid : ''
+      ))
+
     const cacheBuster = Date.now()
+    const exportUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${gid}&range=A1:AC10000&_=${cacheBuster}`
 
-    // Tenta primeiro diretamente pela aba GRADE_V1; se falhar e houver gid na URL, tenta pelo gid
-    const candidateUrls = [
-      `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&sheet=GRADE_V1&tq=${tq}&_=${cacheBuster}`,
-    ]
-    if (gid) {
-      candidateUrls.push(
-        `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&gid=${gid}&tq=${tq}&_=${cacheBuster}`
-      )
-    }
-
-    let csvText = ''
-    let lastStatus = 0
-    for (const url of candidateUrls) {
-      const r = await fetchWithTimeout(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 25000)
-      lastStatus = r.status
-      if (r.ok) {
-        const txt = await r.text()
-        if (txt && !txt.trim().startsWith('<')) {
-          csvText = txt
-          break
-        }
-      }
-    }
-
-    if (!csvText) {
+    const r = await fetchWithTimeout(exportUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 35000)
+    if (!r.ok) {
       const msg =
-        lastStatus === 401 || lastStatus === 403 || lastStatus === 404
-          ? `Não foi possível acessar a planilha da Grade (HTTP ${lastStatus}). Verifique se o link está correto e compartilhado como "Qualquer pessoa com o link → Leitor".`
-          : `Falha ao ler o cronograma da Grade (HTTP ${lastStatus || 500}).`
-      return res.status(lastStatus === 401 || lastStatus === 403 ? 403 : 500).json({
+        r.status === 401 || r.status === 403 || r.status === 404
+          ? `Não foi possível acessar a planilha da Grade (HTTP ${r.status}). Verifique se o link está correto e compartilhado como "Qualquer pessoa com o link → Leitor".`
+          : `Falha ao ler o cronograma da Grade (HTTP ${r.status}).`
+      return res.status(r.status === 401 || r.status === 403 ? 403 : 500).json({
         success: false,
         error: msg,
         sheetUrl,
       })
     }
 
-    const rows = parseCronogramaCsv(csvText)
-    const datesSet = new Set(rows.map(r => r.data))
-    const dates = Array.from(datesSet).sort((a, b) => {
+    const csvText = await r.text()
+    if (!csvText || csvText.trim().startsWith('<')) {
+      return res.status(403).json({
+        success: false,
+        error: 'A planilha retornou HTML em vez de CSV. Verifique se está compartilhada como "Qualquer pessoa com o link → Leitor".',
+        sheetUrl,
+      })
+    }
+
+    const rows = parseCronogramaExportCsv(csvText)
+    const dates = Array.from(new Set(rows.map(item => item.data))).sort((a, b) => {
       const [da, ma, ya] = a.split('/').map(Number)
       const [db, mb, yb] = b.split('/').map(Number)
       return new Date(ya, ma - 1, da).getTime() - new Date(yb, mb - 1, db).getTime()
@@ -255,7 +273,7 @@ export default async function handler(req, res) {
     return res.status(isAbort ? 504 : 500).json({
       success: false,
       error: isAbort
-        ? 'Google Sheets demorou mais de 25s para responder. Tente atualizar novamente.'
+        ? 'Google Sheets demorou mais de 35s para responder. Tente atualizar novamente.'
         : (err?.message || 'Erro interno ao consultar o Painel do Cronograma.'),
     })
   }
