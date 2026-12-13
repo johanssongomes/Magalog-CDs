@@ -65,7 +65,7 @@ function buildCarrierChargeText(order: SanOrderRecord, sub: SanSubOrder): string
       : sub.lastEvent?.description || sub.status?.description || ''
 
   const lines: string[] = [
-    `*Pacote:* ${sub.id} | *Pedido:* ${order.id}`,
+    `*Pacote:* ${sub.id}`,
     `*Transportadora:* ${currentCarrier?.name || '—'}${shipping.service?.name ? ` (${shipping.service.name})` : ''}`,
     `*Cliente:* ${recipient.name || customer.name || '—'}`,
   ]
