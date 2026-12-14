@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import * as XLSX from 'xlsx'
 import {
+  Activity,
   BarChart3,
   Truck,
   Target,
