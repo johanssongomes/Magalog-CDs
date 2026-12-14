@@ -104,6 +104,10 @@ export const AVAILABLE_SUBPAGES: { id: string; pageId: string; label: string }[]
   { id: 'sub-pmt-ns', pageId: 'pmts', label: 'NS (Nível de Serviço)' },
   { id: 'sub-ns-cliente', pageId: 'pmts', label: 'NS • NS Cliente' },
   { id: 'sub-ns-base', pageId: 'pmts', label: 'NS • NS Base' },
+  // NS Eclusa
+  { id: 'sub-pmt-ns-eclusa', pageId: 'pmts', label: 'NS Eclusa (Módulo Completo)' },
+  { id: 'sub-ns-eclusa-preventivo', pageId: 'pmts', label: 'NS Eclusa • Preventivo Eclusa' },
+  { id: 'sub-ns-eclusa-base', pageId: 'pmts', label: 'NS Eclusa • NS Eclusa Base' },
   // Sub-abas do Quadro
   { id: 'sub-quadro-dashboard', pageId: 'pmts', label: 'Quadro • Dashboard' },
   { id: 'sub-quadro-tt', pageId: 'pmts', label: 'Quadro TT (Base & Cadastro)' },

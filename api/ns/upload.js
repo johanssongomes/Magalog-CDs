@@ -22,12 +22,13 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { filename, payload } = req.body || {}
+    const { filename, payload, bucket: reqBucket } = req.body || {}
     if (!filename || typeof filename !== 'string' || !/^[a-zA-Z0-9._-]+$/.test(filename)) {
       return res.status(400).json({ error: 'Invalid filename' })
     }
 
-    const bucket = 'ns-base'
+    const ALLOWED_BUCKETS = new Set(['ns-base', 'ns-eclusa-base'])
+    const bucket = ALLOWED_BUCKETS.has(reqBucket) ? reqBucket : 'ns-base'
     const raw = JSON.stringify(payload)
 
     // Prioriza Cloudflare R2 (Egress grátis ilimitado)

@@ -62,6 +62,10 @@ import { TableauIndicadoresPage } from './TableauIndicadoresPage'
 import { LookerCarteiraPage } from './LookerCarteiraPage'
 import { PmtRecebimentoPage } from './PmtRecebimentoPage'
 import { NsPage, type NsSubPage } from './NsPage'
+import { PreventivoEclusaDashboard } from './PreventivoEclusaDashboard'
+import { NsEclusaBaseTab } from './NsEclusaBaseTab'
+
+type NsEclusaSubPage = 'preventivo_eclusa' | 'ns_eclusa_base'
 import { supabase } from '../lib/supabase'
 import { getPmtSummaryFromSupabase, parseAndUploadPmtExcel } from '../lib/pmtService'
 import { useAuth, LISTA_SITUACAO_SISTEMA_OPCOES } from '../lib/authContext'
@@ -140,6 +144,15 @@ const PMT_PAGES_CONFIG: PmtPageItem[] = [
     badge: 'Módulo 07',
     slug: 'ns',
     icon: <ShieldCheck size={18} />
+  },
+  {
+    id: 8,
+    label: 'NS Eclusa',
+    title: 'NS Eclusa • Preventivo Eclusa & Base',
+    description: 'Painel Preventivo Eclusa (% Finalizados MICRO por transportador e ofensores) e base completa de pedidos Eclusa.',
+    badge: 'Módulo 08',
+    slug: 'ns-eclusa',
+    icon: <Activity size={18} />
   }
 ]
 
@@ -287,6 +300,13 @@ export const PmtsPage: React.FC = () => {
           hasPermission('pmts', 'sub-ns-base')
         )
       }
+      if (page.id === 8) {
+        return (
+          hasPermission('pmts', 'sub-pmt-ns-eclusa') ||
+          hasPermission('pmts', 'sub-ns-eclusa-preventivo') ||
+          hasPermission('pmts', 'sub-ns-eclusa-base')
+        )
+      }
       return false
     })
   }, [hasPermission])
@@ -358,6 +378,23 @@ export const PmtsPage: React.FC = () => {
       localStorage.setItem('magalog_ns_subpage', nsSubPage)
     } catch {}
   }, [nsSubPage])
+
+  // Sub-página ativa do menu NS Eclusa (Preventivo Eclusa, NS Eclusa Base)
+  const [nsEclusaSubPage, setNsEclusaSubPage] = useState<NsEclusaSubPage>(() => {
+    try {
+      const saved = localStorage.getItem('magalog_ns_eclusa_subpage') as NsEclusaSubPage
+      if (saved === 'preventivo_eclusa' || saved === 'ns_eclusa_base') return saved
+      return 'preventivo_eclusa'
+    } catch {
+      return 'preventivo_eclusa'
+    }
+  })
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('magalog_ns_eclusa_subpage', nsEclusaSubPage)
+    } catch {}
+  }, [nsEclusaSubPage])
 
   // Sub-página ativa do menu Quadro (Dashboard, Quadro TT, BH, Pg 3, Pg 4, Pg 5)
   const [quadroSubPage, setQuadroSubPage] = useState<'dashboard' | 'pg1' | 'pg2' | 'pg3' | 'pg4' | 'pg5'>(() => {
@@ -1972,6 +2009,20 @@ export const PmtsPage: React.FC = () => {
     }
   }, [activePageId, nsSubPage, hasPermission])
 
+  useEffect(() => {
+    if (activePageId === 8) {
+      const allowed = (
+        [
+          { id: 'preventivo_eclusa', subId: 'sub-ns-eclusa-preventivo' },
+          { id: 'ns_eclusa_base', subId: 'sub-ns-eclusa-base' }
+        ] as Array<{ id: NsEclusaSubPage; subId: string }>
+      ).filter(sub => hasPermission('pmts', sub.subId) || hasPermission('pmts', 'sub-pmt-ns-eclusa'))
+      if (allowed.length > 0 && !allowed.some(s => s.id === nsEclusaSubPage)) {
+        setNsEclusaSubPage(allowed[0].id)
+      }
+    }
+  }, [activePageId, nsEclusaSubPage, hasPermission])
+
   if (allowedPmtPages.length === 0) {
     return (
       <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center shadow-xs space-y-4">
@@ -2138,6 +2189,41 @@ export const PmtsPage: React.FC = () => {
                       key={sub.id}
                       type="button"
                       onClick={() => setNsSubPage(sub.id)}
+                      className={`px-3 py-1 rounded-md text-xs font-bold transition-all duration-150 cursor-pointer border ${
+                        isSubActive
+                          ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                          : 'bg-slate-50 text-slate-600 hover:bg-blue-50/60 hover:text-blue-700 border-slate-200'
+                      }`}
+                    >
+                      {sub.label}
+                    </button>
+                  )
+                })}
+            </div>
+          </div>
+        )}
+
+        {/* Sub-páginas do menu NS Eclusa (Preventivo Eclusa, NS Eclusa Base) */}
+        {activePageId === 8 && (
+          <div className="mt-2 pt-2 border-t border-slate-100 flex items-center gap-2 px-1">
+            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider font-mono mr-1">
+              Sub-páginas:
+            </span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {(
+                [
+                  { id: 'preventivo_eclusa', label: 'Preventivo Eclusa', subId: 'sub-ns-eclusa-preventivo' },
+                  { id: 'ns_eclusa_base', label: 'NS Eclusa Base', subId: 'sub-ns-eclusa-base' },
+                ] as Array<{ id: NsEclusaSubPage; label: string; subId: string }>
+              )
+                .filter(sub => hasPermission('pmts', sub.subId) || hasPermission('pmts', 'sub-pmt-ns-eclusa'))
+                .map(sub => {
+                  const isSubActive = nsEclusaSubPage === sub.id
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => setNsEclusaSubPage(sub.id)}
                       className={`px-3 py-1 rounded-md text-xs font-bold transition-all duration-150 cursor-pointer border ${
                         isSubActive
                           ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
@@ -3427,6 +3513,13 @@ export const PmtsPage: React.FC = () => {
       ) : activePageId === 7 ? (
         /* PÁGINA 7: NS (NS CLIENTE & NS BASE) */
         <NsPage activeSubPage={nsSubPage} />
+      ) : activePageId === 8 ? (
+        /* PÁGINA 8: NS ECLUSA (PREVENTIVO ECLUSA & NS ECLUSA BASE) */
+        nsEclusaSubPage === 'preventivo_eclusa' ? (
+          <PreventivoEclusaDashboard onGoToBase={() => setNsEclusaSubPage('ns_eclusa_base')} />
+        ) : (
+          <NsEclusaBaseTab />
+        )
       ) : (isExpedicao && expedicaoSubPage === 'pg2') ? (
         /* PÁGINA 2 DO PMT EXPEDIÇÃO: GRÁFICO DE BARRAS DE PROJEÇÕES (PMT, LIBERADO, FATURADO E CAPACIDADE) */
         <PmtProjectionsChartPage
