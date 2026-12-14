@@ -25,6 +25,9 @@ import {
   Tag,
   X,
   AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  ChevronsUpDown,
 } from 'lucide-react'
 import {
   querySanOrder,
@@ -172,6 +175,7 @@ export const SanTab: React.FC = () => {
   const [lastQuery, setLastQuery] = useState<string>('')
   const [source, setSource] = useState<'local' | 'sentinel' | undefined>(undefined)
   const [showPrivateEvents, setShowPrivateEvents] = useState<Record<string, boolean>>({})
+  const [collapsedPackages, setCollapsedPackages] = useState<Record<string, boolean>>({})
   const [hideCustomerPii, setHideCustomerPii] = useState<boolean>(() => {
     try {
       return localStorage.getItem(HIDE_PII_STORAGE_KEY) === 'true'
@@ -270,6 +274,24 @@ export const SanTab: React.FC = () => {
     }
     return list
   }, [records])
+
+  const allCollapsed = useMemo(
+    () => flatPackages.length > 0 && flatPackages.every(({ order, sub }) => !!collapsedPackages[`${order.id}_${sub.id}`]),
+    [flatPackages, collapsedPackages]
+  )
+
+  const toggleCollapsePackage = (key: string) => {
+    setCollapsedPackages(prev => ({ ...prev, [key]: !prev[key] }))
+  }
+
+  const toggleCollapseAll = () => {
+    const nextState = !allCollapsed
+    const map: Record<string, boolean> = {}
+    for (const { order, sub } of flatPackages) {
+      map[`${order.id}_${sub.id}`] = nextState
+    }
+    setCollapsedPackages(map)
+  }
 
   return (
     <div className="max-w-6xl mx-auto space-y-3.5">
@@ -485,7 +507,16 @@ export const SanTab: React.FC = () => {
               </a>
             ))}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={toggleCollapseAll}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300 transition-colors cursor-pointer"
+              title={allCollapsed ? 'Expandir todos os pacotes' : 'Recolher todos os pacotes'}
+            >
+              <ChevronsUpDown size={12} />
+              {allCollapsed ? 'Expandir todos' : 'Recolher todos'}
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -525,6 +556,7 @@ export const SanTab: React.FC = () => {
             const customer = order.customer || {}
             const phones = customer.phones || []
             const subKey = `${order.id}_${sub.id}`
+            const isCollapsed = !!collapsedPackages[subKey]
             const isPrivateVisible = !!showPrivateEvents[subKey]
             const timelineAll: SanTimelineEvent[] = sub.events?.timeline || []
             const privateCount = timelineAll.filter(ev => ev.status === 'private').length
@@ -560,13 +592,26 @@ export const SanTab: React.FC = () => {
                 className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden"
               >
                 {/* TOPO UNIFICADO: PACOTE + PEDIDO + CLIENTE + STATUS */}
-                <div className="bg-slate-50 border-b border-slate-200 px-4 py-2.5 flex flex-col gap-2">
+                <div className={`bg-slate-50 px-4 py-2.5 flex flex-col gap-2 ${isCollapsed ? '' : 'border-b border-slate-200'}`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5 flex-wrap text-xs">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-extrabold tracking-wide">
+                      <button
+                        type="button"
+                        onClick={() => toggleCollapsePackage(subKey)}
+                        className="p-1 rounded-lg bg-white hover:bg-slate-200/80 text-slate-600 hover:text-slate-900 border border-slate-200 transition-colors cursor-pointer"
+                        title={isCollapsed ? 'Expandir detalhes do pacote' : 'Recolher detalhes do pacote'}
+                      >
+                        {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleCollapsePackage(subKey)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold tracking-wide cursor-pointer transition-colors"
+                        title={isCollapsed ? 'Clique para expandir os dados' : 'Clique para recolher os dados'}
+                      >
                         <Package size={12} />
                         Pacote {sub.id}
-                      </span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleCopy(String(sub.id), `pkg_${sub.id}`)}
@@ -616,6 +661,21 @@ export const SanTab: React.FC = () => {
                     </div>
 
                     <div className="flex items-center gap-1.5">
+                      {isCollapsed && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(buildCarrierChargeText(order, sub), `charge_${sub.id}`)}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                            copiedKey === `charge_${sub.id}`
+                              ? 'bg-emerald-600 text-white border-emerald-600'
+                              : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border-emerald-200'
+                          }`}
+                          title="Copiar dados para cobrar a transportadora"
+                        >
+                          {copiedKey === `charge_${sub.id}` ? <Check size={11} /> : <Copy size={11} />}
+                          {copiedKey === `charge_${sub.id}` ? 'Copiado!' : 'Copiar p/ Cobrança'}
+                        </button>
+                      )}
                       {lastEventText && (
                         <span
                           className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-bold border ${
@@ -680,6 +740,9 @@ export const SanTab: React.FC = () => {
                   </div>
                 </div>
 
+                {/* CORPO DO PACOTE (RECOLHÍVEL) */}
+                {!isCollapsed && (
+                  <>
                 {/* PRODUTOS (COMPACTO) */}
                 <div className="px-4 py-2.5 border-b border-slate-200">
                   <div className="overflow-x-auto">
@@ -1064,6 +1127,8 @@ export const SanTab: React.FC = () => {
                     )}
                   </div>
                 </div>
+                  </>
+                )}
               </div>
             )
           })}
