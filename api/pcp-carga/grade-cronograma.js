@@ -4,8 +4,9 @@ export const maxDuration = 60
 
 const DEFAULT_GRADE_URL = 'https://docs.google.com/spreadsheets/d/1ZyYr_e4ylQ0w-3daE3Ji8BGm524mXd7VzzW1nJkX0II/edit?usp=sharing'
 const DEFAULT_GRADE_GID = '429711062'
+const EXPORT_MAX_ROW = 4500
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = 35000) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = 25000) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
@@ -31,7 +32,7 @@ async function discoverGradeGid(spreadsheetId, cachedGid = '') {
     const htmlRes = await fetchWithTimeout(
       `https://docs.google.com/spreadsheets/d/${spreadsheetId}/htmlview`,
       { headers: { 'User-Agent': 'Mozilla/5.0' } },
-      10000
+      8000
     )
     if (htmlRes.ok) {
       const html = await htmlRes.text()
@@ -86,7 +87,7 @@ function parsePtBrNumber(raw) {
   return Number.isFinite(num) ? num : 0
 }
 
-// Parseia o CSV bruto de A1:AC10000 da aba GRADE_V1 (preserva 100% de textos mistos em ROTA, MOTORISTA, PLACA, TIPO)
+// Parseia CSV bruto de A1:AC4500 da aba GRADE_V1 (preserva 100% de textos mistos em ROTA, MOTORISTA, PLACA, TIPO)
 function parseCronogramaExportCsv(csvText) {
   const rows = []
   const lines = String(csvText || '').split(/\r?\n/)
@@ -116,7 +117,74 @@ function parseCronogramaExportCsv(csvText) {
     const pecasNDocado = Math.round(parsePtBrNumber(c[27]))
     const docado = String(c[28] || '').trim()
 
-    // Ignora linhas template vazias sem IDCARGA e sem ROTA
+    if (!idCarga && !rota) continue
+
+    const ocupacao = cubCarro > 0 ? (cubTotal / cubCarro) * 100 : 0
+
+    rows.push({
+      data,
+      idCarga,
+      turno,
+      faixaCarreg,
+      rota,
+      pedidos,
+      pecas,
+      cubTotal,
+      peso,
+      valorTotal,
+      ocupacao,
+      cubCarro,
+      placa,
+      tipo,
+      motorista,
+      transportador,
+      docado,
+      pecasNDocado,
+      status,
+      dataSaida,
+      hsSaida,
+    })
+  }
+  return rows
+}
+
+// Parseia fallback ultrarrápido gviz/tq (~1.3s) enriquecendo ROTA/MOTORISTA/PLACA do cache anterior se vierem vazios
+function parseCronogramaGvizCsv(csvText, prevRows = []) {
+  const prevByCarga = new Map()
+  for (const pr of prevRows || []) {
+    if (pr?.idCarga) prevByCarga.set(String(pr.idCarga).trim(), pr)
+  }
+
+  const rows = []
+  const lines = String(csvText || '').split(/\r?\n/)
+  for (const rawLine of lines) {
+    if (!rawLine.trim()) continue
+    const c = parseCsvLine(rawLine)
+    const data = String(c[0] || '').trim()
+    if (!/^\d{2}\/\d{2}\/\d{4}$/.test(data)) continue
+
+    const idCarga = String(c[6] || '').trim()
+    const prev = idCarga ? prevByCarga.get(idCarga) : null
+
+    const rota = String(c[1] || '').trim() || prev?.rota || ''
+    const turno = String(c[2] || '').trim()
+    const faixaCarreg = String(c[3] || '').trim()
+    const dataSaida = String(c[4] || '').trim() || prev?.dataSaida || ''
+    const hsSaida = String(c[5] || '').trim() || prev?.hsSaida || ''
+    const status = String(c[7] || '').trim()
+    const pedidos = Math.round(parsePtBrNumber(c[8]))
+    const pecas = Math.round(parsePtBrNumber(c[9]))
+    const cubTotal = parsePtBrNumber(c[10])
+    const peso = parsePtBrNumber(c[11])
+    const valorTotal = parsePtBrNumber(c[12])
+    const transportador = String(c[13] || '').trim() || prev?.transportador || ''
+    const motorista = String(c[14] || '').trim() || prev?.motorista || ''
+    const placa = String(c[15] || '').trim() || prev?.placa || ''
+    const cubCarro = parsePtBrNumber(c[16]) || prev?.cubCarro || 0
+    const tipo = String(c[17] || '').trim() || prev?.tipo || ''
+    const pecasNDocado = Math.round(parsePtBrNumber(c[18]))
+    const docado = String(c[19] || '').trim()
+
     if (!idCarga && !rota) continue
 
     const ocupacao = cubCarro > 0 ? (cubTotal / cubCarro) * 100 : 0
@@ -172,12 +240,14 @@ export default async function handler(req, res) {
     let sheetUrl = String(req.body?.sheetUrl || req.query?.sheetUrl || '').trim()
     let cachedGradeGid = ''
     let cachedSpreadsheetId = ''
+    let prevCronogramaRows = []
+    let prevCronogramaSheetId = ''
 
     try {
       const { data: rows } = await supabase
         .from('performance_metrics')
         .select('cell_key, value')
-        .in('cell_key', ['pcp_carga_grade_config', 'pcp_carga_grade_cache'])
+        .in('cell_key', ['pcp_carga_grade_config', 'pcp_carga_grade_cache', 'pcp_grade_cronograma_cache'])
 
       for (const row of rows || []) {
         if (row.cell_key === 'pcp_carga_grade_config' && row.value) {
@@ -188,6 +258,11 @@ export default async function handler(req, res) {
           const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value
           if (parsed?.spreadsheetId) cachedSpreadsheetId = String(parsed.spreadsheetId)
           if (parsed?.tabs?.gradeGid) cachedGradeGid = String(parsed.tabs.gradeGid)
+        }
+        if (row.cell_key === 'pcp_grade_cronograma_cache' && row.value) {
+          const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value
+          if (parsed?.spreadsheetId) prevCronogramaSheetId = String(parsed.spreadsheetId)
+          if (Array.isArray(parsed?.rows)) prevCronogramaRows = parsed.rows
         }
       }
     } catch {}
@@ -206,31 +281,53 @@ export default async function handler(req, res) {
       ))
 
     const cacheBuster = Date.now()
-    const exportUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${gid}&range=A1:AC10000&_=${cacheBuster}`
+    const exportUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${gid}&range=A1:AC${EXPORT_MAX_ROW}&_=${cacheBuster}`
+    const tq = encodeURIComponent('select A,B,C,D,E,F,H,J,N,O,P,Q,R,U,V,W,X,Y,AB,AC where A is not null')
+    const gvizUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&gid=${gid}&tq=${tq}&_=${cacheBuster}`
 
-    const r = await fetchWithTimeout(exportUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 35000)
-    if (!r.ok) {
+    // Dispara /export (completo) e gviz (ultrarrápido ~1.3s) em paralelo:
+    // Se /export responder dentro de 26s usa ele (100% bruto); se o Sheets travar recalculando fórmulas,
+    // cai automaticamente no gviz enriquecido com o cache anterior sem dar erro pro usuário!
+    const [exportSettled, gvizSettled] = await Promise.allSettled([
+      fetchWithTimeout(exportUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 26000).then(async r => {
+        if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })
+        const txt = await r.text()
+        if (!txt || txt.trim().startsWith('<')) throw Object.assign(new Error('HTML retornado'), { status: 403 })
+        return txt
+      }),
+      fetchWithTimeout(gvizUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 12000).then(async r => {
+        if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })
+        const txt = await r.text()
+        if (!txt || txt.trim().startsWith('<')) throw Object.assign(new Error('HTML retornado'), { status: 403 })
+        return txt
+      }),
+    ])
+
+    let rows = []
+    let mode = 'export'
+    if (exportSettled.status === 'fulfilled') {
+      rows = parseCronogramaExportCsv(exportSettled.value)
+      mode = 'export'
+    } else if (gvizSettled.status === 'fulfilled') {
+      const sameSheetPrev = prevCronogramaSheetId === spreadsheetId ? prevCronogramaRows : []
+      rows = parseCronogramaGvizCsv(gvizSettled.value, sameSheetPrev)
+      mode = 'gviz_fallback'
+    } else {
+      const errStatus = exportSettled.reason?.status || gvizSettled.reason?.status || 0
+      const isAbort = exportSettled.reason?.name === 'AbortError'
       const msg =
-        r.status === 401 || r.status === 403 || r.status === 404
-          ? `Não foi possível acessar a planilha da Grade (HTTP ${r.status}). Verifique se o link está correto e compartilhado como "Qualquer pessoa com o link → Leitor".`
-          : `Falha ao ler o cronograma da Grade (HTTP ${r.status}).`
-      return res.status(r.status === 401 || r.status === 403 ? 403 : 500).json({
+        errStatus === 401 || errStatus === 403 || errStatus === 404
+          ? `Não foi possível acessar a planilha da Grade (HTTP ${errStatus}). Verifique se o link está correto e compartilhado como "Qualquer pessoa com o link → Leitor".`
+          : isAbort
+          ? 'Google Sheets demorou para responder (recalculando fórmulas). Clique em Atualizar novamente em alguns segundos.'
+          : `Falha ao ler o cronograma da Grade (${exportSettled.reason?.message || 'erro desconhecido'}).`
+      return res.status(errStatus === 401 || errStatus === 403 ? 403 : isAbort ? 504 : 500).json({
         success: false,
         error: msg,
         sheetUrl,
       })
     }
 
-    const csvText = await r.text()
-    if (!csvText || csvText.trim().startsWith('<')) {
-      return res.status(403).json({
-        success: false,
-        error: 'A planilha retornou HTML em vez de CSV. Verifique se está compartilhada como "Qualquer pessoa com o link → Leitor".',
-        sheetUrl,
-      })
-    }
-
-    const rows = parseCronogramaExportCsv(csvText)
     const dates = Array.from(new Set(rows.map(item => item.data))).sort((a, b) => {
       const [da, ma, ya] = a.split('/').map(Number)
       const [db, mb, yb] = b.split('/').map(Number)
@@ -261,6 +358,7 @@ export default async function handler(req, res) {
 
     return res.json({
       success: true,
+      mode,
       spreadsheetId,
       sheetUrl,
       dates,
@@ -273,7 +371,7 @@ export default async function handler(req, res) {
     return res.status(isAbort ? 504 : 500).json({
       success: false,
       error: isAbort
-        ? 'Google Sheets demorou mais de 35s para responder. Tente atualizar novamente.'
+        ? 'Google Sheets demorou para responder. Tente atualizar novamente.'
         : (err?.message || 'Erro interno ao consultar o Painel do Cronograma.'),
     })
   }

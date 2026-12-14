@@ -89,7 +89,7 @@ export const PainelCronogramaPanel: React.FC = () => {
         if (prev !== 'ALL' && res.data!.dates.includes(prev)) return prev
         return pickDefaultDate(res.data!.dates)
       })
-    } else if (res.error) {
+    } else if (res.error && !silentIfCached) {
       setError(res.error)
     }
   }, [])
