@@ -26,8 +26,9 @@ function getStatusBadgeStyle(statusRaw: string): string {
   if (s.includes('PENDENTE') || s.startsWith('1.')) return 'bg-red-600 text-white'
   if (s.includes('SEPARAÇÃO') || s.includes('SEPARACAO') || s.startsWith('2.')) return 'bg-[#1a73e8] text-white'
   if (s.includes('SEPARADO') || s.startsWith('3.')) return 'bg-amber-500 text-white'
-  if (s.includes('VAL.') || s.includes('MAGALU') || s.startsWith('4.')) return 'bg-purple-700 text-white'
-  if (s.includes('CONFER') || s.startsWith('5.') || s.startsWith('6.')) return 'bg-cyan-600 text-white'
+  if (s.includes('LIB. TRANSP') || s.startsWith('5.')) return 'bg-yellow-400 text-slate-950'
+  if (s.includes('VAL.') || s.includes('MAGALU') || s.startsWith('4.') || s.startsWith('6.')) return 'bg-purple-700 text-white'
+  if (s.includes('CONFER')) return 'bg-cyan-600 text-white'
   if (s.includes('CARREG') || s.startsWith('7.') || s.startsWith('8.')) return 'bg-indigo-600 text-white'
   if (s.includes('LIBERADO') || s.includes('EXPEDIDO') || s.includes('FINALIZADO') || s.startsWith('11.')) {
     return 'bg-emerald-600 text-white'
