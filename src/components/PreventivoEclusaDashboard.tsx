@@ -416,6 +416,9 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
     }
   }
 
+  const getPedidoGemco = (r: string[]) =>
+    getCell(r, 'pedido_gemco') || getCell(r, 'pedido_site') || getCell(r, 'pedido_pacote')
+
   const drilldownRows = useMemo(() => {
     if (!drilldown) return []
     const list = filteredRows.filter(r => {
@@ -439,9 +442,6 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
       return getPedidoGemco(a).localeCompare(getPedidoGemco(b), 'pt-BR', { numeric: true })
     })
   }, [drilldown, filteredRows, colIndex])
-
-  const getPedidoGemco = (r: string[]) =>
-    getCell(r, 'pedido_gemco') || getCell(r, 'pedido_site') || getCell(r, 'pedido_pacote')
 
   const handleCopyDrilldownOrders = () => {
     const ids = Array.from(new Set(drilldownRows.map(getPedidoGemco).filter(Boolean)))
