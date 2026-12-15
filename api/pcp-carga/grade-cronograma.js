@@ -280,52 +280,72 @@ export default async function handler(req, res) {
         cachedSpreadsheetId === spreadsheetId ? cachedGradeGid : ''
       ))
 
-    const cacheBuster = Date.now()
-    const exportUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${gid}&range=A1:AC${EXPORT_MAX_ROW}&_=${cacheBuster}`
+    const exportUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${gid}&range=A1:AC${EXPORT_MAX_ROW}`
     const tq = encodeURIComponent('select A,B,C,D,E,F,H,J,N,O,P,Q,R,U,V,W,X,Y,AB,AC where A is not null')
-    const gvizUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&gid=${gid}&tq=${tq}&_=${cacheBuster}`
+    const gvizUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&gid=${gid}&tq=${tq}`
 
-    // Dispara /export (completo) e gviz (ultrarrápido ~1.3s) em paralelo:
-    // Se /export responder dentro de 26s usa ele (100% bruto); se o Sheets travar recalculando fórmulas,
-    // cai automaticamente no gviz enriquecido com o cache anterior sem dar erro pro usuário!
-    const [exportSettled, gvizSettled] = await Promise.allSettled([
-      fetchWithTimeout(exportUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 26000).then(async r => {
-        if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })
-        const txt = await r.text()
-        if (!txt || txt.trim().startsWith('<')) throw Object.assign(new Error('HTML retornado'), { status: 403 })
-        return txt
-      }),
-      fetchWithTimeout(gvizUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 12000).then(async r => {
-        if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })
-        const txt = await r.text()
-        if (!txt || txt.trim().startsWith('<')) throw Object.assign(new Error('HTML retornado'), { status: 403 })
-        return txt
-      }),
-    ])
-
+    // Estratégia sequencial sem disputa de lock no Google Sheets:
+    // 1) Tenta /export bruto (16s — normalmente 4-5s e traz 100% de textos mistos)
+    // 2) Se o Sheets estiver recalculando fórmulas e /export demorar, cai imediatamente no gviz/tq (~1s)
+    //    enriquecido com o cache anterior para não perder nenhuma ROTA/MOTORISTA/PLACA!
     let rows = []
     let mode = 'export'
-    if (exportSettled.status === 'fulfilled') {
-      rows = parseCronogramaExportCsv(exportSettled.value)
+    let lastErr = null
+
+    try {
+      const r = await fetchWithTimeout(exportUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 16000)
+      if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })
+      const txt = await r.text()
+      if (!txt || txt.trim().startsWith('<')) throw Object.assign(new Error('HTML retornado'), { status: 403 })
+      rows = parseCronogramaExportCsv(txt)
       mode = 'export'
-    } else if (gvizSettled.status === 'fulfilled') {
-      const sameSheetPrev = prevCronogramaSheetId === spreadsheetId ? prevCronogramaRows : []
-      rows = parseCronogramaGvizCsv(gvizSettled.value, sameSheetPrev)
-      mode = 'gviz_fallback'
-    } else {
-      const errStatus = exportSettled.reason?.status || gvizSettled.reason?.status || 0
-      const isAbort = exportSettled.reason?.name === 'AbortError'
-      const msg =
-        errStatus === 401 || errStatus === 403 || errStatus === 404
-          ? `Não foi possível acessar a planilha da Grade (HTTP ${errStatus}). Verifique se o link está correto e compartilhado como "Qualquer pessoa com o link → Leitor".`
-          : isAbort
-          ? 'Google Sheets demorou para responder (recalculando fórmulas). Clique em Atualizar novamente em alguns segundos.'
-          : `Falha ao ler o cronograma da Grade (${exportSettled.reason?.message || 'erro desconhecido'}).`
-      return res.status(errStatus === 401 || errStatus === 403 ? 403 : isAbort ? 504 : 500).json({
-        success: false,
-        error: msg,
-        sheetUrl,
-      })
+    } catch (exportErr) {
+      lastErr = exportErr
+      try {
+        const r2 = await fetchWithTimeout(gvizUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 15000)
+        if (!r2.ok) throw Object.assign(new Error(`HTTP ${r2.status}`), { status: r2.status })
+        const txt2 = await r2.text()
+        if (!txt2 || txt2.trim().startsWith('<')) throw Object.assign(new Error('HTML retornado'), { status: 403 })
+        const sameSheetPrev = prevCronogramaSheetId === spreadsheetId ? prevCronogramaRows : []
+        rows = parseCronogramaGvizCsv(txt2, sameSheetPrev)
+        mode = 'gviz_fallback'
+      } catch (gvizErr) {
+        lastErr = gvizErr
+        // Se ambos falharem pontualmente por sobrecarga do Sheets, mas temos cache válido da mesma planilha,
+        // devolve o cache sem quebrar a tela do usuário com erro 504!
+        const errStatus = exportErr?.status || gvizErr?.status || 0
+        if (errStatus !== 401 && errStatus !== 403 && errStatus !== 404 && prevCronogramaSheetId === spreadsheetId && prevCronogramaRows.length > 0) {
+          const cachedDates = Array.from(new Set(prevCronogramaRows.map(item => item.data))).sort((a, b) => {
+            const [da, ma, ya] = a.split('/').map(Number)
+            const [db, mb, yb] = b.split('/').map(Number)
+            return new Date(ya, ma - 1, da).getTime() - new Date(yb, mb - 1, db).getTime()
+          })
+          return res.json({
+            success: true,
+            mode: 'cache_fallback',
+            stale: true,
+            spreadsheetId,
+            sheetUrl,
+            dates: cachedDates,
+            rows: prevCronogramaRows,
+            count: prevCronogramaRows.length,
+            updated_at: new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) + ' (cache)',
+          })
+        }
+
+        const isAbort = exportErr?.name === 'AbortError' || gvizErr?.name === 'AbortError'
+        const msg =
+          errStatus === 401 || errStatus === 403 || errStatus === 404
+            ? `Não foi possível acessar a planilha da Grade (HTTP ${errStatus}). Verifique se o link está correto e compartilhado como "Qualquer pessoa com o link → Leitor".`
+            : isAbort
+            ? 'Google Sheets demorou para responder (recalculando fórmulas). Clique em Atualizar novamente em alguns segundos.'
+            : `Falha ao ler o cronograma da Grade (${lastErr?.message || 'erro desconhecido'}).`
+        return res.status(errStatus === 401 || errStatus === 403 ? 403 : isAbort ? 504 : 500).json({
+          success: false,
+          error: msg,
+          sheetUrl,
+        })
+      }
     }
 
     const dates = Array.from(new Set(rows.map(item => item.data))).sort((a, b) => {

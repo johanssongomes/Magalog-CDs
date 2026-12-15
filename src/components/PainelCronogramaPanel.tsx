@@ -81,7 +81,12 @@ export const PainelCronogramaPanel: React.FC = () => {
   const loadFromServer = useCallback(async (silentIfCached = false) => {
     setLoading(true)
     if (!silentIfCached) setError(null)
-    const res = await fetchGradeCronograma()
+    let res = await fetchGradeCronograma()
+    // Retry automático único se o Google Sheets oscilar pontualmente
+    if (!res.success && !silentIfCached) {
+      await new Promise(r => setTimeout(r, 1200))
+      res = await fetchGradeCronograma()
+    }
     setLoading(false)
     if (res.success && res.data) {
       setData(res.data)
