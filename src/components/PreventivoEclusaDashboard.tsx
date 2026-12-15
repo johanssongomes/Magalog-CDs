@@ -418,7 +418,7 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
 
   const drilldownRows = useMemo(() => {
     if (!drilldown) return []
-    return filteredRows.filter(r => {
+    const list = filteredRows.filter(r => {
       if (drilldown.carrier && getCell(r, 'transportador (grupo)') !== drilldown.carrier) return false
       if (drilldown.bucket && drilldown.bucket !== 'todos') {
         const b = classifyBucket(
@@ -430,6 +430,13 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
         return b === drilldown.bucket
       }
       return true
+    })
+    return [...list].sort((a, b) => {
+      const ca = getCell(a, 'cidade_cliente').replace(/^[(\s]+/, '')
+      const cb = getCell(b, 'cidade_cliente').replace(/^[(\s]+/, '')
+      const cmp = ca.localeCompare(cb, 'pt-BR')
+      if (cmp !== 0) return cmp
+      return getPedidoGemco(a).localeCompare(getPedidoGemco(b), 'pt-BR', { numeric: true })
     })
   }, [drilldown, filteredRows, colIndex])
 
@@ -453,21 +460,19 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
     }
 
     const colPedido = 14
-    const colCidade = 18
-    const colStatus = 22
+    const colCidade = 22
     const colPrev = 10
 
-    const header = `${pad('PEDIDO', colPedido)} | ${pad('CIDADE', colCidade)} | ${pad('STATUS', colStatus)} | ${pad('PREV.', colPrev)}`
-    const sep = `${'-'.repeat(colPedido)}-+-${'-'.repeat(colCidade)}-+-${'-'.repeat(colStatus)}-+-${'-'.repeat(colPrev)}`
+    const header = `${pad('PEDIDO', colPedido)} | ${pad('CIDADE', colCidade)} | ${pad('PREV.', colPrev)}`
+    const sep = `${'-'.repeat(colPedido)}-+-${'-'.repeat(colCidade)}-+-${'-'.repeat(colPrev)}`
 
     const lines = drilldownRows.map(r => {
       const ped = getPedidoGemco(r) || '—'
       const cid = getCell(r, 'cidade_cliente') || '—'
       const uf = getCell(r, 'uf_cliente')
       const cidFull = uf ? `${cid}-${uf}` : cid
-      const st = getCell(r, 'Status Etapa') || '—'
       const prev = getCell(r, 'data_entrega_prevista_cliente') || '—'
-      return `${pad(ped, colPedido)} | ${pad(cidFull, colCidade)} | ${pad(st, colStatus)} | ${pad(prev, colPrev)}`
+      return `${pad(ped, colPedido)} | ${pad(cidFull, colCidade)} | ${pad(prev, colPrev)}`
     })
 
     const todayStr = new Date().toLocaleDateString('pt-BR')
