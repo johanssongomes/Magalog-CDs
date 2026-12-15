@@ -70,12 +70,21 @@ export async function setCachedBlob<T = any>(key: string, version: string, data:
 }
 
 export function buildR2Url(bucket: string, file: string): string {
+  // Usa proxy Edge na própria Vercel (/api/r2-read) para nunca ser bloqueado por firewall corporativo (*.r2.dev)
+  return `/api/r2-read?key=${encodeURIComponent(`${bucket}/${file}`)}`
+}
+
+export function buildDirectR2Url(bucket: string, file: string): string {
   return `${R2_PUBLIC_URL}/${bucket}/${file}`
 }
 
+function appendCacheBuster(url: string, ts: number): string {
+  return url.includes('?') ? `${url}&t=${ts}` : `${url}?t=${ts}`
+}
+
 /**
- * Busca manifest.json priorizando Cloudflare R2 (Egress grátis ilimitado),
- * com fallback automático para Supabase Storage se R2 não responder (ex.: CORS pendente).
+ * Busca manifest.json priorizando Cloudflare R2 (via /api/r2-read sem bloqueio de firewall),
+ * com fallback para R2 direto e Supabase Storage.
  */
 export async function fetchStorageManifestJson<T = any>(
   bucket: string,
@@ -83,7 +92,14 @@ export async function fetchStorageManifestJson<T = any>(
 ): Promise<T | null> {
   const ts = Date.now()
   try {
-    const r2Res = await fetch(`${buildR2Url(bucket, 'manifest.json')}?t=${ts}`, { cache: 'no-store' })
+    const proxyRes = await fetch(appendCacheBuster(buildR2Url(bucket, 'manifest.json'), ts), { cache: 'no-store' })
+    if (proxyRes.ok) {
+      return (await proxyRes.json()) as T
+    }
+  } catch {}
+
+  try {
+    const r2Res = await fetch(appendCacheBuster(buildDirectR2Url(bucket, 'manifest.json'), ts), { cache: 'no-store' })
     if (r2Res.ok) {
       return (await r2Res.json()) as T
     }

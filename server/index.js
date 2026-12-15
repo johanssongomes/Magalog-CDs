@@ -1656,6 +1656,25 @@ app.post('/api/pcp-entregas/sync', (req, res) => {
   }
 })
 
+// Proxy local de leitura do Cloudflare R2 (espelho do Edge Function api/r2-read.js)
+app.get('/api/r2-read', async (req, res) => {
+  const rawKey = String(req.query?.key || '').trim().replace(/^\/+/, '')
+  const allowed = ['ns-eclusa-base/', 'ns-base/', 'pcp-api-orders/', 'pcp-controle-carga/', 'pcp-mobile-entregas/', 'pcp-estoque/']
+  if (!rawKey || rawKey.includes('..') || !allowed.some(p => rawKey.startsWith(p))) {
+    return res.status(400).json({ error: 'Invalid key' })
+  }
+  const r2Base = (process.env.VITE_R2_PUBLIC_URL || 'https://pub-53871ee50c0e40e1b7ddb8d3777b792b.r2.dev').replace(/\/+$/, '')
+  try {
+    const r = await fetch(`${r2Base}/${rawKey}`)
+    if (!r.ok) return res.status(r.status).json({ error: `R2 HTTP ${r.status}` })
+    res.setHeader('Content-Type', r.headers.get('content-type') || 'application/json; charset=utf-8')
+    const buf = Buffer.from(await r.arrayBuffer())
+    return res.status(200).send(buf)
+  } catch (err) {
+    return res.status(502).json({ error: err?.message || 'Erro proxy R2' })
+  }
+})
+
 // Consulta ao vivo no San Diego (executa scripts/sync_pcp_api.py --san-live-query localmente)
 app.post('/api/pcp-san/live-query', (req, res) => {
   const filters = req.body || {}
