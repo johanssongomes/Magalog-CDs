@@ -10,9 +10,17 @@ const PM_CHUNK_PREFIX = 'ns_eclusa_chunk_'
 const PM_LIVE_OVERLAY_KEY = 'ns_eclusa_live_delivered'
 
 export interface NsEclusaLiveDeliveredItem {
-  status_id: number
+  status_id?: number
   status_nome: string
   data_status: string
+  source?: 'mobile' | 'sandiego'
+}
+
+export interface NsEclusaLiveStatusItem {
+  status_nome: string
+  data_status: string
+  bucket_override?: 'em_rota' | 'insucesso' | 'nao_rota' | 'ag_saida'
+  source: 'mobile' | 'sandiego'
 }
 
 export interface NsEclusaLiveOverlay {
@@ -20,6 +28,7 @@ export interface NsEclusaLiveOverlay {
   checked_at: string
   total_checked: number
   delivered: Record<string, NsEclusaLiveDeliveredItem>
+  latest_status?: Record<string, NsEclusaLiveStatusItem>
 }
 
 export async function fetchNsEclusaLiveOverlay(manifestVersion: string): Promise<NsEclusaLiveOverlay | null> {

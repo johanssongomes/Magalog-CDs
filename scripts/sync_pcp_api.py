@@ -2570,11 +2570,52 @@ class SandiegoClient:
         }
 
 
+def _extract_compact_san_statuses(q: str, recs: list) -> list:
+    out = []
+    for rec in recs or []:
+        oid = str(rec.get("id") or "")
+        for sub in (rec.get("subOrders") or []):
+            sid = str(sub.get("id") or "")
+            timeline = ((sub.get("events") or {}).get("timeline") or [])
+            public_events = [ev for ev in timeline if (ev.get("status") or "").lower() != "private"]
+            last_pub = public_events[-1] if public_events else (timeline[-1] if timeline else {})
+            last_ev_obj = sub.get("lastEvent")
+            last_desc = (
+                last_ev_obj if isinstance(last_ev_obj, str)
+                else ((last_ev_obj or {}).get("description") if isinstance(last_ev_obj, dict) else "")
+            ) or last_pub.get("description") or ((sub.get("status") or {}).get("description") or "")
+            last_date = (
+                (last_ev_obj.get("fullDate") or last_ev_obj.get("date")) if isinstance(last_ev_obj, dict) else ""
+            ) or last_pub.get("fullDate") or last_pub.get("date") or ""
+            delivered_at = str((((sub.get("shipping") or {}).get("deadline") or {}).get("deliveredAt")) or "").strip()
+            has_finisher = any((ev.get("status") or "").lower() == "finisher" for ev in timeline)
+            desc_low = str(last_desc or "").lower()
+            is_delivered = bool(
+                delivered_at
+                or has_finisher
+                or "foi entregue" in desc_low
+                or "entregue!" in desc_low
+                or "entregue ao cliente" in desc_low
+            )
+            out.append({
+                "query": q,
+                "order_id": oid,
+                "suborder_id": sid,
+                "delivered": is_delivered,
+                "delivered_at": delivered_at,
+                "last_event": str(last_desc or "").strip(),
+                "last_event_date": str(last_date or "").strip(),
+                "status_desc": str(((sub.get("status") or {}).get("description")) or "").strip(),
+            })
+    return out
+
+
 def run_san_live_query(filters: dict, san_client: SandiegoClient = None) -> dict:
     """Executa consulta ao vivo na API San Diego (um ou vários Pacotes, Pedidos Cliente ou CPFs)."""
     client = san_client or SandiegoClient()
     search_type = str(filters.get("searchType") or "auto").strip().lower()
     limit = min(max(int(filters.get("limit") or 10), 1), 20)
+    compact = bool(filters.get("compact"))
 
     raw_queries = filters.get("queries")
     query_list = []
@@ -2599,13 +2640,16 @@ def run_san_live_query(filters: dict, san_client: SandiegoClient = None) -> dict
             break
 
     if not clean_queries:
-        return {"success": False, "error": "Informe ao menos um Pacote, Pedido ou CPF.", "records": [], "queries": [], "not_found": []}
+        return {"success": False, "error": "Informe ao menos um Pacote, Pedido ou CPF.", "records": [], "statuses": [], "queries": [], "not_found": []}
 
     # Consulta única: mantém comportamento direto
     if len(clean_queries) == 1:
         res = client.query_order(clean_queries[0], search_type=search_type, limit=limit)
         res["queries"] = clean_queries
         res["not_found"] = [] if res.get("records") else clean_queries
+        if compact:
+            res["statuses"] = _extract_compact_san_statuses(clean_queries[0], res.get("records") or [])
+            res["records"] = []
         return res
 
     # Consulta múltipla em paralelo: autentica uma vez antes de disparar threads
@@ -2613,7 +2657,8 @@ def run_san_live_query(filters: dict, san_client: SandiegoClient = None) -> dict
         client.authenticate()
 
     results_by_q = {}
-    with ThreadPoolExecutor(max_workers=min(6, len(clean_queries))) as pool:
+    max_w = min(8 if compact else 6, len(clean_queries))
+    with ThreadPoolExecutor(max_workers=max_w) as pool:
         futs = {pool.submit(client.query_order, q, search_type, limit): q for q in clean_queries}
         for fut in as_completed(futs):
             q = futs[fut]
@@ -2623,6 +2668,7 @@ def run_san_live_query(filters: dict, san_client: SandiegoClient = None) -> dict
                 results_by_q[q] = {"success": False, "query": q, "error": str(exc), "records": []}
 
     merged_records = []
+    merged_statuses = []
     seen_order_ids = set()
     not_found = []
     matched_types = set()
@@ -2635,6 +2681,9 @@ def run_san_live_query(filters: dict, san_client: SandiegoClient = None) -> dict
             continue
         if r.get("matched_by"):
             matched_types.add(r["matched_by"])
+        if compact:
+            merged_statuses.extend(_extract_compact_san_statuses(q, recs))
+            continue
         for rec in recs:
             oid = str(rec.get("id") or rec.get("uuid") or "")
             if oid and oid in seen_order_ids:
@@ -2648,8 +2697,9 @@ def run_san_live_query(filters: dict, san_client: SandiegoClient = None) -> dict
         "query": ", ".join(clean_queries),
         "queries": clean_queries,
         "matched_by": ", ".join(sorted(matched_types)) if matched_types else None,
-        "total": len(merged_records),
+        "total": len(merged_statuses) if compact else len(merged_records),
         "records": merged_records,
+        "statuses": merged_statuses,
         "not_found": not_found,
     }
 

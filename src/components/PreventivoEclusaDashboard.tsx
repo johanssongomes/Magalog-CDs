@@ -21,8 +21,22 @@ import {
   type NsEclusaManifest,
   type NsEclusaLiveOverlay,
   type NsEclusaLiveDeliveredItem,
+  type NsEclusaLiveStatusItem,
 } from '../lib/nsEclusaService'
 import { runMobileEntregasLiveQuery, type MobileDeliveryOrder } from '../lib/mobileEntregasService'
+import { querySanBatchStatus } from '../lib/sanService'
+
+function inferSanBucketOverride(lastEvent: string): 'em_rota' | 'insucesso' | undefined {
+  const s = (lastEvent || '').toLowerCase()
+  if (!s) return undefined
+  if (s.includes('insucesso') || s.includes('ausente') || s.includes('recus') || s.includes('não localiz') || s.includes('nao localiz') || s.includes('devolu')) {
+    return 'insucesso'
+  }
+  if (s.includes('em rota') || s.includes('saiu para entrega')) {
+    return 'em_rota'
+  }
+  return undefined
+}
 
 function isMobileOrderDelivered(rec: MobileDeliveryOrder): boolean {
   if (rec.status_id === 2 || rec.status_id === 222) return true
@@ -352,6 +366,31 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
     )
   }
 
+  const getPedidoSiteForRow = (row: string[]): string => {
+    const sIdx = colIndex['pedido_site']
+    const gIdx = colIndex['pedido_gemco']
+    const pIdx = colIndex['pedido_pacote']
+    return (
+      (sIdx !== undefined ? (row[sIdx] || '').trim() : '') ||
+      (gIdx !== undefined ? (row[gIdx] || '').trim() : '') ||
+      (pIdx !== undefined ? (row[pIdx] || '').trim() : '')
+    )
+  }
+
+  const getRowLiveDelivered = (row: string[]): NsEclusaLiveDeliveredItem | undefined => {
+    if (!liveOverlay?.delivered) return undefined
+    const gemco = getPedidoGemcoForRow(row)
+    const site = getPedidoSiteForRow(row)
+    return (gemco && liveOverlay.delivered[gemco]) || (site && liveOverlay.delivered[site]) || undefined
+  }
+
+  const getRowLiveStatus = (row: string[]): NsEclusaLiveStatusItem | undefined => {
+    if (!liveOverlay?.latest_status) return undefined
+    const gemco = getPedidoGemcoForRow(row)
+    const site = getPedidoSiteForRow(row)
+    return (gemco && liveOverlay.latest_status[gemco]) || (site && liveOverlay.latest_status[site]) || undefined
+  }
+
   const getRowBucket = (row: string[], useLive: boolean): BucketType => {
     const seIdx = colIndex['Status Etapa']
     const sgIdx = colIndex['Status Etapa (grupo)']
@@ -362,10 +401,13 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
       dfIdx !== undefined ? row[dfIdx] || '' : ''
     )
     if (baseBucket === 'finalizado') return 'finalizado'
-    if (useLive && liveOverlay?.delivered) {
-      const gemco = getPedidoGemcoForRow(row)
-      if (gemco && liveOverlay.delivered[gemco]) {
+    if (useLive && liveOverlay) {
+      if (getRowLiveDelivered(row)) {
         return 'finalizado'
+      }
+      const st = getRowLiveStatus(row)
+      if (st?.bucket_override) {
+        return st.bucket_override
       }
     }
     return baseBucket
@@ -550,6 +592,7 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
               status_id: rec.status_id,
               status_nome: rec.status_nome || 'Entregue',
               data_status: rec.data_status || '',
+              source: 'mobile',
             }
           }
         }
@@ -560,13 +603,14 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
         checked_at: new Date().toISOString(),
         total_checked: checkedCount,
         delivered: { ...existingDelivered },
+        latest_status: liveOverlay?.latest_status ? { ...liveOverlay.latest_status } : undefined,
       }
       setLiveOverlay(partialOverlay)
       setLiveProgress({
         done: checkedCount,
         total: pendingIds.length,
         found: newlyFound,
-        msg: `Verificados ${checkedCount} de ${pendingIds.length} pendentes · +${newlyFound} entregues encontrados`,
+        msg: `Mobile Entregas: verificados ${checkedCount} de ${pendingIds.length} pendentes · +${newlyFound} entregues`,
       })
     }
 
@@ -575,6 +619,7 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
       checked_at: new Date().toISOString(),
       total_checked: checkedCount,
       delivered: existingDelivered,
+      latest_status: liveOverlay?.latest_status ? { ...liveOverlay.latest_status } : undefined,
     }
     setLiveOverlay(finalOverlay)
     await saveNsEclusaLiveOverlay(finalOverlay)
@@ -584,6 +629,137 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
       setLiveError(firstErr)
     }
     setTimeout(() => setLiveProgress(null), 4000)
+  }
+
+  const handleCheckSanDiegoLive = async () => {
+    if (!manifest?.updated_at || checkingLive) return
+    const existingDelivered: Record<string, NsEclusaLiveDeliveredItem> = {
+      ...(liveOverlay?.manifest_version === manifest.updated_at ? liveOverlay.delivered : {}),
+    }
+    const existingStatuses: Record<string, NsEclusaLiveStatusItem> = {
+      ...(liveOverlay?.manifest_version === manifest.updated_at && liveOverlay.latest_status ? liveOverlay.latest_status : {}),
+    }
+
+    // Mapeia cada pedido pendente para seu código de busca no San Diego (pedido_site / pedido_gemco)
+    const queryToGemco = new Map<string, string>()
+    const pendingQueries: string[] = []
+    const seen = new Set<string>()
+    for (let i = 0; i < filteredRows.length; i++) {
+      const r = filteredRows[i]
+      if (getRowBucket(r, true) === 'finalizado') continue
+      const site = getPedidoSiteForRow(r)
+      const gemco = getPedidoGemcoForRow(r)
+      const q = site || gemco
+      if (q && !seen.has(q)) {
+        seen.add(q)
+        pendingQueries.push(q)
+        if (gemco) queryToGemco.set(q, gemco)
+      }
+    }
+
+    if (pendingQueries.length === 0) {
+      setLiveError(null)
+      setLiveProgress({ done: 0, total: 0, found: 0, msg: 'Todos os pedidos filtrados já constam como finalizados!' })
+      setTimeout(() => setLiveProgress(null), 3500)
+      return
+    }
+
+    cancelLiveRef.current = false
+    setCheckingLive(true)
+    setLiveError(null)
+    setApplyLiveOverlay(true)
+
+    const batchSize = 20
+    const batches: string[][] = []
+    for (let i = 0; i < pendingQueries.length; i += batchSize) {
+      batches.push(pendingQueries.slice(i, i + batchSize))
+    }
+
+    let checkedCount = 0
+    let newlyDelivered = 0
+    let updatedStatuses = 0
+    let firstErr: string | null = null
+    setLiveProgress({
+      done: 0,
+      total: pendingQueries.length,
+      found: 0,
+      msg: `Consultando ${pendingQueries.length} pendentes no San Diego (lotes de ${batchSize})...`,
+    })
+
+    const concurrency = 2
+    for (let bi = 0; bi < batches.length; bi += concurrency) {
+      if (cancelLiveRef.current) break
+      const sliceBatches = batches.slice(bi, bi + concurrency)
+      const results = await Promise.all(
+        sliceBatches.map(async b => {
+          const res = await querySanBatchStatus(b)
+          return { batch: b, res }
+        })
+      )
+
+      for (const { batch, res } of results) {
+        checkedCount += batch.length
+        if (!res.success) {
+          if (!firstErr) firstErr = res.error || 'Erro ao consultar San Diego em massa.'
+          continue
+        }
+        for (const st of res.statuses || []) {
+          const keys = Array.from(
+            new Set([st.query, st.suborder_id, st.order_id, queryToGemco.get(st.query) || ''].filter(Boolean))
+          )
+          if (st.delivered) {
+            const primaryKey = queryToGemco.get(st.query) || st.query || st.suborder_id
+            if (primaryKey && !existingDelivered[primaryKey]) newlyDelivered++
+            const item: NsEclusaLiveDeliveredItem = {
+              status_nome: st.last_event || 'Seu produto foi entregue!',
+              data_status: st.delivered_at || st.last_event_date || '',
+              source: 'sandiego',
+            }
+            for (const k of keys) existingDelivered[k] = item
+          } else if (st.last_event) {
+            updatedStatuses++
+            const statusItem: NsEclusaLiveStatusItem = {
+              status_nome: st.last_event,
+              data_status: st.last_event_date || '',
+              bucket_override: inferSanBucketOverride(st.last_event),
+              source: 'sandiego',
+            }
+            for (const k of keys) existingStatuses[k] = statusItem
+          }
+        }
+      }
+
+      const partialOverlay: NsEclusaLiveOverlay = {
+        manifest_version: manifest.updated_at,
+        checked_at: new Date().toISOString(),
+        total_checked: checkedCount,
+        delivered: { ...existingDelivered },
+        latest_status: { ...existingStatuses },
+      }
+      setLiveOverlay(partialOverlay)
+      setLiveProgress({
+        done: checkedCount,
+        total: pendingQueries.length,
+        found: newlyDelivered,
+        msg: `San Diego: verificados ${checkedCount} de ${pendingQueries.length} · +${newlyDelivered} entregues · ${updatedStatuses} status atualizados`,
+      })
+    }
+
+    const finalOverlay: NsEclusaLiveOverlay = {
+      manifest_version: manifest.updated_at,
+      checked_at: new Date().toISOString(),
+      total_checked: checkedCount,
+      delivered: existingDelivered,
+      latest_status: existingStatuses,
+    }
+    setLiveOverlay(finalOverlay)
+    await saveNsEclusaLiveOverlay(finalOverlay)
+
+    setCheckingLive(false)
+    if (firstErr && newlyDelivered === 0 && updatedStatuses === 0) {
+      setLiveError(firstErr)
+    }
+    setTimeout(() => setLiveProgress(null), 4500)
   }
 
   const handleSort = (col: keyof AggRow) => {
@@ -778,7 +954,19 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
               {checkingLive ? <Loader2 size={13} className="animate-spin" /> : <Radio size={13} />}
               {checkingLive
                 ? `Verificando (${liveProgress?.done || 0}/${liveProgress?.total || 0})...`
-                : `Verificar Entregas ao Vivo (${liveStats.pendingNow})`}
+                : `Mobile Entregas (${liveStats.pendingNow})`}
+            </button>
+            <button
+              type="button"
+              onClick={handleCheckSanDiegoLive}
+              disabled={checkingLive}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#0086ff] hover:bg-blue-700 disabled:opacity-60 text-white shadow-xs cursor-pointer"
+              title="Cruzar todos os pedidos pendentes em massa no San Diego para baixar entregues e atualizar o último status"
+            >
+              {checkingLive ? <Loader2 size={13} className="animate-spin" /> : <Search size={13} />}
+              {checkingLive
+                ? 'Consultando...'
+                : `Verificar San Diego (${liveStats.pendingNow})`}
             </button>
             <button
               type="button"
@@ -863,15 +1051,17 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
             </div>
           )}
 
-          {/* FAIXA DE EVOLUÇÃO AO VIVO (BASE ORIGINAL -> ATUALIZADO PELO MOBILE ENTREGAS) */}
-          {liveOverlay && Object.keys(liveOverlay.delivered || {}).length > 0 && (
+          {/* FAIXA DE EVOLUÇÃO AO VIVO (BASE ORIGINAL -> ATUALIZADO POR MOBILE ENTREGAS + SAN DIEGO) */}
+          {liveOverlay && (Object.keys(liveOverlay.delivered || {}).length > 0 || Object.keys(liveOverlay.latest_status || {}).length > 0) && (
             <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 flex-wrap text-emerald-950">
                 <TrendingUp size={15} className="text-emerald-600 shrink-0" />
-                <span className="font-extrabold">Evolução Ao Vivo (Mobile Entregas):</span>
-                <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-bold text-[11px]">
-                  +{Object.keys(liveOverlay.delivered).length} entregue(s) baixado(s)
-                </span>
+                <span className="font-extrabold">Evolução Ao Vivo (Mobile + San Diego):</span>
+                {liveStats.deltaFin > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-bold text-[11px]">
+                    +{liveStats.deltaFin} entregue(s) baixado(s)
+                  </span>
+                )}
                 {applyLiveOverlay && liveStats.deltaFin > 0 && (
                   <span className="font-semibold text-emerald-800">
                     % Finalizado: <strong>{fmtPct(liveStats.basePct)}</strong> →{' '}
@@ -1172,7 +1362,8 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
                 <tbody className="divide-y divide-slate-100">
                   {drilldownRows.slice(0, 500).map((r, idx) => {
                     const gemco = getPedidoGemco(r)
-                    const liveHit = applyLiveOverlay && liveOverlay?.delivered?.[gemco]
+                    const liveHit = applyLiveOverlay ? getRowLiveDelivered(r) : undefined
+                    const liveSt = applyLiveOverlay && !liveHit ? getRowLiveStatus(r) : undefined
                     return (
                     <tr key={idx} className="hover:bg-blue-50/50">
                       <td className="py-1.5 px-3 font-mono font-bold text-slate-900">
@@ -1187,14 +1378,18 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
                       <td className="py-1.5 px-3 font-semibold text-blue-700">
                         {liveHit ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                            ✓ {liveHit.status_nome} (Ao Vivo)
+                            ✓ {liveHit.status_nome} ({liveHit.source === 'sandiego' ? 'San Diego' : 'Mobile'})
+                          </span>
+                        ) : liveSt ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-200">
+                            {liveSt.status_nome} (San Diego)
                           </span>
                         ) : (
                           getCell(r, 'Status Etapa') || '—'
                         )}
                       </td>
                       <td className="py-1.5 px-3 font-mono text-slate-600">
-                        {(liveHit && liveHit.data_status) || getCell(r, 'dt_status_etapa') || '—'}
+                        {(liveHit && liveHit.data_status) || (liveSt && liveSt.data_status) || getCell(r, 'dt_status_etapa') || '—'}
                       </td>
                       <td className="py-1.5 px-3 font-mono text-slate-600">
                         {getCell(r, 'data_entrega_prevista_cliente') || '—'}
