@@ -1301,11 +1301,11 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
       {/* MODAL DE DETALHAMENTO DE PEDIDOS (PRONTO PARA COPIAR E JOGAR NO SAN) */}
       {drilldown && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
           onClick={() => setDrilldown(null)}
         >
           <div
-            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-4xl max-h-[82vh] flex flex-col overflow-hidden"
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-[96vw] xl:max-w-7xl max-h-[90vh] flex flex-col overflow-hidden"
             onClick={e => e.stopPropagation()}
           >
             <div className="px-4 py-3 bg-[#0e3b66] text-white flex items-center justify-between gap-2">
