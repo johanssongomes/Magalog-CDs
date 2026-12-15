@@ -43,6 +43,16 @@ function isRowDocado(docado: string): boolean {
   return s.includes('DOCADO')
 }
 
+function isThirdShiftLateDeparture(turno: string, hsSaida: string): boolean {
+  if (!String(turno || '').trim().startsWith('3')) return false
+  const m = String(hsSaida || '').trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/)
+  if (!m) return false
+  const hh = Number(m[1])
+  const mm = Number(m[2])
+  const ss = Number(m[3] || 0)
+  return hh * 3600 + mm * 60 + ss > 10 * 3600
+}
+
 function formatNumber(n: number, dec = 0): string {
   return n.toLocaleString('pt-BR', { minimumFractionDigits: dec, maximumFractionDigits: dec })
 }
@@ -669,7 +679,18 @@ export const PainelCronogramaPanel: React.FC = () => {
                     <td className="py-1 px-1 text-center font-mono text-slate-700 border-r border-slate-100 bg-slate-50/80">
                       {r.dataSaida}
                     </td>
-                    <td className="py-1 px-1 text-center font-mono text-slate-700 bg-slate-50/80">
+                    <td
+                      className={`py-1 px-1 text-center font-mono ${
+                        isThirdShiftLateDeparture(r.turno, r.hsSaida)
+                          ? 'bg-red-600 text-white font-black'
+                          : 'text-slate-700 bg-slate-50/80'
+                      }`}
+                      title={
+                        isThirdShiftLateDeparture(r.turno, r.hsSaida)
+                          ? 'Saída do 3º turno após 10:00'
+                          : undefined
+                      }
+                    >
                       {r.hsSaida}
                     </td>
                   </tr>
