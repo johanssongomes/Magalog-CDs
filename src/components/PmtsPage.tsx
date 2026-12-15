@@ -2246,7 +2246,7 @@ export const PmtsPage: React.FC = () => {
           - Se Recebimento: Cada sub-página gerencia seus próprios filtros operacionais específicos
           - Se Outros PMTs (Expedição): Filtro Ano + Mês, Atualizar e Importar PMT
           ========================================================================= */}
-      {activePageId !== 1 && activePageId !== 2 && activePageId !== 4 && activePageId !== 5 && activePageId !== 6 && activePageId !== 7 && (!isQuadro || quadroSubPage === 'pg1' || quadroSubPage === 'dashboard') && (
+      {activePageId !== 1 && activePageId !== 2 && activePageId !== 4 && activePageId !== 5 && activePageId !== 6 && activePageId !== 7 && activePageId !== 8 && (!isQuadro || quadroSubPage === 'pg1' || quadroSubPage === 'dashboard') && (
         <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
           {isQuadro ? (
             /* FILTROS ESPECÍFICOS DO QUADRO */
