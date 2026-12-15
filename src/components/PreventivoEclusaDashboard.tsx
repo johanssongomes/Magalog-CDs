@@ -234,6 +234,7 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
     bucket?: BucketType | 'pendentes' | 'todos'
   } | null>(null)
   const [copiedOrders, setCopiedOrders] = useState(false)
+  const [copiedWhatsapp, setCopiedWhatsapp] = useState(false)
 
   const loadData = async () => {
     setLoading(true)
@@ -432,18 +433,60 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
     })
   }, [drilldown, filteredRows, colIndex])
 
+  const getPedidoGemco = (r: string[]) =>
+    getCell(r, 'pedido_gemco') || getCell(r, 'pedido_site') || getCell(r, 'pedido_pacote')
+
   const handleCopyDrilldownOrders = () => {
-    const ids = Array.from(
-      new Set(
-        drilldownRows
-          .map(r => getCell(r, 'pedido_site') || getCell(r, 'pedido_pacote'))
-          .filter(Boolean)
-      )
-    )
+    const ids = Array.from(new Set(drilldownRows.map(getPedidoGemco).filter(Boolean)))
     if (ids.length === 0) return
-    navigator.clipboard?.writeText(ids.join(', ')).then(() => {
+    navigator.clipboard?.writeText(ids.join(',')).then(() => {
       setCopiedOrders(true)
       setTimeout(() => setCopiedOrders(false), 1800)
+    })
+  }
+
+  const handleCopyWhatsappTable = () => {
+    if (!drilldown || drilldownRows.length === 0) return
+    const pad = (str: string, len: number) => {
+      const s = (str || '—').trim()
+      return s.length > len ? s.slice(0, len - 1) + '…' : s.padEnd(len, ' ')
+    }
+
+    const colPedido = 14
+    const colCidade = 18
+    const colStatus = 22
+    const colPrev = 10
+
+    const header = `${pad('PEDIDO', colPedido)} | ${pad('CIDADE', colCidade)} | ${pad('STATUS', colStatus)} | ${pad('PREV.', colPrev)}`
+    const sep = `${'-'.repeat(colPedido)}-+-${'-'.repeat(colCidade)}-+-${'-'.repeat(colStatus)}-+-${'-'.repeat(colPrev)}`
+
+    const lines = drilldownRows.map(r => {
+      const ped = getPedidoGemco(r) || '—'
+      const cid = getCell(r, 'cidade_cliente') || '—'
+      const uf = getCell(r, 'uf_cliente')
+      const cidFull = uf ? `${cid}-${uf}` : cid
+      const st = getCell(r, 'Status Etapa') || '—'
+      const prev = getCell(r, 'data_entrega_prevista_cliente') || '—'
+      return `${pad(ped, colPedido)} | ${pad(cidFull, colCidade)} | ${pad(st, colStatus)} | ${pad(prev, colPrev)}`
+    })
+
+    const todayStr = new Date().toLocaleDateString('pt-BR')
+    const msg = [
+      `*COBRANÇA DE ENTREGAS — ${drilldown.title}*`,
+      `*Total:* ${drilldownRows.length} pedido(s) | *Data:* ${todayStr}`,
+      '',
+      '```',
+      header,
+      sep,
+      ...lines,
+      '```',
+      '',
+      'Favor retornar com posicionamento / previsão de entrega. Obrigado!',
+    ].join('\n')
+
+    navigator.clipboard?.writeText(msg).then(() => {
+      setCopiedWhatsapp(true)
+      setTimeout(() => setCopiedWhatsapp(false), 1800)
     })
   }
 
@@ -812,12 +855,23 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
                   {drilldownRows.length.toLocaleString('pt-BR')} pedido(s) encontrado(s)
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={handleCopyWhatsappTable}
+                  disabled={drilldownRows.length === 0}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-sky-500 hover:bg-sky-400 text-white cursor-pointer"
+                  title="Copiar tabela alinhada pronta para colar no WhatsApp do transportador"
+                >
+                  {copiedWhatsapp ? <Check size={13} /> : <Copy size={13} />}
+                  {copiedWhatsapp ? 'Tabela copiada!' : 'Copiar Tabela (WhatsApp)'}
+                </button>
                 <button
                   type="button"
                   onClick={handleCopyDrilldownOrders}
                   disabled={drilldownRows.length === 0}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-white cursor-pointer"
+                  title="Copiar lista de pedido_gemco separados por vírgula (sem espaço)"
                 >
                   {copiedOrders ? <Check size={13} /> : <Copy size={13} />}
                   {copiedOrders ? 'Pedidos copiados!' : `Copiar Pedidos (${drilldownRows.length})`}
@@ -836,7 +890,7 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
               <table className="w-full text-left border-collapse text-xs whitespace-nowrap">
                 <thead className="sticky top-0 bg-slate-100 text-slate-600 text-[10px] font-bold uppercase border-b border-slate-200">
                   <tr>
-                    <th className="py-2 px-3">Pedido / Pacote</th>
+                    <th className="py-2 px-3">Pedido Gemco</th>
                     <th className="py-2 px-3">Cliente</th>
                     <th className="py-2 px-3">Cidade / UF</th>
                     <th className="py-2 px-3">Status Etapa</th>
@@ -849,7 +903,7 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
                   {drilldownRows.slice(0, 500).map((r, idx) => (
                     <tr key={idx} className="hover:bg-blue-50/50">
                       <td className="py-1.5 px-3 font-mono font-bold text-slate-900">
-                        {getCell(r, 'pedido_site') || getCell(r, 'pedido_pacote') || '—'}
+                        {getPedidoGemco(r) || '—'}
                       </td>
                       <td className="py-1.5 px-3 text-slate-700 max-w-[200px] truncate">
                         {getCell(r, 'nome_cliente') || '—'}
