@@ -10,9 +10,29 @@ import {
   Filter,
   Loader2,
   Database,
+  Radio,
+  TrendingUp,
 } from 'lucide-react'
 import * as XLSX from 'xlsx'
-import { fetchNsEclusaSnapshot, type NsEclusaManifest } from '../lib/nsEclusaService'
+import {
+  fetchNsEclusaSnapshot,
+  fetchNsEclusaLiveOverlay,
+  saveNsEclusaLiveOverlay,
+  type NsEclusaManifest,
+  type NsEclusaLiveOverlay,
+  type NsEclusaLiveDeliveredItem,
+} from '../lib/nsEclusaService'
+import { runMobileEntregasLiveQuery, type MobileDeliveryOrder } from '../lib/mobileEntregasService'
+
+function isMobileOrderDelivered(rec: MobileDeliveryOrder): boolean {
+  if (rec.status_id === 2 || rec.status_id === 222) return true
+  const s = (rec.status_nome || '').toLowerCase()
+  if (!s) return false
+  if (s.includes('devolvid') || s.includes('roubo') || s.includes('avaria') || s.includes('base do transportador') || s.includes('centro de distribui')) {
+    return false
+  }
+  return s.includes('entrega realizada') || s.includes('entregue na loja') || s.includes('entregue ao cliente') || s === 'entregue' || s === 'finalizado'
+}
 
 const FILTER_STORAGE_KEY = 'magalog_ns_eclusa_filters_v1'
 
@@ -236,12 +256,26 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
   const [copiedOrders, setCopiedOrders] = useState(false)
   const [copiedWhatsapp, setCopiedWhatsapp] = useState(false)
 
+  // Verificação em massa via Mobile Entregas ao Vivo
+  const [liveOverlay, setLiveOverlay] = useState<NsEclusaLiveOverlay | null>(null)
+  const [applyLiveOverlay, setApplyLiveOverlay] = useState(true)
+  const [checkingLive, setCheckingLive] = useState(false)
+  const [liveProgress, setLiveProgress] = useState<{ done: number; total: number; found: number; msg: string } | null>(null)
+  const [liveError, setLiveError] = useState<string | null>(null)
+  const cancelLiveRef = useRef(false)
+
   const loadData = async () => {
     setLoading(true)
     const snap = await fetchNsEclusaSnapshot()
     setManifest(snap.manifest)
     setColumns(snap.columns)
     setRows(snap.rows)
+    if (snap.manifest?.updated_at) {
+      const ov = await fetchNsEclusaLiveOverlay(snap.manifest.updated_at)
+      setLiveOverlay(ov)
+    } else {
+      setLiveOverlay(null)
+    }
     setLoading(false)
   }
 
@@ -307,11 +341,38 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
     })
   }, [rows, filters, colIndex])
 
-  const aggregateBy = (groupCol: string): { list: AggRow[]; total: AggRow } => {
-    const gIdx = colIndex[groupCol]
+  const getPedidoGemcoForRow = (row: string[]): string => {
+    const gIdx = colIndex['pedido_gemco']
+    const sIdx = colIndex['pedido_site']
+    const pIdx = colIndex['pedido_pacote']
+    return (
+      (gIdx !== undefined ? (row[gIdx] || '').trim() : '') ||
+      (sIdx !== undefined ? (row[sIdx] || '').trim() : '') ||
+      (pIdx !== undefined ? (row[pIdx] || '').trim() : '')
+    )
+  }
+
+  const getRowBucket = (row: string[], useLive: boolean): BucketType => {
     const seIdx = colIndex['Status Etapa']
     const sgIdx = colIndex['Status Etapa (grupo)']
     const dfIdx = colIndex['dt_finalizado']
+    const baseBucket = classifyBucket(
+      seIdx !== undefined ? row[seIdx] || '' : '',
+      sgIdx !== undefined ? row[sgIdx] || '' : '',
+      dfIdx !== undefined ? row[dfIdx] || '' : ''
+    )
+    if (baseBucket === 'finalizado') return 'finalizado'
+    if (useLive && liveOverlay?.delivered) {
+      const gemco = getPedidoGemcoForRow(row)
+      if (gemco && liveOverlay.delivered[gemco]) {
+        return 'finalizado'
+      }
+    }
+    return baseBucket
+  }
+
+  const aggregateBy = (groupCol: string, useLive: boolean): { list: AggRow[]; total: AggRow } => {
+    const gIdx = colIndex[groupCol]
     const nsIdx = colIndex['Percent_NS']
 
     const grandTotal = filteredRows.length
@@ -347,12 +408,7 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
         map.set(k, agg)
       }
 
-      const bucket = classifyBucket(
-        seIdx !== undefined ? r[seIdx] || '' : '',
-        sgIdx !== undefined ? r[sgIdx] || '' : '',
-        dfIdx !== undefined ? r[dfIdx] || '' : ''
-      )
-
+      const bucket = getRowBucket(r, useLive)
       const nsVal = nsIdx !== undefined ? parsePctVal(r[nsIdx] || '') : null
 
       for (const target of [agg, total]) {
@@ -389,10 +445,24 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
     return { list, total }
   }
 
-  const cdRespData = useMemo(() => aggregateBy('CD_Resp'), [filteredRows, colIndex])
+  const baseCdRespData = useMemo(() => aggregateBy('CD_Resp', false), [filteredRows, colIndex])
+  const cdRespData = useMemo(
+    () => (applyLiveOverlay && liveOverlay ? aggregateBy('CD_Resp', true) : baseCdRespData),
+    [filteredRows, colIndex, applyLiveOverlay, liveOverlay, baseCdRespData]
+  )
+
+  const liveStats = useMemo(() => {
+    const baseFin = baseCdRespData.total.finalizado
+    const liveFin = cdRespData.total.finalizado
+    const deltaFin = Math.max(0, liveFin - baseFin)
+    const basePct = baseCdRespData.total.pctFinalizado
+    const livePct = cdRespData.total.pctFinalizado
+    const pendingNow = Math.max(0, cdRespData.total.qtdPedido - liveFin)
+    return { baseFin, liveFin, deltaFin, basePct, livePct, deltaPct: livePct - basePct, pendingNow }
+  }, [baseCdRespData, cdRespData])
 
   const microData = useMemo(() => {
-    const res = aggregateBy('transportador (grupo)')
+    const res = aggregateBy('transportador (grupo)', applyLiveOverlay && Boolean(liveOverlay))
     const sorted = [...res.list].sort((a, b) => {
       const va = a[sortCol]
       const vb = b[sortCol]
@@ -405,7 +475,116 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
       return sortAsc ? cmp : -cmp
     })
     return { list: sorted, total: res.total }
-  }, [filteredRows, colIndex, sortCol, sortAsc])
+  }, [filteredRows, colIndex, sortCol, sortAsc, applyLiveOverlay, liveOverlay])
+
+  const handleCheckDeliveredLive = async () => {
+    if (!manifest?.updated_at || checkingLive) return
+    const existingDelivered: Record<string, NsEclusaLiveDeliveredItem> = {
+      ...(liveOverlay?.manifest_version === manifest.updated_at ? liveOverlay.delivered : {}),
+    }
+
+    // Coleta apenas os pedido_gemco pendentes no filtro atual
+    const pendingSet = new Set<string>()
+    for (let i = 0; i < filteredRows.length; i++) {
+      const r = filteredRows[i]
+      if (getRowBucket(r, true) === 'finalizado') continue
+      const gemco = getPedidoGemcoForRow(r)
+      if (gemco) pendingSet.add(gemco)
+    }
+
+    const pendingIds = Array.from(pendingSet)
+    if (pendingIds.length === 0) {
+      setLiveError(null)
+      setLiveProgress({ done: 0, total: 0, found: 0, msg: 'Todos os pedidos filtrados já constam como finalizados!' })
+      setTimeout(() => setLiveProgress(null), 3500)
+      return
+    }
+
+    cancelLiveRef.current = false
+    setCheckingLive(true)
+    setLiveError(null)
+    setApplyLiveOverlay(true)
+
+    const batchSize = 50
+    const batches: string[][] = []
+    for (let i = 0; i < pendingIds.length; i += batchSize) {
+      batches.push(pendingIds.slice(i, i + batchSize))
+    }
+
+    let checkedCount = 0
+    let newlyFound = 0
+    let firstErr: string | null = null
+    setLiveProgress({
+      done: 0,
+      total: pendingIds.length,
+      found: 0,
+      msg: `Consultando ${pendingIds.length} pendentes no Mobile Entregas (lotes de ${batchSize})...`,
+    })
+
+    // Executa 2 lotes em paralelo para ser rápido e gentil com o Sentinela
+    const concurrency = 2
+    for (let bi = 0; bi < batches.length; bi += concurrency) {
+      if (cancelLiveRef.current) break
+      const sliceBatches = batches.slice(bi, bi + concurrency)
+      const results = await Promise.all(
+        sliceBatches.map(async b => {
+          const res = await runMobileEntregasLiveQuery({
+            'backoffice.id': b.join(','),
+            limit: 100,
+          })
+          return { batch: b, res }
+        })
+      )
+
+      for (const { batch, res } of results) {
+        checkedCount += batch.length
+        if (!res.success) {
+          if (!firstErr) firstErr = res.error || 'Erro na consulta ao vivo do Mobile Entregas.'
+          continue
+        }
+        for (const rec of res.records || []) {
+          const key = String(rec.pedido_gemco || '').trim()
+          if (key && isMobileOrderDelivered(rec)) {
+            if (!existingDelivered[key]) newlyFound++
+            existingDelivered[key] = {
+              status_id: rec.status_id,
+              status_nome: rec.status_nome || 'Entregue',
+              data_status: rec.data_status || '',
+            }
+          }
+        }
+      }
+
+      const partialOverlay: NsEclusaLiveOverlay = {
+        manifest_version: manifest.updated_at,
+        checked_at: new Date().toISOString(),
+        total_checked: checkedCount,
+        delivered: { ...existingDelivered },
+      }
+      setLiveOverlay(partialOverlay)
+      setLiveProgress({
+        done: checkedCount,
+        total: pendingIds.length,
+        found: newlyFound,
+        msg: `Verificados ${checkedCount} de ${pendingIds.length} pendentes · +${newlyFound} entregues encontrados`,
+      })
+    }
+
+    const finalOverlay: NsEclusaLiveOverlay = {
+      manifest_version: manifest.updated_at,
+      checked_at: new Date().toISOString(),
+      total_checked: checkedCount,
+      delivered: existingDelivered,
+    }
+    setLiveOverlay(finalOverlay)
+    await saveNsEclusaLiveOverlay(finalOverlay)
+
+    setCheckingLive(false)
+    if (firstErr && newlyFound === 0) {
+      setLiveError(firstErr)
+    }
+    setTimeout(() => setLiveProgress(null), 4000)
+  }
 
   const handleSort = (col: keyof AggRow) => {
     if (sortCol === col) {
@@ -421,14 +600,11 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
 
   const drilldownRows = useMemo(() => {
     if (!drilldown) return []
+    const useLive = applyLiveOverlay && Boolean(liveOverlay)
     const list = filteredRows.filter(r => {
       if (drilldown.carrier && getCell(r, 'transportador (grupo)') !== drilldown.carrier) return false
       if (drilldown.bucket && drilldown.bucket !== 'todos') {
-        const b = classifyBucket(
-          getCell(r, 'Status Etapa'),
-          getCell(r, 'Status Etapa (grupo)'),
-          getCell(r, 'dt_finalizado')
-        )
+        const b = getRowBucket(r, useLive)
         if (drilldown.bucket === 'pendentes') return b !== 'finalizado'
         return b === drilldown.bucket
       }
@@ -441,7 +617,7 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
       if (cmp !== 0) return cmp
       return getPedidoGemco(a).localeCompare(getPedidoGemco(b), 'pt-BR', { numeric: true })
     })
-  }, [drilldown, filteredRows, colIndex])
+  }, [drilldown, filteredRows, colIndex, applyLiveOverlay, liveOverlay])
 
   const handleCopyDrilldownOrders = () => {
     const ids = Array.from(new Set(drilldownRows.map(getPedidoGemco).filter(Boolean)))
@@ -594,6 +770,18 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
             )}
             <button
               type="button"
+              onClick={handleCheckDeliveredLive}
+              disabled={checkingLive}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white shadow-xs cursor-pointer"
+              title="Consultar todos os pedidos pendentes em massa na API do Mobile Entregas e baixar os entregues para Finalizado"
+            >
+              {checkingLive ? <Loader2 size={13} className="animate-spin" /> : <Radio size={13} />}
+              {checkingLive
+                ? `Verificando (${liveProgress?.done || 0}/${liveProgress?.total || 0})...`
+                : `Verificar Entregas ao Vivo (${liveStats.pendingNow})`}
+            </button>
+            <button
+              type="button"
               onClick={loadData}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 cursor-pointer"
             >
@@ -635,6 +823,83 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
 
         {/* TABELA 1: CD RESP */}
         <div className="p-3.5 space-y-4">
+          {/* PROGRESSO DA VERIFICAÇÃO EM MASSA */}
+          {liveProgress && (
+            <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-3 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-xs font-bold text-indigo-900">
+                <span className="flex items-center gap-1.5">
+                  {checkingLive && <Loader2 size={13} className="animate-spin text-indigo-600" />}
+                  {liveProgress.msg}
+                </span>
+                {checkingLive && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      cancelLiveRef.current = true
+                    }}
+                    className="px-2 py-0.5 rounded bg-white border border-indigo-300 text-[11px] text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                  >
+                    Parar
+                  </button>
+                )}
+              </div>
+              {liveProgress.total > 0 && (
+                <div className="h-2 bg-indigo-100 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-indigo-600 transition-all duration-300"
+                    style={{ width: `${Math.min(100, Math.round((liveProgress.done / liveProgress.total) * 100))}%` }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {liveError && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2 text-xs text-amber-900 flex items-center justify-between gap-2">
+              <span><strong>Aviso verificação ao vivo:</strong> {liveError}</span>
+              <button type="button" onClick={() => setLiveError(null)} className="text-amber-700 hover:text-amber-900 cursor-pointer">
+                <X size={13} />
+              </button>
+            </div>
+          )}
+
+          {/* FAIXA DE EVOLUÇÃO AO VIVO (BASE ORIGINAL -> ATUALIZADO PELO MOBILE ENTREGAS) */}
+          {liveOverlay && Object.keys(liveOverlay.delivered || {}).length > 0 && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 flex-wrap text-emerald-950">
+                <TrendingUp size={15} className="text-emerald-600 shrink-0" />
+                <span className="font-extrabold">Evolução Ao Vivo (Mobile Entregas):</span>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-bold text-[11px]">
+                  +{Object.keys(liveOverlay.delivered).length} entregue(s) baixado(s)
+                </span>
+                {applyLiveOverlay && liveStats.deltaFin > 0 && (
+                  <span className="font-semibold text-emerald-800">
+                    % Finalizado: <strong>{fmtPct(liveStats.basePct)}</strong> →{' '}
+                    <strong className="text-emerald-700">{fmtPct(liveStats.livePct)}</strong>{' '}
+                    <span className="text-[11px] font-bold">(+{liveStats.deltaPct.toFixed(2).replace('.', ',')} pp)</span>
+                  </span>
+                )}
+                {liveOverlay.checked_at && (
+                  <span className="text-[11px] text-emerald-700/80">
+                    · Verificado em {new Date(liveOverlay.checked_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setApplyLiveOverlay(prev => !prev)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                  applyLiveOverlay
+                    ? 'bg-white text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                    : 'bg-slate-800 text-white border-slate-800 hover:bg-slate-700'
+                }`}
+              >
+                {applyLiveOverlay ? 'Ver Base CSV Original' : 'Aplicar Baixas Ao Vivo'}
+              </button>
+            </div>
+          )}
+
           <div>
             <div className="text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-1.5">
               CD RESP
@@ -905,10 +1170,13 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {drilldownRows.slice(0, 500).map((r, idx) => (
+                  {drilldownRows.slice(0, 500).map((r, idx) => {
+                    const gemco = getPedidoGemco(r)
+                    const liveHit = applyLiveOverlay && liveOverlay?.delivered?.[gemco]
+                    return (
                     <tr key={idx} className="hover:bg-blue-50/50">
                       <td className="py-1.5 px-3 font-mono font-bold text-slate-900">
-                        {getPedidoGemco(r) || '—'}
+                        {gemco || '—'}
                       </td>
                       <td className="py-1.5 px-3 text-slate-700 max-w-[200px] truncate">
                         {getCell(r, 'nome_cliente') || '—'}
@@ -917,10 +1185,16 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
                         {getCell(r, 'cidade_cliente')} {getCell(r, 'uf_cliente') ? `- ${getCell(r, 'uf_cliente')}` : ''}
                       </td>
                       <td className="py-1.5 px-3 font-semibold text-blue-700">
-                        {getCell(r, 'Status Etapa') || '—'}
+                        {liveHit ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                            ✓ {liveHit.status_nome} (Ao Vivo)
+                          </span>
+                        ) : (
+                          getCell(r, 'Status Etapa') || '—'
+                        )}
                       </td>
                       <td className="py-1.5 px-3 font-mono text-slate-600">
-                        {getCell(r, 'dt_status_etapa') || '—'}
+                        {(liveHit && liveHit.data_status) || getCell(r, 'dt_status_etapa') || '—'}
                       </td>
                       <td className="py-1.5 px-3 font-mono text-slate-600">
                         {getCell(r, 'data_entrega_prevista_cliente') || '—'}
@@ -929,7 +1203,8 @@ export const PreventivoEclusaDashboard: React.FC<{ onGoToBase?: () => void }> = 
                         {getCell(r, 'idcarga') || '—'}
                       </td>
                     </tr>
-                  ))}
+                    )
+                  })}
                 </tbody>
               </table>
               {drilldownRows.length > 500 && (

@@ -7,6 +7,52 @@ const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || 'https://lihxhfcduoaft
 export const NS_ECLUSA_BUCKET = 'ns-eclusa-base'
 const PM_MANIFEST_KEY = 'ns_eclusa_manifest'
 const PM_CHUNK_PREFIX = 'ns_eclusa_chunk_'
+const PM_LIVE_OVERLAY_KEY = 'ns_eclusa_live_delivered'
+
+export interface NsEclusaLiveDeliveredItem {
+  status_id: number
+  status_nome: string
+  data_status: string
+}
+
+export interface NsEclusaLiveOverlay {
+  manifest_version: string
+  checked_at: string
+  total_checked: number
+  delivered: Record<string, NsEclusaLiveDeliveredItem>
+}
+
+export async function fetchNsEclusaLiveOverlay(manifestVersion: string): Promise<NsEclusaLiveOverlay | null> {
+  if (!manifestVersion) return null
+  try {
+    const { data, error } = await supabase
+      .from('performance_metrics')
+      .select('value')
+      .eq('cell_key', PM_LIVE_OVERLAY_KEY)
+      .maybeSingle()
+    if (error || !data?.value) return null
+    const parsed = typeof data.value === 'string' ? JSON.parse(data.value) : data.value
+    if (parsed && parsed.manifest_version === manifestVersion && parsed.delivered && typeof parsed.delivered === 'object') {
+      return parsed as NsEclusaLiveOverlay
+    }
+  } catch {}
+  return null
+}
+
+export async function saveNsEclusaLiveOverlay(overlay: NsEclusaLiveOverlay): Promise<void> {
+  try {
+    await supabase
+      .from('performance_metrics')
+      .upsert(
+        {
+          cell_key: PM_LIVE_OVERLAY_KEY,
+          value: JSON.stringify(overlay),
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'cell_key' }
+      )
+  } catch {}
+}
 
 export { parseNsCsvText }
 export type NsEclusaManifest = NsBaseManifest
