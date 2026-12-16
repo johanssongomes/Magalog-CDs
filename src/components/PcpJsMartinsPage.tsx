@@ -9464,6 +9464,17 @@ export const PcpJsMartinsPage: React.FC = () => {
                         </div>
                       </div>
 
+                      {/* Data e hora da última atualização (também aparece no print enviado ao GChat) */}
+                      {lastSyncDateStr && (
+                        <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-950/80 border border-sky-400/30 text-[10.5px] font-bold text-sky-100 shadow-xs">
+                          <Clock size={12} className="text-sky-400 shrink-0" />
+                          <span className="text-sky-300/80 font-semibold">Atualizado:</span>
+                          <span className="font-mono text-white">
+                            {formatDateTimeBR(lastSyncDateStr)}
+                          </span>
+                        </div>
+                      )}
+
                       <div className="flex items-center gap-1.5 flex-wrap" data-html2canvas-ignore="true">
                         {/* Envio Manual Imediato p/ GChat */}
                         <button
