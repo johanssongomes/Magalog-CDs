@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { ClipboardCheck, Layers, Clock, ShieldAlert } from 'lucide-react'
 import { useAuth } from '../lib/authContext'
+import { CheckInExpedicaoBaseSubpage } from './CheckInExpedicaoBaseSubpage'
 
 type CheckInSubPageId = '1' | '2' | '3' | '4'
 
@@ -142,31 +143,35 @@ export const CheckInExpedicaoTab: React.FC = () => {
       </div>
 
       {/* CONTEÚDO DA SUBPÁGINA */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-8 sm:p-12 shadow-2xs flex flex-col items-center justify-center text-center space-y-5 min-h-[420px]">
-        <div
-          className={`w-20 h-20 rounded-2xl bg-gradient-to-br ${current.accentBg} border ${current.accentBorder} flex items-center justify-center ${current.accentText} shadow-inner`}
-        >
-          <span className="text-3xl font-black">{current.label}</span>
-        </div>
+      {current.id === '4' ? (
+        <CheckInExpedicaoBaseSubpage />
+      ) : (
+        <div className="bg-white rounded-2xl border border-slate-200 p-8 sm:p-12 shadow-2xs flex flex-col items-center justify-center text-center space-y-5 min-h-[420px]">
+          <div
+            className={`w-20 h-20 rounded-2xl bg-gradient-to-br ${current.accentBg} border ${current.accentBorder} flex items-center justify-center ${current.accentText} shadow-inner`}
+          >
+            <span className="text-3xl font-black">{current.label}</span>
+          </div>
 
-        <div className="max-w-md space-y-2">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold bg-slate-100 text-slate-700 rounded-lg border border-slate-200 uppercase tracking-wider">
-            <Layers size={12} />
-            Check in Expedição • {current.title}
-          </span>
-          <h2 className="text-xl font-black text-slate-900 tracking-tight">
-            {current.title} pronta para configuração
-          </h2>
-          <p className="text-xs text-slate-500 leading-relaxed">
-            {current.description}
-          </p>
-        </div>
+          <div className="max-w-md space-y-2">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold bg-slate-100 text-slate-700 rounded-lg border border-slate-200 uppercase tracking-wider">
+              <Layers size={12} />
+              Check in Expedição • {current.title}
+            </span>
+            <h2 className="text-xl font-black text-slate-900 tracking-tight">
+              {current.title} pronta para configuração
+            </h2>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              {current.description}
+            </p>
+          </div>
 
-        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-500">
-          <Clock size={12} />
-          Aguardando definição do conteúdo
+          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-500">
+            <Clock size={12} />
+            Aguardando definição do conteúdo
+          </div>
         </div>
-      </div>
+      )}
     </div>
   )
 }

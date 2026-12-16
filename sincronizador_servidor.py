@@ -19,6 +19,9 @@ import atexit
 import socket
 import secrets
 import base64
+import hashlib
+import hmac
+import re
 import datetime
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -57,6 +60,100 @@ _disable_windows_quick_edit()
 BASE_DIR = Path(__file__).resolve().parent
 STATUS_FILE = BASE_DIR / "sync_pcp_status.json"
 CACHE_JSON_FILE = BASE_DIR / "pcp_planning_summary.json"
+
+def _load_local_dotenv():
+    """Carrega .env local (pasta do script, pai ou CWD) para credenciais R2/Supabase quando executado standalone."""
+    for env_path in (BASE_DIR / ".env", BASE_DIR.parent / ".env", Path.cwd() / ".env"):
+        try:
+            if not env_path.exists():
+                continue
+            for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k = k.strip()
+                v = v.strip().strip('"').strip("'")
+                if k and k not in os.environ:
+                    os.environ[k] = v
+            break
+        except Exception:
+            pass
+
+_load_local_dotenv()
+
+
+def _r2_is_configured_embedded() -> bool:
+    return bool(
+        os.environ.get("R2_ACCOUNT_ID", "").strip()
+        and os.environ.get("R2_ACCESS_KEY_ID", "").strip()
+        and os.environ.get("R2_SECRET_ACCESS_KEY", "").strip()
+    )
+
+
+def _r2_upload_bytes_embedded(object_key: str, data: bytes, content_type: str = "application/json", timeout: int = 90) -> bool:
+    """Upload direto para Cloudflare R2 (AWS SigV4 puro, sem depender de boto3 nem arquivo externo)."""
+    account_id = os.environ.get("R2_ACCOUNT_ID", "").strip()
+    bucket = os.environ.get("R2_BUCKET", "magalog-dados").strip() or "magalog-dados"
+    access_key = os.environ.get("R2_ACCESS_KEY_ID", "").strip()
+    secret_key = os.environ.get("R2_SECRET_ACCESS_KEY", "").strip()
+    if not (account_id and access_key and secret_key):
+        return False
+
+    clean_key = object_key.lstrip("/")
+    host = f"{account_id}.r2.cloudflarestorage.com"
+    path = f"/{bucket}/{clean_key}"
+    now = datetime.datetime.now(datetime.timezone.utc)
+    amz_date = now.strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = now.strftime("%Y%m%d")
+    region = "auto"
+    service = "s3"
+
+    payload_hash = hashlib.sha256(data).hexdigest()
+    headers_to_sign = {
+        "content-type": content_type,
+        "host": host,
+        "x-amz-content-sha256": payload_hash,
+        "x-amz-date": amz_date,
+    }
+    signed_keys = sorted(headers_to_sign.keys())
+    canonical_headers = "".join(f"{k}:{headers_to_sign[k]}\n" for k in signed_keys)
+    signed_headers = ";".join(signed_keys)
+    canonical_req = "\n".join(["PUT", path, "", canonical_headers, signed_headers, payload_hash])
+    cred_scope = f"{date_stamp}/{region}/{service}/aws4_request"
+    string_to_sign = "\n".join([
+        "AWS4-HMAC-SHA256",
+        amz_date,
+        cred_scope,
+        hashlib.sha256(canonical_req.encode("utf-8")).hexdigest(),
+    ])
+
+    def _sign(key: bytes, msg: str) -> bytes:
+        return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).digest()
+
+    k_date = _sign(("AWS4" + secret_key).encode("utf-8"), date_stamp)
+    k_region = _sign(k_date, region)
+    k_service = _sign(k_region, service)
+    k_signing = _sign(k_service, "aws4_request")
+    signature = hmac.new(k_signing, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    auth_header = f"AWS4-HMAC-SHA256 Credential={access_key}/{cred_scope}, SignedHeaders={signed_headers}, Signature={signature}"
+    url = f"https://{host}{path}"
+    r = SUPA_HTTP.put(
+        url,
+        data=data,
+        headers={
+            "Content-Type": content_type,
+            "x-amz-content-sha256": payload_hash,
+            "x-amz-date": amz_date,
+            "Authorization": auth_header,
+        },
+        timeout=timeout,
+        verify=False,
+    )
+    if r.status_code in (200, 201, 204):
+        return True
+    raise RuntimeError(f"R2 HTTP {r.status_code}: {r.text[:160]}")
 
 # Credenciais Oracle MLPDW
 ORACLE_USER = os.environ.get("ORACLE_USER", "JOH_GOMES")
@@ -1413,10 +1510,318 @@ def sync_estoque():
     print(f"\n[SUCESSO ESTOQUE] {msg_sucesso}\n")
     return True
 
+
+# ========================================================================
+# CHECK IN EXPEDIÇÃO (WIS50 -> Cloudflare R2 pcp-checkin-expedicao)
+# ========================================================================
+WIS_CHECKIN_EXPEDICAO_QUERY_TEMPLATE = """
+SELECT DISTINCT
+  B.CD_EMPRESA,
+  B.NU_CONTENEDOR,
+  B.NU_SEQ_SEPARACAO,
+  B.NU_SEPARACAO,
+  B.NU_TAREFA,
+  A.ID_CARGA_PCP,
+  A.CD_CARGA,
+  C.DT_CONVOCACAO,
+  C.DT_ACEITE,
+  C.DT_CONCLUSAO,
+  C.CD_FUNCIONARIO,
+  C.NU_TAREFA AS NU_TAREFA_2,
+  C.NU_PRIORIDADE,
+  D.CD_BARRAS_ORIGINAL,
+  B.CD_PRODUTO,
+  D.DS_PRODUTO,
+  B.CD_ENDERECO,
+  E.ID_ENDERECO_BAIXO,
+  B.CD_ENDERECO_DESTINO,
+  A.CD_PORTA,
+  B.QT_PRODUTO,
+  B.QT_SEPARADO,
+  B.NU_SEPARACAO AS NU_SEPARACAO_2,
+  B.NU_TAREFA AS NU_TAREFA_3,
+  B.CD_FUNCIONARIO AS CD_FUNCIONARIO_2,
+  M.NM_FUNCIONARIO,
+  TR.DT_CONVOCACAO AS DT_CONVOCACAO_2,
+  TR.DT_ACEITE AS DT_ACEITE_2,
+  B.DT_SEPARACAO,
+  TR.DT_CONCLUSAO AS DT_CONCLUSAO_2,
+  B.DT_INICIO_DISTRIBUICAO,
+  B.DT_DISTRIBUICAO,
+  B.QT_CONFERIDO,
+  B.NU_NOTA,
+  B.DT_NOTA_FISCAL,
+  (D.VL_ALTURA * D.VL_LARGURA * D.VL_PROFUNDIDADE) / 1000000 AS CUBAGEM,
+  A.DS_MODAL_FRETE,
+  A.NU_PEDIDO_ORIGEM,
+  F.DS_SITUACAO,
+  A.CD_FILIAL_VENDA,
+  A.DT_ENTREGA,
+  A.DT_CARREGAMENTO_PCP,
+  B.CD_GRUPO_SEPARACAO,
+  X.CD_POSTO,
+  G.DS_POSTO
+FROM WIS50.T_CAB_PEDIDO_SAIDA A
+LEFT JOIN WIS50.T_DET_SEPARACAO B ON B.CD_CARGA = A.CD_CARGA AND B.CD_EMPRESA = A.CD_EMPRESA AND A.NU_PEDIDO = B.NU_PEDIDO
+LEFT JOIN WIS50.T_CAB_PRODUTO D ON D.CD_PRODUTO = B.CD_PRODUTO
+LEFT JOIN WIS50.T_TAREFAS_PENDENTES C ON B.NU_TAREFA = C.NU_TAREFA AND B.CD_EMPRESA = C.CD_EMPRESA
+LEFT JOIN WIS50.T_ENDERECO_ESTOQUE E ON B.CD_ENDERECO = E.CD_ENDERECO AND B.CD_EMPRESA = E.CD_EMPRESA
+LEFT JOIN WIS50.T_SITUACAO F ON A.CD_SITUACAO = F.CD_SITUACAO
+LEFT JOIN WIS50.T_POSTO_ENDERECO X ON X.CD_EMPRESA = B.CD_EMPRESA AND B.CD_ENDERECO = X.CD_ENDERECO
+LEFT JOIN WIS50.T_POSTO_TRABALHO G ON G.CD_POSTO = X.CD_POSTO AND G.CD_EMPRESA = X.CD_EMPRESA
+LEFT JOIN WIS50.T_FUNCIONARIO M ON M.CD_FUNCIONARIO = B.CD_FUNCIONARIO
+LEFT JOIN WIS50.T_TAREFAS_REALIZADAS TR ON TR.NU_TAREFA = B.NU_TAREFA AND TR.CD_EMPRESA = B.CD_EMPRESA
+WHERE B.DT_SEPARACAO BETWEEN TO_DATE('{date_start_br}', 'DD/MM/YYYY') AND TO_DATE('{date_end_br}', 'DD/MM/YYYY')
+  AND A.CD_EMPRESA = 1994
+ORDER BY
+  B.DT_SEPARACAO ASC,
+  B.CD_ENDERECO ASC,
+  C.CD_FUNCIONARIO ASC
+"""
+
+
+def get_supabase_checkin_expedicao_command():
+    try:
+        url = f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.checkin_expedicao_sync_command&select=value"
+        res = SUPA_HTTP.get(url, headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"}, verify=False, timeout=8)
+        if res.status_code == 200:
+            data = res.json()
+            if data and "value" in data[0]:
+                val = data[0]["value"]
+                return json.loads(val) if isinstance(val, str) else val
+    except Exception:
+        pass
+    return None
+
+
+def update_checkin_expedicao_status(status, message, progress=0, total=0, elapsed_seconds=0, date_start="", date_end=""):
+    try:
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        status_obj = {
+            "status": status,
+            "message": message,
+            "progress": progress,
+            "total": total,
+            "elapsed_seconds": elapsed_seconds,
+            "date_start": date_start,
+            "date_end": date_end,
+            "updated_at": now,
+        }
+        headers = {
+            "apikey": SUPABASE_KEY,
+            "Authorization": f"Bearer {SUPABASE_KEY}",
+            "Content-Type": "application/json",
+            "Prefer": "resolution=merge-duplicates",
+        }
+        for key in ["checkin_expedicao_sync_status", "checkin_expedicao_sync_command"]:
+            payload = {
+                "cell_key": key,
+                "value": json.dumps(status_obj, ensure_ascii=False),
+                "updated_at": now,
+            }
+            SUPA_HTTP.post(
+                f"{SUPABASE_URL}/rest/v1/performance_metrics?on_conflict=cell_key",
+                json=payload,
+                headers=headers,
+                timeout=10,
+                verify=False,
+            )
+    except Exception as e:
+        print("[STATUS ERROR CHECKIN EXPEDICAO]", e)
+
+
+def _normalize_iso_to_br_date(iso_str: str, fallback_dt: datetime.date):
+    """Converte YYYY-MM-DD (validado) em (YYYY-MM-DD, DD/MM/YYYY)."""
+    s = str(iso_str or "").strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        try:
+            dt = datetime.datetime.strptime(s, "%Y-%m-%d").date()
+            return dt.strftime("%Y-%m-%d"), dt.strftime("%d/%m/%Y")
+        except Exception:
+            pass
+    return fallback_dt.strftime("%Y-%m-%d"), fallback_dt.strftime("%d/%m/%Y")
+
+
+def sync_checkin_expedicao(date_start=None, date_end=None):
+    """Executa a consulta Check in Expedição (check in.sql) no WIS50 e publica em Cloudflare R2 (pcp-checkin-expedicao/)."""
+    t0 = time.time()
+    today = datetime.date.today()
+    iso_start, br_start = _normalize_iso_to_br_date(date_start, today)
+    iso_end, br_end = _normalize_iso_to_br_date(date_end, today + datetime.timedelta(days=1))
+
+    print("\n" + "=" * 70)
+    print(f"INICIANDO SINCRONIZAÇÃO CHECK IN EXPEDIÇÃO WIS50 ({br_start} até {br_end})")
+    print("=" * 70)
+    update_checkin_expedicao_status(
+        "running",
+        f"Conectando ao banco WIS50 ({br_start} até {br_end})...",
+        10,
+        0,
+        0,
+        iso_start,
+        iso_end,
+    )
+
+    try:
+        import pyodbc
+    except ImportError:
+        err = "pyodbc não está instalado neste ambiente."
+        print(f"[ERRO CHECKIN EXPEDICAO] {err}")
+        update_checkin_expedicao_status("error", err, 0, 0, 0, iso_start, iso_end)
+        return False
+
+    conn_str = f"DSN={WIS_DSN};UID={WIS_USER};PWD={WIS_PWD}"
+    try:
+        cnxn = pyodbc.connect(conn_str, timeout=20)
+        cursor = cnxn.cursor()
+    except Exception as e:
+        err = f"Erro na conexão ODBC com '{WIS_DSN}': {e}"
+        print(f"[ERRO CHECKIN EXPEDICAO] {err}")
+        update_checkin_expedicao_status("error", err, 0, 0, 0, iso_start, iso_end)
+        return False
+
+    sql_query = WIS_CHECKIN_EXPEDICAO_QUERY_TEMPLATE.format(
+        date_start_br=br_start,
+        date_end_br=br_end,
+    )
+    update_checkin_expedicao_status(
+        "running",
+        f"Executando SQL Check in Expedição no WIS50 ({br_start} até {br_end})...",
+        30,
+        0,
+        0,
+        iso_start,
+        iso_end,
+    )
+
+    try:
+        cursor.execute(sql_query)
+        rows = cursor.fetchall()
+        cols = [c[0] for c in cursor.description]
+        print(f"[CHECKIN WIS] Consulta finalizada! {len(rows):,} linhas e {len(cols)} colunas retornadas.")
+    except Exception as e:
+        err = f"Erro na execução do SQL Check in Expedição: {e}"
+        print(f"[ERRO CHECKIN EXPEDICAO] {err}")
+        update_checkin_expedicao_status("error", err, 0, 0, 0, iso_start, iso_end)
+        try:
+            cnxn.close()
+        except Exception:
+            pass
+        return False
+
+    try:
+        cnxn.close()
+    except Exception:
+        pass
+
+    from decimal import Decimal
+
+    def _ser(v):
+        if v is None:
+            return ""
+        if isinstance(v, Decimal):
+            f = float(v)
+            return int(f) if f.is_integer() else round(f, 4)
+        if isinstance(v, (datetime.datetime, datetime.date)):
+            if isinstance(v, datetime.datetime):
+                if v.hour == 0 and v.minute == 0 and v.second == 0:
+                    return v.strftime("%Y-%m-%d")
+                return v.strftime("%Y-%m-%d %H:%M:%S")
+            return v.strftime("%Y-%m-%d")
+        if isinstance(v, float):
+            return int(v) if v.is_integer() else round(v, 4)
+        if isinstance(v, (int, bool)):
+            return v
+        return str(v).strip()
+
+    bucket_name = "pcp-checkin-expedicao"
+    storage_hdrs = {
+        "apikey": SUPABASE_KEY,
+        "Authorization": f"Bearer {SUPABASE_KEY}",
+    }
+
+    def _upload_checkin_json(fname, obj):
+        raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        if _r2_is_configured_embedded():
+            for attempt in range(3):
+                try:
+                    if _r2_upload_bytes_embedded(f"{bucket_name}/{fname}", raw, "application/json", timeout=90):
+                        return True
+                except Exception as r2e:
+                    print(f"[CHECKIN EXPEDICAO] R2 upload '{fname}' tentativa {attempt + 1} falhou: {r2e}")
+                    time.sleep(1.2)
+        # Fallback para Supabase Storage caso R2 não esteja configurado no .env
+        u_url = f"{SUPABASE_URL}/storage/v1/object/{bucket_name}/{fname}"
+        u_hdrs = {
+            **storage_hdrs,
+            "Content-Type": "application/json",
+            "x-upsert": "true",
+            "cache-control": "60",
+        }
+        for attempt in range(3):
+            try:
+                ru = SUPA_HTTP.post(u_url, headers=u_hdrs, data=raw, timeout=90, verify=False)
+                if ru.status_code in (200, 201):
+                    return True
+            except Exception as se:
+                print(f"[CHECKIN EXPEDICAO] Supabase upload '{fname}' tentativa {attempt + 1} falhou: {se}")
+                time.sleep(1.2)
+        return False
+
+    try:
+        total_rows = len(rows)
+        update_checkin_expedicao_status(
+            "running",
+            f"Publicando {total_rows:,} registros ({len(cols)} colunas) no Cloudflare R2...",
+            70,
+            total_rows,
+            round(time.time() - t0, 1),
+            iso_start,
+            iso_end,
+        )
+        chunk_size = 5000
+        chunk_files = []
+        serialized_all = [[_ser(v) for v in r] for r in rows]
+        num_chunks = max(1, (total_rows + chunk_size - 1) // chunk_size)
+        for idx in range(num_chunks):
+            part = serialized_all[idx * chunk_size : (idx + 1) * chunk_size]
+            fname = f"chunk_{idx:03d}.json"
+            if not _upload_checkin_json(fname, {"columns": cols, "rows": part}):
+                raise RuntimeError(f"Falha ao publicar {fname}")
+            chunk_files.append(fname)
+
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        manifest = {
+            "updated_at": now_iso,
+            "total_rows": total_rows,
+            "columns": cols,
+            "files": chunk_files,
+            "date_start": iso_start,
+            "date_end": iso_end,
+            "date_start_br": br_start,
+            "date_end_br": br_end,
+            "sql_source": "check in.sql",
+        }
+        if not _upload_checkin_json("manifest.json", manifest):
+            raise RuntimeError("Falha ao publicar manifest.json")
+        print(f"[CHECKIN EXPEDICAO] Manifest atualizado ({total_rows:,} linhas, {len(cols)} colunas, {len(chunk_files)} arquivo(s))!")
+    except Exception as e:
+        err = f"Erro ao publicar Check in Expedição: {e}"
+        print(f"[ERRO CHECKIN EXPEDICAO STORAGE] {err}")
+        update_checkin_expedicao_status("error", err, 0, len(rows), round(time.time() - t0, 1), iso_start, iso_end)
+        return False
+
+    elapsed = round(time.time() - t0, 1)
+    msg_ok = f"Check in Expedição atualizado! {len(rows):,} registros ({br_start} a {br_end}) em {elapsed}s."
+    update_checkin_expedicao_status("success", msg_ok, 100, len(rows), elapsed, iso_start, iso_end)
+    print(f"\n[SUCESSO CHECKIN EXPEDICAO] {msg_ok}\n")
+    return True
+
 active_syncs = {
     "pcp": False,
     "supply": False,
     "estoque": False,
+    "checkin_expedicao": False,
     "gchat": False,
     "api_pcp": False,
     "api_pcp_query": False,
@@ -1618,6 +2023,13 @@ def _run_supply_thread():
     finally:
         active_syncs["supply"] = False
 
+def _run_checkin_expedicao_thread(date_start=None, date_end=None):
+    active_syncs["checkin_expedicao"] = True
+    try:
+        sync_checkin_expedicao(date_start=date_start, date_end=date_end)
+    finally:
+        active_syncs["checkin_expedicao"] = False
+
 def _run_estoque_thread():
     active_syncs["estoque"] = True
     try:
@@ -1769,6 +2181,7 @@ def sentinel_loop():
     print("  [PCP]     'Atualizar Carteira' -> canal pcp_sync_command")
     print("  [SUPPLY]  'Atualizar Supply'   -> canal supply_sync_command")
     print("  [ESTOQUE] 'Atualizar Estoque'  -> canal estoque_sync_command")
+    print("  [CHECKIN] 'Check in Expedição' -> canal checkin_expedicao_sync_command")
     print("  [API_PCP] 'Sincronizar API'    -> canais pcp_api_sync_command + pcp_api_query_command")
     print("  [GCHAT]   'Envio & Horários'   -> canal pcp_gchat_send_command + pcp_gchat_config")
     print("Consultas rodam em paralelo! Mantenha esta janela minimizada.")
@@ -1801,9 +2214,22 @@ def sentinel_loop():
         except Exception:
             pass
 
+        try:
+            init_checkin = get_supabase_checkin_expedicao_command()
+            if init_checkin and isinstance(init_checkin, dict) and init_checkin.get("status") == "requested":
+                print("[CHECKIN] Pedido pendente encontrado! Disparando Check in Expedição WIS...")
+                threading.Thread(
+                    target=_run_checkin_expedicao_thread,
+                    args=(init_checkin.get("date_start"), init_checkin.get("date_end")),
+                    daemon=True,
+                ).start()
+        except Exception:
+            pass
+
     last_pcp_time = ""
     last_supply_time = ""
     last_estoque_time = ""
+    last_checkin_time = ""
     last_gchat_time = ""
     last_api_pcp_time = ""
     last_api_pcp_query_id = ""
@@ -1856,6 +2282,21 @@ def sentinel_loop():
                         threading.Thread(target=_run_estoque_thread, daemon=True).start()
                     else:
                         print(f"\n[ESTOQUE] Sincronização do Estoque WIS já em andamento. Aguardando...")
+
+            # --- Canal Check in Expedição WIS ---
+            checkin_cmd = get_supabase_checkin_expedicao_command()
+            if checkin_cmd and isinstance(checkin_cmd, dict):
+                c_status = checkin_cmd.get("status")
+                c_req_time = checkin_cmd.get("requested_at", "")
+                if c_status == "requested" and c_req_time != last_checkin_time:
+                    last_checkin_time = c_req_time
+                    if not active_syncs["checkin_expedicao"]:
+                        ds = checkin_cmd.get("date_start")
+                        de = checkin_cmd.get("date_end")
+                        print(f"\n[CHECKIN] Sinal detectado do site às {c_req_time} ({ds} -> {de}). Iniciando sync WIS em paralelo...")
+                        threading.Thread(target=_run_checkin_expedicao_thread, args=(ds, de), daemon=True).start()
+                    else:
+                        print(f"\n[CHECKIN] Sincronização do Check in Expedição já em andamento. Aguardando...")
 
             # --- Canal API PCP (Sincronização 90d via Site) ---
             api_pcp_cmd = get_supabase_api_pcp_command()

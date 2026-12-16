@@ -15,6 +15,8 @@ const ALLOWED_PREFIXES = [
   'pcp-controle-carga/',
   'pcp-mobile-entregas/',
   'pcp-estoque/',
+  'pcp-checkin-expedicao/',
+  'rpp-estoque/',
 ]
 
 export default async function handler(req) {
