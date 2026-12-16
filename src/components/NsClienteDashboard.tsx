@@ -1408,9 +1408,9 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         rowObj[d.label] = cell && cell.ped > 0 ? fmtPct(cell.dentro, cell.ped) : '-'
       }
       rowObj['Total %NS'] = fmtPct(t.dDentro, t.dPed)
-      rowObj['% Imp. CD'] = fmtPct(t.dAtrasoCd, dailyGrandTotal.ped)
-      rowObj['% Imp. Transp.'] = fmtPct(t.dAtrasoTransp, dailyGrandTotal.ped)
-      rowObj['% Impacto'] = fmtPct(Math.max(0, t.dPed - t.dDentro), dailyGrandTotal.ped)
+      rowObj['% Imp. CD'] = fmtPct(t.dAtrasoCd, t.dPed)
+      rowObj['% Imp. Transp.'] = fmtPct(t.dAtrasoTransp, t.dPed)
+      rowObj['% Impacto'] = fmtPct(Math.max(0, t.dPed - t.dDentro), t.dPed)
       rowObj['Qtd Dentro'] = t.dDentro
       rowObj['Qtd Fora'] = Math.max(0, t.dPed - t.dDentro)
       rowObj['TT Geral'] = t.dPed
