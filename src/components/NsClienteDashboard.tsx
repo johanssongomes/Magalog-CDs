@@ -548,7 +548,17 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
       const isDentro = qD === 'DENTRO' || stCli.includes('DENTRO') || nsVal === '1'
       const isFora = !isDentro && (qF === 'FORA' || stCli.includes('FORA') || nsVal === '0')
       const isAtrasoCd = iAtrasoCd >= 0 && (r[iAtrasoCd] === '1' || Number(r[iAtrasoCd]) === 1)
-      const isAtrasoTransp = iAtrasoTransp >= 0 && (r[iAtrasoTransp] === '1' || Number(r[iAtrasoTransp]) === 1)
+      const ofensorUpper = (iOfensor >= 0 ? (r[iOfensor] || '') : '').toUpperCase()
+      const isOcorrenciaTransp =
+        isFora &&
+        !isAtrasoCd &&
+        (ofensorUpper.includes('OCORRENCIA') ||
+          ofensorUpper.includes('OCORRÊNCIA') ||
+          ofensorUpper.includes('AVARIA') ||
+          ofensorUpper.includes('EXTRAVIO'))
+      const isAtrasoTransp =
+        (iAtrasoTransp >= 0 && (r[iAtrasoTransp] === '1' || Number(r[iAtrasoTransp]) === 1)) ||
+        isOcorrenciaTransp
 
       let prazoVal: number | null = null
       if (iPrazo >= 0 && r[iPrazo]) {
@@ -2528,7 +2538,11 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                       })()}
                     </td>
                     <td
-                      title={`Impacto no NS do transportador: ${Math.max(0, t.dPed - t.dDentro)} ped. fora de ${t.dPed} ped. do transportador`}
+                      title={(() => {
+                        const dFora = Math.max(0, t.dPed - t.dDentro)
+                        const outros = Math.max(0, dFora - t.dAtrasoCd - t.dAtrasoTransp)
+                        return `Impacto no NS do transportador: ${dFora} ped. fora de ${t.dPed} ped. (${t.dAtrasoCd} CD + ${t.dAtrasoTransp} Transp/Ocorr.${outros > 0 ? ` + ${outros} Outros/DVG Prazo` : ''})`
+                      })()}
                       className="px-1.5 py-1 text-center border-l border-slate-200 font-mono"
                     >
                       {(() => {
