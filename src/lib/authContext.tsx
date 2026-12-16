@@ -140,6 +140,11 @@ export const AVAILABLE_SUBPAGES: { id: string; pageId: string; label: string }[]
   { id: 'sub-supply-relatorio', pageId: 'supply-lojas', label: 'Supply • Relatório Supply' },
   // PCP J'S Martins (PCP Master)
   { id: 'sub-pcp-planejamento', pageId: 'pcp-js-martins', label: "PCP • Planejamento" },
+  { id: 'sub-pcp-checkin-expedicao', pageId: 'pcp-js-martins', label: "PCP • Check in Expedição (Módulo Completo)" },
+  { id: 'sub-pcp-checkin-expedicao-1', pageId: 'pcp-js-martins', label: "PCP • Check in Expedição • 1" },
+  { id: 'sub-pcp-checkin-expedicao-2', pageId: 'pcp-js-martins', label: "PCP • Check in Expedição • 2" },
+  { id: 'sub-pcp-checkin-expedicao-3', pageId: 'pcp-js-martins', label: "PCP • Check in Expedição • 3" },
+  { id: 'sub-pcp-checkin-expedicao-4', pageId: 'pcp-js-martins', label: "PCP • Check in Expedição • 4" },
   { id: 'sub-pcp-programacao', pageId: 'pcp-js-martins', label: "PCP • Programação" },
   { id: 'sub-pcp-controle', pageId: 'pcp-js-martins', label: "PCP • Controle & Acompanhamento" },
   { id: 'sub-pcp-entregas-tracking', pageId: 'pcp-js-martins', label: "PCP • Mobile Tracking (Entregas)" },

@@ -56,6 +56,7 @@ import {
   Ban,
   Check,
   ClipboardList,
+  ClipboardCheck,
   Briefcase,
   Settings,
   ShoppingCart,
@@ -101,6 +102,7 @@ import { ControleCargaTab } from './ControleCargaTab'
 import { MobileEntregasTab } from './MobileEntregasTab'
 import { RppTab } from './RppTab'
 import { SanTab } from './SanTab'
+import { CheckInExpedicaoTab } from './CheckInExpedicaoTab'
 import { PainelCronogramaPanel } from './PainelCronogramaPanel'
 import { useAuth } from '../lib/authContext'
 import { getGradeLotesCache, fetchGradeLotes } from '../lib/pcpCargaService'
@@ -689,10 +691,10 @@ const MultiSelectDropdown: React.FC<MultiSelectDropdownProps> = ({
 
 export const PcpJsMartinsPage: React.FC = () => {
   const { hasPermission } = useAuth()
-  const [activeTab, setActiveTab] = useState<'planejamento' | 'programacao' | 'controle' | 'cadastros' | 'api_pcp' | 'controle_carga' | 'mobile_entregas' | 'rpp' | 'san'>(() => {
+  const [activeTab, setActiveTab] = useState<'planejamento' | 'checkin_expedicao' | 'programacao' | 'controle' | 'cadastros' | 'api_pcp' | 'controle_carga' | 'mobile_entregas' | 'rpp' | 'san'>(() => {
     try {
       const saved = localStorage.getItem('magalog_pcp_active_tab')
-      if (saved && ['planejamento', 'programacao', 'controle', 'cadastros', 'api_pcp', 'controle_carga', 'mobile_entregas', 'rpp', 'san'].includes(saved)) {
+      if (saved && ['planejamento', 'checkin_expedicao', 'programacao', 'controle', 'cadastros', 'api_pcp', 'controle_carga', 'mobile_entregas', 'rpp', 'san'].includes(saved)) {
         return saved as any
       }
     } catch { }
@@ -2869,6 +2871,14 @@ export const PcpJsMartinsPage: React.FC = () => {
       icon: <Layers size={14} />
     },
     {
+      id: 'checkin_expedicao',
+      label: 'Check in Expedição',
+      shortLabel: 'Check in Expedição',
+      isApi: false,
+      subtitle: 'Check in Expedição — Subpáginas 1 a 4',
+      icon: <ClipboardCheck size={14} />
+    },
+    {
       id: 'programacao',
       label: 'Programação',
       shortLabel: 'Programação',
@@ -2936,6 +2946,7 @@ export const PcpJsMartinsPage: React.FC = () => {
 
   const visibleTabs = tabs.filter(t => {
     if (t.id === 'planejamento') return hasPermission('pcp-js-martins', 'sub-pcp-planejamento')
+    if (t.id === 'checkin_expedicao') return hasPermission('pcp-js-martins', 'sub-pcp-checkin-expedicao')
     if (t.id === 'programacao') return hasPermission('pcp-js-martins', 'sub-pcp-programacao')
     if (t.id === 'controle') return hasPermission('pcp-js-martins', 'sub-pcp-controle')
     if (t.id === 'mobile_entregas') return hasPermission('pcp-js-martins', 'sub-pcp-entregas-tracking')
@@ -11717,6 +11728,13 @@ export const PcpJsMartinsPage: React.FC = () => {
           />
         )
       })()}
+
+      {/* ------------------------------------------------------------------ */}
+      {/* ABA: CHECK IN EXPEDIÇÃO (SUBPÁGINAS 1 A 4)                         */}
+      {/* ------------------------------------------------------------------ */}
+      {activeTab === 'checkin_expedicao' && hasPermission('pcp-js-martins', 'sub-pcp-checkin-expedicao') && (
+        <CheckInExpedicaoTab />
+      )}
 
       {/* ------------------------------------------------------------------ */}
       {/* ABA 9: SAN (CONSULTA DE PEDIDOS SAN DIEGO)                         */}
