@@ -15,6 +15,9 @@ import os
 import sys
 import json
 import time
+import atexit
+import socket
+import secrets
 import base64
 import datetime
 import threading
@@ -1622,9 +1625,146 @@ def _run_estoque_thread():
     finally:
         active_syncs["estoque"] = False
 
+class SentinelLeaderLock:
+    """
+    Trava distribuída de Líder via Supabase (performance_metrics) com Failover Automático.
+    - Apenas 1 máquina (LÍDER) executa sincronizações e agendamentos por vez.
+    - Outras máquinas ligadas ficam em MODO RESERVA (STANDBY) sem conflito.
+    - Se o líder cair / travar / ficar offline por >30s, a máquina reserva assume automaticamente!
+    """
+
+    def __init__(self, lock_key: str, lease_ttl: float = 30.0, heartbeat_interval: float = 10.0):
+        self.lock_key = lock_key
+        self.lease_ttl = lease_ttl
+        self.heartbeat_interval = heartbeat_interval
+        self.host = socket.gethostname()
+        self.pid = os.getpid()
+        self.instance_id = f"{self.host}_{self.pid}_{secrets.token_hex(3)}"
+        self.is_leader = False
+        self._last_check = 0.0
+        self._last_standby_log = 0.0
+        self._current_leader_host = ""
+        self._released = False
+
+    def _headers(self, content_type="application/json"):
+        h = {
+            "apikey": SUPABASE_KEY,
+            "Authorization": f"Bearer {SUPABASE_KEY}",
+        }
+        if content_type:
+            h["Content-Type"] = content_type
+        return h
+
+    def _read_lock(self):
+        try:
+            r = SUPA_HTTP.get(
+                f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.{self.lock_key}&select=value",
+                headers=self._headers(None),
+                timeout=8,
+                verify=False,
+            )
+            if r.status_code == 200:
+                rows = r.json() or []
+                if rows and rows[0].get("value"):
+                    val = rows[0]["value"]
+                    return json.loads(val) if isinstance(val, str) else val
+        except Exception:
+            pass
+        return None
+
+    def _write_lock(self, heartbeat_ts: float):
+        try:
+            payload = {
+                "cell_key": self.lock_key,
+                "value": json.dumps(
+                    {
+                        "leader_id": self.instance_id,
+                        "host": self.host,
+                        "pid": self.pid,
+                        "heartbeat_ts": heartbeat_ts,
+                        "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                    },
+                    ensure_ascii=False,
+                ),
+                "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            }
+            SUPA_HTTP.post(
+                f"{SUPABASE_URL}/rest/v1/performance_metrics?on_conflict=cell_key",
+                headers={**self._headers(), "Prefer": "resolution=merge-duplicates"},
+                json=payload,
+                timeout=8,
+                verify=False,
+            )
+            return True
+        except Exception:
+            return False
+
+    def check_or_renew(self, force: bool = False) -> bool:
+        now = time.time()
+        if not force and (now - self._last_check) < self.heartbeat_interval:
+            return self.is_leader
+        self._last_check = now
+
+        cur = self._read_lock()
+        cur_id = str((cur or {}).get("leader_id") or "")
+        cur_host = str((cur or {}).get("host") or "desconhecido")
+        cur_ts = float((cur or {}).get("heartbeat_ts") or 0.0)
+        age = max(0.0, now - cur_ts) if cur_ts > 0 else 999999.0
+
+        # Se eu já sou o líder ou o líder anterior expirou (>30s) ou liberou (heartbeat_ts=0)
+        if not cur_id or cur_id == self.instance_id or age > self.lease_ttl:
+            was_leader = self.is_leader
+            if self._write_lock(now):
+                if not was_leader:
+                    # Confirmação anti-corrida caso duas reservas tentem assumir no mesmo segundo
+                    time.sleep(1.5)
+                    verify = self._read_lock()
+                    if str((verify or {}).get("leader_id") or "") != self.instance_id:
+                        self.is_leader = False
+                        self._current_leader_host = str((verify or {}).get("host") or cur_host)
+                        print(f"[RESERVA / STANDBY] Outra máquina ({self._current_leader_host}) assumiu como LÍDER. Mantendo em reserva.", flush=True)
+                        return False
+                    self.is_leader = True
+                    self._current_leader_host = self.host
+                    print(f"\n[LÍDER ATIVO] Esta máquina ({self.host} | PID {self.pid}) assumiu como LÍDER! Atendendo comandos normalmente.\n", flush=True)
+                else:
+                    self.is_leader = True
+                return True
+            return self.is_leader
+
+        # Existe outro líder saudável (heartbeat <= 30s)
+        if self.is_leader:
+            print(f"\n[RESERVA / STANDBY] Liderança transferida para {cur_host}. Entrando em modo reserva...\n", flush=True)
+        self.is_leader = False
+        self._current_leader_host = cur_host
+        if (now - self._last_standby_log) >= 120.0 or self._last_standby_log == 0.0:
+            self._last_standby_log = now
+            print(
+                f"[RESERVA / STANDBY] Líder ativo: {cur_host} (heartbeat há {int(age)}s). "
+                f"Esta máquina ({self.host}) assumirá automaticamente se o líder ficar offline >{int(self.lease_ttl)}s.",
+                flush=True,
+            )
+        return False
+
+    def release(self):
+        if self._released or not self.is_leader:
+            return
+        self._released = True
+        try:
+            self._write_lock(0.0)
+            print(f"[LÍDER] Trava liberada por {self.host}. Máquina reserva pode assumir imediatamente.", flush=True)
+        except Exception:
+            pass
+
+
+ORACLE_LEADER = SentinelLeaderLock("sentinel_leader_oracle", lease_ttl=30.0, heartbeat_interval=10.0)
+atexit.register(ORACLE_LEADER.release)
+
+
 def sentinel_loop():
     print("=" * 70)
-    print("MODO SENTINELA UNIFICADO ATIVO (MULTITHREADING PARALELO)")
+    print("MODO SENTINELA UNIFICADO ATIVO (MULTITHREADING + FAILOVER AUTOMÁTICO)")
+    print(f"Máquina: {ORACLE_LEADER.host} (PID {ORACLE_LEADER.pid}) | Trava: sentinel_leader_oracle (TTL 30s)")
     print("Ouvindo os canais do site + Agendador GChat simultaneamente:")
     print("  [PCP]     'Atualizar Carteira' -> canal pcp_sync_command")
     print("  [SUPPLY]  'Atualizar Supply'   -> canal supply_sync_command")
@@ -1635,30 +1775,31 @@ def sentinel_loop():
     print("Pressione Ctrl+C para encerrar quando quiser.")
     print("=" * 70 + "\n")
 
-    # Verifica se já havia pedidos pendentes no momento da inicialização
-    try:
-        init_cmd = get_supabase_command()
-        if init_cmd and isinstance(init_cmd, dict) and init_cmd.get("status") == "requested":
-            print("[PCP] Pedido pendente encontrado! Disparando Carteira...")
-            threading.Thread(target=_run_pcp_thread, daemon=True).start()
-    except Exception:
-        pass
+    # Só dispara pedidos pendentes iniciais se esta máquina for a LÍDER ativa
+    if ORACLE_LEADER.check_or_renew(force=True):
+        try:
+            init_cmd = get_supabase_command()
+            if init_cmd and isinstance(init_cmd, dict) and init_cmd.get("status") == "requested":
+                print("[PCP] Pedido pendente encontrado! Disparando Carteira...")
+                threading.Thread(target=_run_pcp_thread, daemon=True).start()
+        except Exception:
+            pass
 
-    try:
-        init_supply = get_supabase_supply_command()
-        if init_supply and isinstance(init_supply, dict) and init_supply.get("status") == "requested":
-            print("[SUPPLY] Pedido pendente encontrado! Disparando Supply...")
-            threading.Thread(target=_run_supply_thread, daemon=True).start()
-    except Exception:
-        pass
+        try:
+            init_supply = get_supabase_supply_command()
+            if init_supply and isinstance(init_supply, dict) and init_supply.get("status") == "requested":
+                print("[SUPPLY] Pedido pendente encontrado! Disparando Supply...")
+                threading.Thread(target=_run_supply_thread, daemon=True).start()
+        except Exception:
+            pass
 
-    try:
-        init_estoque = get_supabase_estoque_command()
-        if init_estoque and isinstance(init_estoque, dict) and init_estoque.get("status") == "requested":
-            print("[ESTOQUE] Pedido pendente encontrado! Disparando Estoque WIS...")
-            threading.Thread(target=_run_estoque_thread, daemon=True).start()
-    except Exception:
-        pass
+        try:
+            init_estoque = get_supabase_estoque_command()
+            if init_estoque and isinstance(init_estoque, dict) and init_estoque.get("status") == "requested":
+                print("[ESTOQUE] Pedido pendente encontrado! Disparando Estoque WIS...")
+                threading.Thread(target=_run_estoque_thread, daemon=True).start()
+        except Exception:
+            pass
 
     last_pcp_time = ""
     last_supply_time = ""
@@ -1673,6 +1814,10 @@ def sentinel_loop():
 
     while True:
         try:
+            # Trava de Líder: se esta máquina estiver em RESERVA (STANDBY), apenas monitora o heartbeat do líder
+            if not ORACLE_LEADER.check_or_renew():
+                time.sleep(3)
+                continue
             # --- Canal PCP ---
             cmd = get_supabase_command()
             if cmd and isinstance(cmd, dict):
@@ -1791,6 +1936,10 @@ def sentinel_loop():
                 except Exception as ge:
                     print(f"[GCHAT AGENDADOR AVISO] {ge}")
 
+        except KeyboardInterrupt:
+            print("\n[SENTINELA] Encerrado pelo usuário.")
+            ORACLE_LEADER.release()
+            break
         except Exception as e:
             print(f"[SENTINELA AVISO] {e}")
 
@@ -1805,6 +1954,9 @@ if __name__ == "__main__":
     elif mode == "--watch":
         sentinel_loop()
     else:
-        # Modo Padrão: Sincroniza imediatamente E entra em modo sentinela
-        sync_carteira()
+        # Modo Padrão: só sincroniza na abertura se assumir como LÍDER (evita conflito se o servidor já estiver ativo!)
+        if ORACLE_LEADER.check_or_renew(force=True):
+            sync_carteira()
+        else:
+            print("[RESERVA / STANDBY] Outra máquina já é LÍDER. Pulando sincronização inicial e entrando em modo reserva...")
         sentinel_loop()

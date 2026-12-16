@@ -15,6 +15,8 @@ import sys
 import re
 import json
 import time
+import atexit
+import socket
 import html
 import hmac
 import base64
@@ -2704,6 +2706,128 @@ def run_san_live_query(filters: dict, san_client: SandiegoClient = None) -> dict
     }
 
 
+class ApiPcpLeaderLock:
+    """
+    Trava distribuída de Líder via Supabase (performance_metrics) com Failover Automático (30s).
+    Evita consultas duplicadas e conflitos quando sync_pcp_api.py está aberto em 2+ máquinas.
+    """
+
+    def __init__(self, lock_key: str = "sentinel_leader_api_pcp", lease_ttl: float = 30.0, heartbeat_interval: float = 10.0):
+        self.lock_key = lock_key
+        self.lease_ttl = lease_ttl
+        self.heartbeat_interval = heartbeat_interval
+        self.host = socket.gethostname()
+        self.pid = os.getpid()
+        self.instance_id = f"{self.host}_{self.pid}_{secrets.token_hex(3)}"
+        self.is_leader = False
+        self._lock = threading.Lock()
+        self._last_check = 0.0
+        self._last_standby_log = 0.0
+        self._released = False
+
+    def _read_lock(self):
+        try:
+            r = SUPA_SESSION.get(
+                f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.{self.lock_key}&select=value",
+                headers=supa_headers(None),
+                timeout=8,
+                verify=False,
+            )
+            if r.status_code == 200:
+                rows = r.json() or []
+                if rows and rows[0].get("value"):
+                    val = rows[0]["value"]
+                    return json.loads(val) if isinstance(val, str) else val
+        except Exception:
+            pass
+        return None
+
+    def _write_lock(self, heartbeat_ts: float):
+        try:
+            payload = {
+                "cell_key": self.lock_key,
+                "value": json.dumps(
+                    {
+                        "leader_id": self.instance_id,
+                        "host": self.host,
+                        "pid": self.pid,
+                        "heartbeat_ts": heartbeat_ts,
+                        "updated_at": now_iso(),
+                    },
+                    ensure_ascii=False,
+                ),
+                "updated_at": now_iso(),
+            }
+            SUPA_SESSION.post(
+                f"{SUPABASE_URL}/rest/v1/performance_metrics?on_conflict=cell_key",
+                headers={**supa_headers(), "Prefer": "resolution=merge-duplicates"},
+                json=payload,
+                timeout=8,
+                verify=False,
+            )
+            return True
+        except Exception:
+            return False
+
+    def check_or_renew(self, force: bool = False) -> bool:
+        with self._lock:
+            now = time.time()
+            if not force and (now - self._last_check) < self.heartbeat_interval:
+                return self.is_leader
+            self._last_check = now
+
+            cur = self._read_lock()
+            cur_id = str((cur or {}).get("leader_id") or "")
+            cur_host = str((cur or {}).get("host") or "desconhecido")
+            cur_ts = float((cur or {}).get("heartbeat_ts") or 0.0)
+            age = max(0.0, now - cur_ts) if cur_ts > 0 else 999999.0
+
+            if not cur_id or cur_id == self.instance_id or age > self.lease_ttl:
+                was_leader = self.is_leader
+                if self._write_lock(now):
+                    if not was_leader:
+                        time.sleep(1.5)
+                        verify = self._read_lock()
+                        if str((verify or {}).get("leader_id") or "") != self.instance_id:
+                            self.is_leader = False
+                            other_host = str((verify or {}).get("host") or cur_host)
+                            print(f"[API PCP RESERVA] Outra máquina ({other_host}) assumiu como LÍDER. Mantendo em reserva.", flush=True)
+                            return False
+                        self.is_leader = True
+                        print(f"\n[API PCP LÍDER ATIVO] Esta máquina ({self.host} | PID {self.pid}) assumiu como LÍDER! Atendendo consultas e sincronizações.\n", flush=True)
+                    else:
+                        self.is_leader = True
+                    return True
+                return self.is_leader
+
+            if self.is_leader:
+                print(f"\n[API PCP RESERVA] Liderança transferida para {cur_host}. Entrando em modo standby...\n", flush=True)
+            self.is_leader = False
+            if (now - self._last_standby_log) >= 120.0 or self._last_standby_log == 0.0:
+                self._last_standby_log = now
+                print(
+                    f"[API PCP RESERVA] Líder ativo: {cur_host} (heartbeat há {int(age)}s). "
+                    f"Esta máquina ({self.host}) assumirá automaticamente se o líder ficar offline >{int(self.lease_ttl)}s.",
+                    flush=True,
+                )
+            return False
+
+    def release(self):
+        with self._lock:
+            if self._released or not self.is_leader:
+                return
+            self._released = True
+            try:
+                self._write_lock(0.0)
+                print(f"[API PCP LÍDER] Trava liberada por {self.host}. Máquina reserva pode assumir imediatamente.", flush=True)
+            except Exception:
+                pass
+
+
+API_PCP_LEADER = ApiPcpLeaderLock("sentinel_leader_api_pcp", lease_ttl=30.0, heartbeat_interval=10.0)
+atexit.register(API_PCP_LEADER.release)
+
+
 def _cleanup_old_live_queries():
     """Remove chaves temporárias pcp_api_qreq_*/qres_*, pcp_carga_qreq_*/qres_*, pcp_entregas_qreq_*/qres_* e pcp_san_qreq_*/qres_* com mais de 5 minutos."""
     try:
@@ -2788,10 +2912,13 @@ def start_live_query_listener(shared_client: PcpApiClient = None):
                 _delete_metric(req_key)
 
     def _loop():
-        print("[API PCP LIVE] Sentinela multiusuário ativo! Qualquer usuário pode usar 'Buscar na API ao Vivo'.", flush=True)
+        print("[API PCP LIVE] Sentinela multiusuário ativo (com Trava de Líder / Failover 30s)!", flush=True)
         last_cleanup = time.time()
         while True:
             try:
+                if not API_PCP_LEADER.check_or_renew():
+                    time.sleep(2.5)
+                    continue
                 # 1. Busca todas as requisições pendentes multiusuário (pcp_api_qreq_*)
                 r = SUPA_SESSION.get(
                     f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=like.pcp_api_qreq_*&select=cell_key,value",
@@ -2919,8 +3046,9 @@ def run_sentinel_forever(shared_client: PcpApiClient = None):
     start_live_query_listener(client)
 
     print("\n" + "=" * 70, flush=True)
-    print("MODO SENTINELA API PCP ATIVO NO SERVIDOR (CD-994)", flush=True)
-    print("  - 'Buscar na API ao Vivo' (qualquer usuário, multiusuário paralelo)", flush=True)
+    print("MODO SENTINELA API PCP ATIVO (FAILOVER AUTOMÁTICO 30s — CD-994)", flush=True)
+    print(f"  - Máquina: {API_PCP_LEADER.host} (PID {API_PCP_LEADER.pid}) | Trava: sentinel_leader_api_pcp", flush=True)
+    print("  - 'Buscar na API ao Vivo' (API PCP, Cargas, Entregas, SAN — multiusuário)", flush=True)
     print("  - 'Atualizar Agora (~30s)' e 'Sincronizar 90 dias'", flush=True)
     print("Mantenha esta janela aberta/minimizada no servidor. Ctrl+C para sair.", flush=True)
     print("=" * 70 + "\n", flush=True)
@@ -2930,6 +3058,9 @@ def run_sentinel_forever(shared_client: PcpApiClient = None):
     last_entregas_sync_req = ""
     while True:
         try:
+            if not API_PCP_LEADER.check_or_renew():
+                time.sleep(3.0)
+                continue
             r = SUPA_SESSION.get(
                 f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.pcp_api_sync_command&select=value",
                 headers=supa_headers(None),
@@ -3064,21 +3195,32 @@ if __name__ == "__main__":
         elif args.watch:
             run_sentinel_forever()
         else:
-            res = sync_pcp_api_orders(
-                days=args.days,
-                force=args.force,
-                refresh_recent_days=args.recent,
-                max_day_workers=args.workers,
-                fast_only=args.fast,
-            )
             if args.once:
+                res = sync_pcp_api_orders(
+                    days=args.days,
+                    force=args.force,
+                    refresh_recent_days=args.recent,
+                    max_day_workers=args.workers,
+                    fast_only=args.fast,
+                )
                 if not res.get("success"):
                     sys.exit(1)
             else:
-                # No servidor (duplo clique), após sincronizar mantém o sentinela ativo para atender 'Buscar na API ao Vivo'
+                # Só faz sincronização inicial se assumir como LÍDER (se outra máquina já for líder, entra direto em RESERVA/STANDBY)
+                if API_PCP_LEADER.check_or_renew(force=True):
+                    sync_pcp_api_orders(
+                        days=args.days,
+                        force=args.force,
+                        refresh_recent_days=args.recent,
+                        max_day_workers=args.workers,
+                        fast_only=args.fast,
+                    )
+                else:
+                    print("[API PCP RESERVA] Outra máquina já é LÍDER. Pulando sincronização inicial e entrando em modo reserva...", flush=True)
                 run_sentinel_forever()
     except KeyboardInterrupt:
         print("\n[API PCP] Encerrado pelo usuário.", flush=True)
+        API_PCP_LEADER.release()
     except Exception as exc:
         print(f"\n[ERRO CRÍTICO API PCP] {exc}", flush=True)
         is_cli_mode = bool(args.once or args.live_query or args.cargas_live_query or args.entregas_live_query or args.san_live_query)
