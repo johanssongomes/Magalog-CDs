@@ -909,11 +909,15 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
         return b.dPed - a.dPed
       }
       if (dailySortKey === 'imp_cd') {
-        if (a.dAtrasoCd !== b.dAtrasoCd) return (a.dAtrasoCd - b.dAtrasoCd) * dir
+        const pA = pctNum(a.dAtrasoCd, a.dPed)
+        const pB = pctNum(b.dAtrasoCd, b.dPed)
+        if (pA !== pB) return (pA - pB) * dir
         return b.dPed - a.dPed
       }
       if (dailySortKey === 'imp_transp') {
-        if (a.dAtrasoTransp !== b.dAtrasoTransp) return (a.dAtrasoTransp - b.dAtrasoTransp) * dir
+        const pA = pctNum(a.dAtrasoTransp, a.dPed)
+        const pB = pctNum(b.dAtrasoTransp, b.dPed)
+        if (pA !== pB) return (pA - pB) * dir
         return b.dPed - a.dPed
       }
       const cellA = analytics.dailyByTransp.get(a.key)?.get(dailySortKey)
@@ -2454,11 +2458,11 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                       </div>
                     </td>
                     <td
-                      title={`Impacto CD: ${t.dAtrasoCd} ped. com Atraso CD de ${dailyGrandTotal.ped} totais`}
+                      title={`Impacto CD: ${t.dAtrasoCd} ped. com Atraso CD de ${t.dPed} ped. do transportador`}
                       className="px-1.5 py-1 text-center border-l border-slate-200 font-mono"
                     >
                       {(() => {
-                        const impCd = pctNum(t.dAtrasoCd, dailyGrandTotal.ped)
+                        const impCd = pctNum(t.dAtrasoCd, t.dPed)
                         return (
                           <div className={t.dAtrasoCd === 0 ? 'text-slate-300' : 'text-amber-700'}>
                             <div className="font-bold text-[10.5px] leading-tight">
@@ -2474,11 +2478,11 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                       })()}
                     </td>
                     <td
-                      title={`Impacto Transporte: ${t.dAtrasoTransp} ped. com Atraso Transporte de ${dailyGrandTotal.ped} totais`}
+                      title={`Impacto Transporte: ${t.dAtrasoTransp} ped. com Atraso Transporte de ${t.dPed} ped. do transportador`}
                       className="px-1.5 py-1 text-center border-l border-slate-200 font-mono"
                     >
                       {(() => {
-                        const impTr = pctNum(t.dAtrasoTransp, dailyGrandTotal.ped)
+                        const impTr = pctNum(t.dAtrasoTransp, t.dPed)
                         return (
                           <div className={t.dAtrasoTransp === 0 ? 'text-slate-300' : 'text-rose-700'}>
                             <div className="font-bold text-[10.5px] leading-tight">
@@ -2494,12 +2498,12 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                       })()}
                     </td>
                     <td
-                      title={`Impacto total no NS Geral: ${Math.max(0, t.dPed - t.dDentro)} ped. fora de ${dailyGrandTotal.ped} totais`}
+                      title={`Impacto no NS do transportador: ${Math.max(0, t.dPed - t.dDentro)} ped. fora de ${t.dPed} ped. do transportador`}
                       className="px-1.5 py-1 text-center border-l border-slate-200 font-mono"
                     >
                       {(() => {
                         const dFora = Math.max(0, t.dPed - t.dDentro)
-                        const impP = pctNum(dFora, dailyGrandTotal.ped)
+                        const impP = pctNum(dFora, t.dPed)
                         return (
                           <div className={dFora === 0 ? 'text-emerald-600' : 'text-rose-700'}>
                             <div className="font-black text-[10.5px] leading-tight">
