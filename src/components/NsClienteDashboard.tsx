@@ -1107,6 +1107,36 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     })
   }, [dailyTranspRows, dailyMetaFilter, selectedPortes, transpPorteMap, onlyRank96, transpImpactRankMap])
 
+  // Total Geral dinâmico da tabela diarizada (soma exatamente os transportadores visíveis no filtro atual)
+  const visibleDailySummary = useMemo(() => {
+    let dentro = 0
+    let ped = 0
+    let atrasoCd = 0
+    let atrasoTransp = 0
+    const byDate = new Map<string, { dentro: number; ped: number }>()
+    for (const d of visibleDailyDates) {
+      byDate.set(d.iso, { dentro: 0, ped: 0 })
+    }
+    for (const t of visibleDailyTranspRows) {
+      dentro += t.dDentro
+      ped += t.dPed
+      atrasoCd += t.dAtrasoCd
+      atrasoTransp += t.dAtrasoTransp
+      const dayMap = analytics.dailyByTransp.get(t.key)
+      if (dayMap) {
+        for (const d of visibleDailyDates) {
+          const c = dayMap.get(d.iso)
+          if (c && c.ped > 0) {
+            const acc = byDate.get(d.iso)!
+            acc.dentro += c.dentro
+            acc.ped += c.ped
+          }
+        }
+      }
+    }
+    return { dentro, ped, atrasoCd, atrasoTransp, byDate }
+  }, [visibleDailyTranspRows, visibleDailyDates, analytics.dailyByTransp])
+
   const toggleDailyDate = (iso: string) => {
     setSelectedDailyDates(prev => (prev.includes(iso) ? prev.filter(x => x !== iso) : [...prev, iso]))
   }
@@ -1419,17 +1449,17 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
     })
     const totRow: Record<string, any> = { Rank: '', Porte: '', Transportador: 'Total Geral' }
     for (const d of visibleDailyDates) {
-      const cell = analytics.dailyTotals.get(d.iso)
+      const cell = visibleDailySummary.byDate.get(d.iso)
       totRow[d.label] = cell && cell.ped > 0 ? fmtPct(cell.dentro, cell.ped) : '-'
     }
-    totRow['Total %NS'] = fmtPct(dailyGrandTotal.dentro, dailyGrandTotal.ped)
-    totRow['% Imp. CD'] = fmtPct(dailyGrandTotal.atrasoCd, dailyGrandTotal.ped)
-    totRow['% Imp. Transp.'] = fmtPct(dailyGrandTotal.atrasoTransp, dailyGrandTotal.ped)
-    totRow['% Impacto'] = fmtPct(Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro), dailyGrandTotal.ped)
-    totRow['Qtd Dentro'] = dailyGrandTotal.dentro
-    totRow['Qtd Fora'] = Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro)
-    totRow['TT Geral'] = dailyGrandTotal.ped
-    totRow['Share %'] = fmtPct(dailyGrandTotal.ped, allTranspTotalPed)
+    totRow['Total %NS'] = fmtPct(visibleDailySummary.dentro, visibleDailySummary.ped)
+    totRow['% Imp. CD'] = fmtPct(visibleDailySummary.atrasoCd, visibleDailySummary.ped)
+    totRow['% Imp. Transp.'] = fmtPct(visibleDailySummary.atrasoTransp, visibleDailySummary.ped)
+    totRow['% Impacto'] = fmtPct(Math.max(0, visibleDailySummary.ped - visibleDailySummary.dentro), visibleDailySummary.ped)
+    totRow['Qtd Dentro'] = visibleDailySummary.dentro
+    totRow['Qtd Fora'] = Math.max(0, visibleDailySummary.ped - visibleDailySummary.dentro)
+    totRow['TT Geral'] = visibleDailySummary.ped
+    totRow['Share %'] = fmtPct(visibleDailySummary.ped, allTranspTotalPed)
     dailySheet.push(totRow)
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dailySheet), 'Diarizado Transportador')
 
@@ -2553,7 +2583,7 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                   Total Geral
                 </td>
                 {visibleDailyDates.map(d => {
-                  const cell = analytics.dailyTotals.get(d.iso)
+                  const cell = visibleDailySummary.byDate.get(d.iso)
                   if (!cell || cell.ped === 0) {
                     return (
                       <td key={d.iso} className="px-1.5 py-2 text-center text-slate-400 border-r border-white/10 font-mono text-xs">
@@ -2585,22 +2615,22 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                 })}
                 <td className="bg-[#0000cc] px-2 py-1.5 text-center border-l border-white/20 font-mono">
                   <div className="text-[12px] font-black text-white leading-tight">
-                    {fmtPct(dailyGrandTotal.dentro, dailyGrandTotal.ped)}
+                    {fmtPct(visibleDailySummary.dentro, visibleDailySummary.ped)}
                   </div>
                   {showVolOnDaily && (
                     <div className="text-[9.5px] font-semibold text-blue-100 leading-tight mt-0.5">
-                      {dailyGrandTotal.dentro}/{dailyGrandTotal.ped}
+                      {visibleDailySummary.dentro}/{visibleDailySummary.ped}
                     </div>
                   )}
                 </td>
                 <td className="bg-[#0b2545] px-1 py-1.5 text-center border-l border-white/15 font-mono">
                   <div className="px-1.5 py-1 rounded-md border bg-amber-500/20 border-amber-400/50 text-amber-200">
                     <div className="text-[11.5px] font-black leading-tight">
-                      -{fmtPct(dailyGrandTotal.atrasoCd, dailyGrandTotal.ped)}
+                      -{fmtPct(visibleDailySummary.atrasoCd, visibleDailySummary.ped)}
                     </div>
                     {showVolOnDaily && (
                       <div className="text-[9.5px] font-semibold text-amber-100 leading-tight mt-0.5">
-                        {dailyGrandTotal.atrasoCd} cd
+                        {visibleDailySummary.atrasoCd} cd
                       </div>
                     )}
                   </div>
@@ -2608,11 +2638,11 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                 <td className="bg-[#0b2545] px-1 py-1.5 text-center border-l border-white/15 font-mono">
                   <div className="px-1.5 py-1 rounded-md border bg-rose-500/20 border-rose-400/50 text-rose-200">
                     <div className="text-[11.5px] font-black leading-tight">
-                      -{fmtPct(dailyGrandTotal.atrasoTransp, dailyGrandTotal.ped)}
+                      -{fmtPct(visibleDailySummary.atrasoTransp, visibleDailySummary.ped)}
                     </div>
                     {showVolOnDaily && (
                       <div className="text-[9.5px] font-semibold text-rose-100 leading-tight mt-0.5">
-                        {dailyGrandTotal.atrasoTransp} transp
+                        {visibleDailySummary.atrasoTransp} transp
                       </div>
                     )}
                   </div>
@@ -2620,26 +2650,26 @@ export const NsClienteDashboard: React.FC<NsClienteDashboardProps> = ({
                 <td className="bg-[#0b2545] px-1 py-1.5 text-center border-l border-white/15 font-mono">
                   <div className="px-1.5 py-1 rounded-md border bg-rose-600/35 border-rose-400/60 text-white">
                     <div className="text-[11.5px] font-black leading-tight">
-                      -{fmtPct(Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro), dailyGrandTotal.ped)}
+                      -{fmtPct(Math.max(0, visibleDailySummary.ped - visibleDailySummary.dentro), visibleDailySummary.ped)}
                     </div>
                     {showVolOnDaily && (
                       <div className="text-[9.5px] font-semibold text-rose-100 leading-tight mt-0.5">
-                        {Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro)} fora
+                        {Math.max(0, visibleDailySummary.ped - visibleDailySummary.dentro)} fora
                       </div>
                     )}
                   </div>
                 </td>
                 <td className="bg-[#0b2545] px-2 py-2 text-center border-l border-white/15 font-mono text-[12px] font-black text-emerald-300">
-                  {dailyGrandTotal.dentro.toLocaleString('pt-BR')}
+                  {visibleDailySummary.dentro.toLocaleString('pt-BR')}
                 </td>
                 <td className="bg-[#0b2545] px-2 py-2 text-center border-l border-white/15 font-mono text-[12px] font-black text-rose-300">
-                  {Math.max(0, dailyGrandTotal.ped - dailyGrandTotal.dentro).toLocaleString('pt-BR')}
+                  {Math.max(0, visibleDailySummary.ped - visibleDailySummary.dentro).toLocaleString('pt-BR')}
                 </td>
                 <td className="bg-[#12335e] px-2.5 py-2 text-center border-l border-white/20 font-mono text-[12.5px] font-black text-white">
-                  {dailyGrandTotal.ped.toLocaleString('pt-BR')}
+                  {visibleDailySummary.ped.toLocaleString('pt-BR')}
                 </td>
                 <td className="sticky right-0 z-30 bg-indigo-900 px-2 py-2 text-center border-l border-white/20 font-mono text-[11.5px] font-black text-indigo-100">
-                  {pctNum(dailyGrandTotal.ped, allTranspTotalPed).toFixed(1).replace('.', ',')}%
+                  {pctNum(visibleDailySummary.ped, allTranspTotalPed).toFixed(1).replace('.', ',')}%
                 </td>
               </tr>
             </tfoot>
