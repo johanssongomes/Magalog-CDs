@@ -2442,7 +2442,7 @@ def sync_expedicao_comandas(days: int = 15, shared_client: PcpApiClient = None) 
             "branch": BRANCH_ID,
             "operation": "ALL",
             "status": "ALL",
-            "limit": 5000,
+            "limit": 1000,
             "beginDate": f"{start_d}T00:00:00",
             "endDate": f"{end_d}T23:59:59",
         }
@@ -3366,7 +3366,7 @@ if __name__ == "__main__":
             else:
                 run_sentinel_forever()
         elif args.comandas:
-            res = sync_expedicao_comandas(days=min(args.days, 60))
+            res = sync_expedicao_comandas(days=min(args.days, 15))
             if args.once:
                 if not res.get("success"):
                     sys.exit(1)
