@@ -250,14 +250,16 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
         formatEmbarqueTime(r.DT_CARREGAMENTO_PCP) ||
         '-'
 
-      // Destino: se DS_MODAL_FRETE for REFAT TRANSFERENCIA ou ESTORNO FILIAL -> "Reversa DQS"; senão Plano Cortado -> Rota do Cronograma
+      // Destino: se DS_MODAL_FRETE for REFAT TRANSFERENCIA, ESTORNO FILIAL ou AUDITORIA INVENTARIO -> "Reversa DQS"
       const modalNorm = String(r.DS_MODAL_FRETE ?? '')
         .trim()
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
         .toUpperCase()
       const destino =
-        modalNorm === 'REFAT TRANSFERENCIA' || modalNorm === 'ESTORNO FILIAL'
+        modalNorm === 'REFAT TRANSFERENCIA' ||
+        modalNorm === 'ESTORNO FILIAL' ||
+        modalNorm === 'AUDITORIA INVENTARIO'
           ? 'Reversa DQS'
           : (carga?.destino && carga.destino.trim()) ||
             (crono?.rota && crono.rota.trim()) ||
