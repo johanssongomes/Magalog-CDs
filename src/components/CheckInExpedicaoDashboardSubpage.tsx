@@ -1,0 +1,947 @@
+import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import * as XLSX from 'xlsx'
+import {
+  RefreshCw,
+  Download,
+  Maximize2,
+  Minimize2,
+  Search,
+  Loader2,
+  Database,
+  X,
+  ArrowUpDown,
+  Truck,
+  CalendarDays,
+  Clock,
+} from 'lucide-react'
+import {
+  fetchCheckInExpedicaoDataset,
+  type CheckInExpedicaoDataset,
+} from '../lib/checkInExpedicaoService'
+import {
+  fetchGradeCronograma,
+  getGradeCronogramaCache,
+  fetchPcpCargaManifest,
+  fetchPcpCargaChunk,
+  type GradeCronogramaRow,
+  type PcpCarga,
+} from '../lib/pcpCargaService'
+
+interface CheckInGroupRow {
+  key: string
+  dataCheckin: string
+  embarque: string
+  destino: string
+  transportador: string
+  idCargaPcp: string
+  cdPorta: string
+  qntProduto: number
+  qntSeparado: number
+  qntConferido: number
+  qntCancelado: number
+  pcsFaturada: number
+  qntM3: number
+  cubagemS: number
+  pcsAltoBaixo: number
+  pctAltoBaixo: number
+  pctSeparado: number
+  pctValidada: number
+  pctFaturada: number
+}
+
+function normalizeId(raw: unknown): string {
+  const s = String(raw ?? '').trim()
+  if (!s) return ''
+  // Remove trailing .0 from numeric strings
+  const cleaned = s.replace(/\.0+$/, '')
+  return cleaned.replace(/^0+(?=\d)/, '')
+}
+
+function formatDateFromRaw(raw: unknown): string {
+  const s = String(raw ?? '').trim()
+  if (!s) return ''
+  const mBr = s.match(/^(\d{2}\/\d{2}\/\d{4})/)
+  if (mBr) return mBr[1]
+  const mIso = s.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (mIso) return `${mIso[3]}/${mIso[2]}/${mIso[1]}`
+  return s
+}
+
+function formatEmbarqueTime(raw: unknown): string {
+  const s = String(raw ?? '').trim()
+  if (!s) return ''
+  const mFull = s.match(/(\d{1,2}):(\d{2}):(\d{2})/)
+  if (mFull) return `${mFull[1].padStart(2, '0')}:${mFull[2]}:${mFull[3]}`
+  const mShort = s.match(/(\d{1,2}):(\d{2})/)
+  if (mShort) return `${mShort[1].padStart(2, '0')}:${mShort[2]}:00`
+  return s
+}
+
+function dateSortKey(brDate: string): number {
+  const m = brDate.match(/^(\d{2})\/(\d{2})\/(\d{4})$/)
+  if (!m) return 0
+  return Number(`${m[3]}${m[2]}${m[1]}`)
+}
+
+function getHeatmapClass(pct: number): string {
+  if (pct >= 90) return 'bg-emerald-500/85 text-slate-950 font-bold'
+  if (pct >= 70) return 'bg-lime-300/90 text-slate-900 font-bold'
+  if (pct >= 35) return 'bg-amber-200 text-slate-900 font-bold'
+  if (pct >= 10) return 'bg-orange-400/90 text-slate-950 font-bold'
+  return 'bg-rose-500/90 text-white font-bold'
+}
+
+function fmtInt(n: number): string {
+  return Math.round(n).toLocaleString('pt-BR')
+}
+
+function fmtDec(n: number, dec = 1): string {
+  return n.toLocaleString('pt-BR', { minimumFractionDigits: dec, maximumFractionDigits: dec })
+}
+
+export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
+  const [dataset, setDataset] = useState<CheckInExpedicaoDataset | null>(null)
+  const [cronogramaRows, setCronogramaRows] = useState<GradeCronogramaRow[]>([])
+  const [cargaList, setCargaList] = useState<PcpCarga[]>([])
+  const [loading, setLoading] = useState<boolean>(true)
+  const [refreshing, setRefreshing] = useState<boolean>(false)
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false)
+
+  // Filtros
+  const [selectedDate, setSelectedDate] = useState<string>('ALL')
+  const [selectedEmbarque, setSelectedEmbarque] = useState<string>('ALL')
+  const [selectedTransportador, setSelectedTransportador] = useState<string>('ALL')
+  const [searchTerm, setSearchTerm] = useState<string>('')
+  const [sortCol, setSortCol] = useState<keyof CheckInGroupRow>('embarque')
+  const [sortAsc, setSortAsc] = useState<boolean>(true)
+
+  const loadAllSources = useCallback(async (forceRefresh = false) => {
+    if (forceRefresh) setRefreshing(true)
+    else setLoading(true)
+
+    try {
+      // 1) Base WIS50 Check in Expedição (R2 + IndexedDB)
+      const basePromise = fetchCheckInExpedicaoDataset(forceRefresh).catch(() => null)
+
+      // 2) Painel Cronograma (cache rápido + refresh se forceRefresh)
+      const cronoPromise = (async () => {
+        if (!forceRefresh) {
+          const cached = await getGradeCronogramaCache().catch(() => null)
+          if (cached && cached.rows.length > 0) return cached.rows
+        }
+        const live = await fetchGradeCronograma().catch(() => ({ success: false, data: undefined }))
+        if (live.success && live.data?.rows) return live.data.rows
+        const fallback = await getGradeCronogramaCache().catch(() => null)
+        return fallback?.rows || []
+      })()
+
+      // 3) Controle de Carga / Plano Cortado do PCP (últimos 2 meses em R2/IndexedDB)
+      const cargaPromise = (async () => {
+        const manifest = await fetchPcpCargaManifest().catch(() => null)
+        if (!manifest || !Array.isArray(manifest.chunks) || manifest.chunks.length === 0) return []
+        const sortedChunks = [...manifest.chunks].sort((a, b) => b.month.localeCompare(a.month))
+        const recent = sortedChunks.slice(0, 2)
+        const parts = await Promise.all(
+          recent.map(ch =>
+            fetchPcpCargaChunk(ch.file, `${manifest.updated_at}_${ch.month}`).catch(() => [])
+          )
+        )
+        return parts.flat()
+      })()
+
+      const [baseData, cronoData, cargaData] = await Promise.all([
+        basePromise,
+        cronoPromise,
+        cargaPromise,
+      ])
+
+      setDataset(baseData)
+      setCronogramaRows(cronoData)
+      setCargaList(cargaData)
+    } finally {
+      setLoading(false)
+      setRefreshing(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadAllSources(false)
+  }, [loadAllSources])
+
+  // Índices de cruzamento por ID_CARGA_PCP
+  const cronoByCarga = useMemo(() => {
+    const map = new Map<string, GradeCronogramaRow>()
+    for (const r of cronogramaRows) {
+      const id = normalizeId(r.idCarga)
+      if (!id) continue
+      // Mantém a entrada mais recente caso haja duplicidade de data
+      const prev = map.get(id)
+      if (!prev || dateSortKey(r.data) >= dateSortKey(prev.data)) {
+        map.set(id, r)
+      }
+    }
+    return map
+  }, [cronogramaRows])
+
+  const cargaById = useMemo(() => {
+    const map = new Map<string, { destino: string; transportador: string }>()
+    for (const c of cargaList) {
+      const id = normalizeId(c.id_carga)
+      if (!id) continue
+      let destino = String(c.plano_transporte || '').trim()
+      if (!destino && Array.isArray(c.lotes) && c.lotes.length > 0) {
+        const dests = Array.from(
+          new Set(
+            c.lotes
+              .map(l => String(l.destino_filial || l.destino_cliente || '').trim())
+              .filter(Boolean)
+          )
+        )
+        destino = dests.join(' / ')
+      }
+      map.set(id, {
+        destino,
+        transportador: String(c.transportador || '').trim(),
+      })
+    }
+    return map
+  }, [cargaList])
+
+  // Agregação principal por carga (replicando exatamente as fórmulas do Excel Check-in 994)
+  const groupedRows = useMemo<CheckInGroupRow[]>(() => {
+    const rawRows = dataset?.rows || []
+    if (rawRows.length === 0) return []
+
+    const accMap = new Map<
+      string,
+      {
+        dataCheckin: string
+        embarque: string
+        destino: string
+        transportador: string
+        idCargaPcp: string
+        cdPorta: string
+        qntProduto: number
+        qntSeparado: number
+        qntConferido: number
+        qntCancelado: number
+        pcsFaturada: number
+        qntM3: number
+        cubagemS: number
+        pcsAltoBaixo: number
+      }
+    >()
+
+    for (const r of rawRows) {
+      const idCargaRaw = normalizeId(r.ID_CARGA_PCP || r.CD_CARGA)
+      const cdPorta = String(r.CD_PORTA ?? '').trim() || '-'
+      const crono = idCargaRaw ? cronoByCarga.get(idCargaRaw) : undefined
+      const carga = idCargaRaw ? cargaById.get(idCargaRaw) : undefined
+
+      // Data Check in e Embarque: do Cronograma (fallback para DT_CARREGAMENTO_PCP)
+      const dataCheckin =
+        (crono?.data && crono.data.trim()) ||
+        formatDateFromRaw(r.DT_CARREGAMENTO_PCP) ||
+        formatDateFromRaw(r.DT_SEPARACAO) ||
+        'Sem Cronograma'
+
+      const embarque =
+        formatEmbarqueTime(crono?.faixaCarreg) ||
+        formatEmbarqueTime(r.DT_CARREGAMENTO_PCP) ||
+        '-'
+
+      // Destino: Plano Cortado (Controle de Carga) -> fallback Rota do Cronograma
+      const destino =
+        (carga?.destino && carga.destino.trim()) ||
+        (crono?.rota && crono.rota.trim()) ||
+        '-'
+
+      // Transportador: Cronograma -> fallback Controle de Carga
+      const transportador =
+        (crono?.transportador && crono.transportador.trim()) ||
+        (carga?.transportador && carga.transportador.trim()) ||
+        '-'
+
+      const groupKey = `${dataCheckin}|${embarque}|${idCargaRaw || 'SEM_ID'}|${cdPorta}`
+      let g = accMap.get(groupKey)
+      if (!g) {
+        g = {
+          dataCheckin,
+          embarque,
+          destino,
+          transportador,
+          idCargaPcp: idCargaRaw || '-',
+          cdPorta,
+          qntProduto: 0,
+          qntSeparado: 0,
+          qntConferido: 0,
+          qntCancelado: 0,
+          pcsFaturada: 0,
+          qntM3: 0,
+          cubagemS: 0,
+          pcsAltoBaixo: 0,
+        }
+        accMap.set(groupKey, g)
+      }
+
+      const qtProd = Number(r.QT_PRODUTO || 0) || 0
+      const qtSepRaw = r.QT_SEPARADO
+      const qtSepFilled =
+        qtSepRaw !== '' && qtSepRaw !== null && qtSepRaw !== undefined && String(qtSepRaw).trim() !== ''
+      const qtSepNum = qtSepFilled ? Number(qtSepRaw) : NaN
+      const qtConf = Number(r.QT_CONFERIDO || 0) || 0
+      const cub = Number(r.CUBAGEM || 0) || 0
+      const nuNotaFilled = String(r.NU_NOTA ?? '').trim() !== ''
+      const idEndBaixoRaw = String(r.ID_ENDERECO_BAIXO ?? '').trim().toUpperCase()
+
+      g.qntProduto += qtProd
+      if (qtSepFilled && Number.isFinite(qtSepNum)) {
+        g.qntSeparado += qtSepNum
+      }
+      g.qntConferido += qtConf
+
+      // QNT Cancelado: =SE([@[QT_SEPARADO]]="";"";SE([@[QT_SEPARADO]]=0;1;""))
+      if (qtSepFilled && qtSepNum === 0) {
+        g.qntCancelado += 1
+      }
+
+      // PÇS Faturada: contagem do NU_NOTA preenchido
+      if (nuNotaFilled) {
+        g.pcsFaturada += 1
+      }
+
+      // QNT M³: soma da CUBAGEM
+      g.qntM3 += cub
+
+      // Cubagem S: =SE([@[QT_SEPARADO]]=1;[@CUBAGEM];SE([@[QT_SEPARADO]]="";"";SE([@[QT_SEPARADO]]=0;[@CUBAGEM];"")))
+      if (qtSepFilled && Number.isFinite(qtSepNum) && qtSepNum >= 0) {
+        g.cubagemS += cub
+      }
+
+      // PÇS_Alto_Baixo: =SE([@[ID_ENDERECO_BAIXO]]="";"";SE([@[ID_ENDERECO_BAIXO]]="S";0;1))
+      if (idEndBaixoRaw !== '' && idEndBaixoRaw !== 'S') {
+        g.pcsAltoBaixo += 1
+      }
+    }
+
+    const result: CheckInGroupRow[] = []
+    for (const [key, g] of accMap.entries()) {
+      const denomAtivo = Math.max(0, g.qntProduto - g.qntCancelado)
+      const pctSeparado =
+        g.qntProduto > 0 ? Math.min(100, ((g.qntSeparado + g.qntCancelado) / g.qntProduto) * 100) : 0
+      const pctValidada =
+        denomAtivo > 0 ? Math.min(100, (g.qntConferido / denomAtivo) * 100) : 0
+      const pctFaturada =
+        denomAtivo > 0 ? Math.min(100, (g.pcsFaturada / denomAtivo) * 100) : 0
+      const pctAltoBaixo =
+        g.qntProduto > 0 ? Math.max(0, ((g.qntProduto - g.pcsAltoBaixo) / g.qntProduto) * 100) : 100
+
+      result.push({
+        key,
+        ...g,
+        pctSeparado,
+        pctValidada,
+        pctFaturada,
+        pctAltoBaixo,
+      })
+    }
+
+    return result
+  }, [dataset, cronoByCarga, cargaById])
+
+  // Opções de filtros dinâmicas
+  const availableDates = useMemo(() => {
+    const set = new Set<string>()
+    for (const r of groupedRows) {
+      if (r.dataCheckin) set.add(r.dataCheckin)
+    }
+    return Array.from(set).sort((a, b) => dateSortKey(b) - dateSortKey(a))
+  }, [groupedRows])
+
+  const availableEmbarques = useMemo(() => {
+    const set = new Set<string>()
+    for (const r of groupedRows) {
+      if (selectedDate !== 'ALL' && r.dataCheckin !== selectedDate) continue
+      if (r.embarque && r.embarque !== '-') set.add(r.embarque)
+    }
+    return Array.from(set).sort()
+  }, [groupedRows, selectedDate])
+
+  const availableTransportadores = useMemo(() => {
+    const set = new Set<string>()
+    for (const r of groupedRows) {
+      if (r.transportador && r.transportador !== '-') set.add(r.transportador)
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'))
+  }, [groupedRows])
+
+  // Linhas filtradas e ordenadas
+  const filteredRows = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase()
+    const list = groupedRows.filter(r => {
+      if (selectedDate !== 'ALL' && r.dataCheckin !== selectedDate) return false
+      if (selectedEmbarque !== 'ALL' && r.embarque !== selectedEmbarque) return false
+      if (selectedTransportador !== 'ALL' && r.transportador !== selectedTransportador) return false
+      if (!q) return true
+      return (
+        r.destino.toLowerCase().includes(q) ||
+        r.transportador.toLowerCase().includes(q) ||
+        r.idCargaPcp.toLowerCase().includes(q) ||
+        r.cdPorta.toLowerCase().includes(q) ||
+        r.dataCheckin.toLowerCase().includes(q) ||
+        r.embarque.toLowerCase().includes(q)
+      )
+    })
+
+    const mult = sortAsc ? 1 : -1
+    list.sort((a, b) => {
+      if (sortCol === 'embarque') {
+        const dDiff = dateSortKey(a.dataCheckin) - dateSortKey(b.dataCheckin)
+        if (dDiff !== 0) return dDiff * mult
+        const eDiff = a.embarque.localeCompare(b.embarque)
+        if (eDiff !== 0) return eDiff * mult
+        return a.destino.localeCompare(b.destino, 'pt-BR') * mult
+      }
+      const va = a[sortCol]
+      const vb = b[sortCol]
+      if (typeof va === 'number' && typeof vb === 'number') {
+        return (va - vb) * mult
+      }
+      return String(va).localeCompare(String(vb), 'pt-BR', { numeric: true }) * mult
+    })
+
+    return list
+  }, [groupedRows, selectedDate, selectedEmbarque, selectedTransportador, searchTerm, sortCol, sortAsc])
+
+  // Totais Gerais (para Cards KPI + Rodapé)
+  const totals = useMemo(() => {
+    let qntProduto = 0
+    let qntSeparado = 0
+    let qntConferido = 0
+    let qntCancelado = 0
+    let pcsFaturada = 0
+    let qntM3 = 0
+    let cubagemS = 0
+    let pcsAltoBaixo = 0
+
+    for (const r of filteredRows) {
+      qntProduto += r.qntProduto
+      qntSeparado += r.qntSeparado
+      qntConferido += r.qntConferido
+      qntCancelado += r.qntCancelado
+      pcsFaturada += r.pcsFaturada
+      qntM3 += r.qntM3
+      cubagemS += r.cubagemS
+      pcsAltoBaixo += r.pcsAltoBaixo
+    }
+
+    const pcsPendentes = Math.max(0, qntProduto - qntSeparado - qntCancelado)
+    const pctPcs = qntProduto > 0 ? Math.min(100, ((qntSeparado + qntCancelado) / qntProduto) * 100) : 0
+    const m3Pendentes = Math.max(0, qntM3 - cubagemS)
+    const pctM3 = qntM3 > 0 ? Math.min(100, (cubagemS / qntM3) * 100) : 0
+
+    const denomAtivo = Math.max(0, qntProduto - qntCancelado)
+    const pctValidada = denomAtivo > 0 ? Math.min(100, (qntConferido / denomAtivo) * 100) : 0
+    const pctFaturada = denomAtivo > 0 ? Math.min(100, (pcsFaturada / denomAtivo) * 100) : 0
+    const pctAltoBaixo =
+      qntProduto > 0 ? Math.max(0, ((qntProduto - pcsAltoBaixo) / qntProduto) * 100) : 100
+
+    return {
+      qntProduto,
+      qntSeparado,
+      qntConferido,
+      qntCancelado,
+      pcsFaturada,
+      qntM3,
+      cubagemS,
+      pcsAltoBaixo,
+      pcsPendentes,
+      pctPcs,
+      m3Pendentes,
+      pctM3,
+      pctValidada,
+      pctFaturada,
+      pctAltoBaixo,
+    }
+  }, [filteredRows])
+
+  const handleSort = (col: keyof CheckInGroupRow) => {
+    if (sortCol === col) setSortAsc(prev => !prev)
+    else {
+      setSortCol(col)
+      setSortAsc(true)
+    }
+  }
+
+  const handleExportExcel = () => {
+    if (filteredRows.length === 0) return
+    const rowsExport = filteredRows.map(r => ({
+      'Qnt Separado %': `${Math.round(r.pctSeparado)}%`,
+      'Qnt Validada %': `${Math.round(r.pctValidada)}%`,
+      'Qnt PÇS FAT %': `${Math.round(r.pctFaturada)}%`,
+      'Data Check in': r.dataCheckin,
+      Embarque: r.embarque,
+      Destino: r.destino,
+      Transportador: r.transportador,
+      ID_CARGA_PCP: r.idCargaPcp,
+      CD_PORTA: r.cdPorta,
+      'QNT Produto': r.qntProduto,
+      'QNT Separado': r.qntSeparado,
+      'QNT Conferido': r.qntConferido,
+      'QNT Cancelado': r.qntCancelado,
+      'PÇS Faturada': r.pcsFaturada,
+      'QNT M³': Number(r.qntM3.toFixed(2)),
+      'Cubagem S': Number(r.cubagemS.toFixed(2)),
+      PÇS_Alto_Baixo: r.pcsAltoBaixo,
+      '%': `${Math.round(r.pctAltoBaixo)}%`,
+    }))
+    const ws = XLSX.utils.json_to_sheet(rowsExport)
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Check-in 994')
+    XLSX.writeFile(wb, `CheckIn_994_${new Date().toISOString().slice(0, 10)}.xlsx`)
+  }
+
+  const wrapperClass = isFullscreen
+    ? 'fixed inset-0 z-50 bg-slate-100 p-3 overflow-auto flex flex-col gap-3'
+    : 'space-y-3'
+
+  return (
+    <div className={wrapperClass}>
+      {/* BANNER SUPERIOR CHECK-IN 994 (ESPELHO DO EXCEL MAGALOG) */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+        {/* Faixa Arco-íris Magalu/Magalog */}
+        <div className="h-1.5 bg-gradient-to-r from-amber-400 via-rose-500 via-50% to-sky-500" />
+
+        <div className="p-3 grid grid-cols-1 xl:grid-cols-12 gap-3 items-stretch">
+          {/* BLOCO KPI ESQUERDO (2x3 igual Excel) */}
+          <div className="xl:col-span-3 grid grid-cols-3 border border-slate-400 rounded-xl overflow-hidden text-center shadow-2xs">
+            {/* Linha 1: Peças */}
+            <div className="bg-slate-200/80 border-b border-r border-slate-400 px-2 py-1.5 flex flex-col justify-center">
+              <span className="text-[10px] font-bold italic text-slate-600 leading-none">Pçs</span>
+              <span className="text-base font-black text-slate-900 leading-tight mt-0.5">
+                {fmtInt(totals.qntProduto)}
+              </span>
+            </div>
+            <div className="bg-[#c00000] border-b border-r border-slate-400 px-2 py-1.5 flex flex-col justify-center text-white">
+              <span className="text-[10px] font-bold italic text-rose-100 leading-none">Pçs Pendentes</span>
+              <span className="text-base font-black leading-tight mt-0.5">
+                {fmtInt(totals.pcsPendentes)}
+              </span>
+            </div>
+            <div className="bg-slate-200/80 border-b border-slate-400 px-2 py-1.5 flex items-center justify-center">
+              <span className="text-base font-black text-slate-900">
+                {fmtDec(totals.pctPcs, 1)}%
+              </span>
+            </div>
+
+            {/* Linha 2: m³ */}
+            <div className="bg-slate-200/80 border-r border-slate-400 px-2 py-1.5 flex flex-col justify-center">
+              <span className="text-[10px] font-bold italic text-slate-600 leading-none">m³</span>
+              <span className="text-base font-black text-slate-900 leading-tight mt-0.5">
+                {fmtInt(totals.qntM3)}
+              </span>
+            </div>
+            <div className="bg-[#c00000] border-r border-slate-400 px-2 py-1.5 flex flex-col justify-center text-white">
+              <span className="text-[10px] font-bold italic text-rose-100 leading-none">M³ Pendentes</span>
+              <span className="text-base font-black leading-tight mt-0.5">
+                {fmtDec(totals.m3Pendentes, 2)}
+              </span>
+            </div>
+            <div className="bg-slate-200/80 px-2 py-1.5 flex items-center justify-center">
+              <span className="text-base font-black text-slate-900">
+                {fmtDec(totals.pctM3, 1)}%
+              </span>
+            </div>
+          </div>
+
+          {/* BLOCO CENTRAL: TÍTULO CHECK-IN 994 + ESCALA EMBARQUE */}
+          <div className="xl:col-span-6 flex flex-col justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2.5">
+                <h1 className="text-2xl sm:text-3xl font-black italic tracking-tight text-[#1e4e79]">
+                  Check-in 994
+                </h1>
+                <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-bold text-slate-600">
+                  {filteredRows.length} carga(s)
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => loadAllSources(true)}
+                  disabled={refreshing}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#1e4e79] hover:bg-[#163a5c] disabled:opacity-60 text-white text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer"
+                  title="Atualizar base, Cronograma e Controle de Carga"
+                >
+                  <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
+                  Atualizar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportExcel}
+                  disabled={filteredRows.length === 0}
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer"
+                >
+                  <Download size={12} />
+                  Excel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsFullscreen(v => !v)}
+                  className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer"
+                  title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
+                >
+                  {isFullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+                </button>
+              </div>
+            </div>
+
+            {/* Segmentação Escala - Embarque (igual Slicer do Excel) */}
+            <div className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[10px] font-bold text-slate-500 flex items-center gap-1 uppercase tracking-wider">
+                  <Clock size={11} />
+                  Escala - Embarque
+                </span>
+                {selectedEmbarque !== 'ALL' && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEmbarque('ALL')}
+                    className="text-[10px] font-bold text-blue-600 hover:underline cursor-pointer"
+                  >
+                    Limpar
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-1 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setSelectedEmbarque('ALL')}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                    selectedEmbarque === 'ALL'
+                      ? 'bg-[#1e4e79] text-white shadow-2xs'
+                      : 'bg-slate-200/80 text-slate-700 hover:bg-slate-300/80'
+                  }`}
+                >
+                  Todos
+                </button>
+                {availableEmbarques.map(emb => (
+                  <button
+                    key={emb}
+                    type="button"
+                    onClick={() => setSelectedEmbarque(prev => (prev === emb ? 'ALL' : emb))}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold font-mono transition-all cursor-pointer ${
+                      selectedEmbarque === emb
+                        ? 'bg-[#1e4e79] text-white shadow-2xs'
+                        : 'bg-slate-200/80 text-slate-700 hover:bg-slate-300/80'
+                    }`}
+                  >
+                    {emb}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* BLOCO DIREITO: CHECK IN DATA + TRANSPORTADOR + BUSCA */}
+          <div className="xl:col-span-3 flex flex-col justify-between gap-1.5 bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+            <div className="flex items-center gap-1.5">
+              <CalendarDays size={13} className="text-slate-500 shrink-0" />
+              <span className="text-[10px] font-bold text-slate-500 uppercase shrink-0">Check in data:</span>
+              <select
+                value={selectedDate}
+                onChange={e => {
+                  setSelectedDate(e.target.value)
+                  setSelectedEmbarque('ALL')
+                }}
+                className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 outline-none cursor-pointer"
+              >
+                <option value="ALL">Todas ({availableDates.length})</option>
+                {availableDates.map(d => (
+                  <option key={d} value={d}>{d}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <Truck size={13} className="text-slate-500 shrink-0" />
+              <select
+                value={selectedTransportador}
+                onChange={e => setSelectedTransportador(e.target.value)}
+                className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 outline-none cursor-pointer"
+              >
+                <option value="ALL">Transportador: Todos ({availableTransportadores.length})</option>
+                {availableTransportadores.map(t => (
+                  <option key={t} value={t}>{t}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="relative">
+              <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={e => setSearchTerm(e.target.value)}
+                placeholder="Buscar destino, carga, porta..."
+                className="w-full pl-7 pr-6 py-1 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 placeholder:text-slate-400 outline-none focus:border-blue-500"
+              />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setSearchTerm('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* TABELA PRINCIPAL CHECK-IN 994 */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+        {loading ? (
+          <div className="p-16 flex flex-col items-center justify-center gap-3 text-slate-500">
+            <Loader2 size={28} className="animate-spin text-[#1e4e79]" />
+            <span className="text-xs font-semibold">
+              Cruzando Base WIS50 × Plano Cortado (PCP) × Cronograma...
+            </span>
+          </div>
+        ) : filteredRows.length === 0 ? (
+          <div className="p-16 flex flex-col items-center justify-center gap-2 text-center">
+            <Database size={32} className="text-slate-300" />
+            <p className="text-sm font-bold text-slate-700">
+              {groupedRows.length === 0
+                ? 'Nenhuma base do Check in Expedição carregada ainda'
+                : 'Nenhuma carga encontrada para os filtros selecionados'}
+            </p>
+            <p className="text-xs text-slate-400 max-w-md">
+              {groupedRows.length === 0
+                ? 'Vá na Subpágina 4, selecione a faixa de datas e clique em "Atualizar do WIS" para alimentar o painel Check-in 994.'
+                : 'Limpe os filtros de Escala, Data ou Transportador para visualizar todas as cargas.'}
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto max-h-[72vh] overflow-y-auto">
+            <table className="w-full text-[11px] border-collapse">
+              <thead className="sticky top-0 z-10">
+                {/* Linha de agrupamento superior ("Status") */}
+                <tr>
+                  <th
+                    colSpan={3}
+                    className="bg-slate-200 text-slate-800 text-[10px] font-black italic uppercase tracking-wider py-1 border border-slate-400 text-center"
+                  >
+                    Status
+                  </th>
+                  <th colSpan={15} className="bg-slate-50 border-b border-slate-300" />
+                </tr>
+
+                {/* Cabeçalhos das colunas */}
+                <tr>
+                  {/* 3 colunas Status */}
+                  <th
+                    onClick={() => handleSort('pctSeparado')}
+                    className="bg-[#4f81bd] text-white font-bold italic text-[10px] px-2 py-1.5 border border-slate-400 text-center whitespace-nowrap cursor-pointer hover:bg-[#3e6ea8]"
+                  >
+                    Qnt Separado
+                  </th>
+                  <th
+                    onClick={() => handleSort('pctValidada')}
+                    className="bg-[#4f81bd] text-white font-bold italic text-[10px] px-2 py-1.5 border border-slate-400 text-center whitespace-nowrap cursor-pointer hover:bg-[#3e6ea8]"
+                  >
+                    Qnt Validada
+                  </th>
+                  <th
+                    onClick={() => handleSort('pctFaturada')}
+                    className="bg-[#4f81bd] text-white font-bold italic text-[10px] px-2 py-1.5 border border-slate-400 text-center whitespace-nowrap cursor-pointer hover:bg-[#3e6ea8]"
+                  >
+                    Qnt PÇS FAT
+                  </th>
+
+                  {/* Colunas da grade principal */}
+                  {(
+                    [
+                      { key: 'dataCheckin', label: 'Data Check in', align: 'center' },
+                      { key: 'embarque', label: 'Embarque', align: 'center' },
+                      { key: 'destino', label: 'Destino', align: 'left' },
+                      { key: 'transportador', label: 'Transportador', align: 'left' },
+                      { key: 'idCargaPcp', label: 'ID_CARGA_PCP', align: 'center' },
+                      { key: 'cdPorta', label: 'CD_PORTA', align: 'center' },
+                      { key: 'qntProduto', label: 'QNT Produto', align: 'right' },
+                      { key: 'qntSeparado', label: 'QNT Separado', align: 'right' },
+                      { key: 'qntConferido', label: 'QNT Conferido', align: 'right' },
+                      { key: 'qntCancelado', label: 'QNT Cancelado', align: 'right', accent: 'text-yellow-300' },
+                      { key: 'pcsFaturada', label: 'PÇS Faturada', align: 'right' },
+                      { key: 'qntM3', label: 'QNT M³', align: 'right' },
+                      { key: 'cubagemS', label: 'Cubagem S', align: 'right' },
+                      { key: 'pcsAltoBaixo', label: 'PÇS_Alto_Baixo', align: 'right' },
+                      { key: 'pctAltoBaixo', label: '%', align: 'center' },
+                    ] as Array<{
+                      key: keyof CheckInGroupRow
+                      label: string
+                      align: 'left' | 'center' | 'right'
+                      accent?: string
+                    }>
+                  ).map(col => (
+                    <th
+                      key={col.key}
+                      onClick={() => handleSort(col.key)}
+                      className={`bg-[#1f3864] ${col.accent || 'text-white'} font-bold italic text-[10px] px-2 py-1.5 border border-slate-500/60 whitespace-nowrap cursor-pointer hover:bg-[#16294a] select-none ${
+                        col.align === 'right'
+                          ? 'text-right'
+                          : col.align === 'center'
+                            ? 'text-center'
+                            : 'text-left'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-1">
+                        {col.label}
+                        <ArrowUpDown
+                          size={9}
+                          className={sortCol === col.key ? 'text-amber-300' : 'text-slate-400/70'}
+                        />
+                      </span>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+
+              <tbody>
+                {filteredRows.map(row => (
+                  <tr
+                    key={row.key}
+                    className="odd:bg-[#edf2f8] even:bg-white hover:bg-blue-100/70 transition-colors"
+                  >
+                    {/* 3 colunas Status com mapa de calor */}
+                    <td
+                      className={`px-2 py-1 text-center border border-slate-400/80 whitespace-nowrap tabular-nums ${getHeatmapClass(row.pctSeparado)}`}
+                    >
+                      {Math.round(row.pctSeparado)}%
+                    </td>
+                    <td
+                      className={`px-2 py-1 text-center border border-slate-400/80 whitespace-nowrap tabular-nums ${getHeatmapClass(row.pctValidada)}`}
+                    >
+                      {Math.round(row.pctValidada)}%
+                    </td>
+                    <td
+                      className={`px-2 py-1 text-center border border-slate-400/80 whitespace-nowrap tabular-nums ${getHeatmapClass(row.pctFaturada)}`}
+                    >
+                      {Math.round(row.pctFaturada)}%
+                    </td>
+
+                    {/* Dados da carga */}
+                    <td className="px-2 py-1 text-center font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap">
+                      {row.dataCheckin}
+                    </td>
+                    <td className="px-2 py-1 text-center font-mono font-semibold text-slate-700 border border-slate-300/80 whitespace-nowrap">
+                      {row.embarque}
+                    </td>
+                    <td
+                      className="px-2 py-1 text-left font-bold text-slate-900 border border-slate-300/80 whitespace-nowrap max-w-[230px] truncate"
+                      title={row.destino}
+                    >
+                      {row.destino}
+                    </td>
+                    <td
+                      className="px-2 py-1 text-left font-medium text-slate-700 border border-slate-300/80 whitespace-nowrap max-w-[160px] truncate"
+                      title={row.transportador}
+                    >
+                      {row.transportador}
+                    </td>
+                    <td className="px-2 py-1 text-center font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap">
+                      {row.idCargaPcp}
+                    </td>
+                    <td className="px-2 py-1 text-center font-mono text-slate-700 border border-slate-300/80 whitespace-nowrap">
+                      {row.cdPorta}
+                    </td>
+                    <td className="px-2 py-1 text-right font-mono font-bold text-slate-900 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                      {fmtInt(row.qntProduto)}
+                    </td>
+                    <td className="px-2 py-1 text-right font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                      {row.qntSeparado > 0 ? fmtInt(row.qntSeparado) : ''}
+                    </td>
+                    <td className="px-2 py-1 text-right font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                      {row.qntConferido > 0 ? fmtInt(row.qntConferido) : ''}
+                    </td>
+                    <td className="px-2 py-1 text-right font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                      {fmtInt(row.qntCancelado)}
+                    </td>
+                    <td className="px-2 py-1 text-right font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                      {row.pcsFaturada > 0 ? fmtInt(row.pcsFaturada) : ''}
+                    </td>
+                    <td className="px-2 py-1 text-right font-mono text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                      {fmtDec(row.qntM3, 1)}
+                    </td>
+                    <td className="px-2 py-1 text-right font-mono text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                      {fmtDec(row.cubagemS, 1)}
+                    </td>
+                    <td className="px-2 py-1 text-right font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                      {fmtInt(row.pcsAltoBaixo)}
+                    </td>
+                    <td className="px-2 py-1 text-center font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                      {Math.round(row.pctAltoBaixo)}%
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+
+              {/* RODAPÉ TOTAL GERAL */}
+              <tfoot className="sticky bottom-0 z-10">
+                <tr className="bg-[#1f3864] text-white font-black text-[11px]">
+                  <td
+                    className={`px-2 py-1.5 text-center border border-slate-400 tabular-nums ${getHeatmapClass(totals.pctPcs)}`}
+                  >
+                    {Math.round(totals.pctPcs)}%
+                  </td>
+                  <td
+                    className={`px-2 py-1.5 text-center border border-slate-400 tabular-nums ${getHeatmapClass(totals.pctValidada)}`}
+                  >
+                    {Math.round(totals.pctValidada)}%
+                  </td>
+                  <td
+                    className={`px-2 py-1.5 text-center border border-slate-400 tabular-nums ${getHeatmapClass(totals.pctFaturada)}`}
+                  >
+                    {Math.round(totals.pctFaturada)}%
+                  </td>
+                  <td colSpan={6} className="px-2.5 py-1.5 text-left uppercase tracking-wider border border-slate-500/60">
+                    Total Geral ({filteredRows.length} cargas)
+                  </td>
+                  <td className="px-2 py-1.5 text-right font-mono border border-slate-500/60 tabular-nums">
+                    {fmtInt(totals.qntProduto)}
+                  </td>
+                  <td className="px-2 py-1.5 text-right font-mono border border-slate-500/60 tabular-nums">
+                    {fmtInt(totals.qntSeparado)}
+                  </td>
+                  <td className="px-2 py-1.5 text-right font-mono border border-slate-500/60 tabular-nums">
+                    {fmtInt(totals.qntConferido)}
+                  </td>
+                  <td className="px-2 py-1.5 text-right font-mono text-yellow-300 border border-slate-500/60 tabular-nums">
+                    {fmtInt(totals.qntCancelado)}
+                  </td>
+                  <td className="px-2 py-1.5 text-right font-mono border border-slate-500/60 tabular-nums">
+                    {fmtInt(totals.pcsFaturada)}
+                  </td>
+                  <td className="px-2 py-1.5 text-right font-mono border border-slate-500/60 tabular-nums">
+                    {fmtDec(totals.qntM3, 1)}
+                  </td>
+                  <td className="px-2 py-1.5 text-right font-mono border border-slate-500/60 tabular-nums">
+                    {fmtDec(totals.cubagemS, 1)}
+                  </td>
+                  <td className="px-2 py-1.5 text-right font-mono border border-slate-500/60 tabular-nums">
+                    {fmtInt(totals.pcsAltoBaixo)}
+                  </td>
+                  <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
+                    {Math.round(totals.pctAltoBaixo)}%
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

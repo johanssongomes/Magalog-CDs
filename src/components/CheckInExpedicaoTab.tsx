@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { ClipboardCheck, Layers, Clock, ShieldAlert } from 'lucide-react'
 import { useAuth } from '../lib/authContext'
 import { CheckInExpedicaoBaseSubpage } from './CheckInExpedicaoBaseSubpage'
+import { CheckInExpedicaoDashboardSubpage } from './CheckInExpedicaoDashboardSubpage'
 
 type CheckInSubPageId = '1' | '2' | '3' | '4'
 
@@ -143,7 +144,9 @@ export const CheckInExpedicaoTab: React.FC = () => {
       </div>
 
       {/* CONTEÚDO DA SUBPÁGINA */}
-      {current.id === '4' ? (
+      {current.id === '1' ? (
+        <CheckInExpedicaoDashboardSubpage />
+      ) : current.id === '4' ? (
         <CheckInExpedicaoBaseSubpage />
       ) : (
         <div className="bg-white rounded-2xl border border-slate-200 p-8 sm:p-12 shadow-2xs flex flex-col items-center justify-center text-center space-y-5 min-h-[420px]">
