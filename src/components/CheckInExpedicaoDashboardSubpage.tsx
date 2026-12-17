@@ -40,8 +40,11 @@ import {
   type PcpCarga,
 } from '../lib/pcpCargaService'
 
+type CheckInOrigemStatus = 'AMBOS' | 'SO_CRONOGRAMA' | 'SEM_GRADE'
+
 interface CheckInGroupRow {
   key: string
+  origemStatus: CheckInOrigemStatus
   dataCheckin: string
   embarque: string
   destino: string
@@ -159,6 +162,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
   const [selectedDate, setSelectedDate] = useState<string>('ALL')
   const [selectedEmbarque, setSelectedEmbarque] = useState<string>('ALL')
   const [selectedTransportador, setSelectedTransportador] = useState<string>('ALL')
+  const [selectedOrigem, setSelectedOrigem] = useState<'ALL' | CheckInOrigemStatus>('ALL')
   const [searchTerm, setSearchTerm] = useState<string>('')
   const [sortCol, setSortCol] = useState<keyof CheckInGroupRow>('embarque')
   const [sortAsc, setSortAsc] = useState<boolean>(true)
@@ -388,13 +392,15 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
   }, [cargaList])
 
   // Agregação principal por carga (replicando exatamente as fórmulas do Excel Check-in 994)
+  // + Opção C: inclui cargas que estão só no Cronograma ("Aguard. WIS") e marca cargas do WIS sem Cronograma ("Sem Grade")
   const groupedRows = useMemo<CheckInGroupRow[]>(() => {
     const rawRows = dataset?.rows || []
-    if (rawRows.length === 0) return []
+    if (rawRows.length === 0 && cronogramaRows.length === 0) return []
 
     const accMap = new Map<
       string,
       {
+        origemStatus: CheckInOrigemStatus
         dataCheckin: string
         embarque: string
         destino: string
@@ -412,8 +418,12 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
       }
     >()
 
+    const seenCargaIds = new Set<string>()
+    const wisDates = new Set<string>()
+
     for (const r of rawRows) {
       const idCargaRaw = normalizeId(r.ID_CARGA_PCP || r.CD_CARGA)
+      if (idCargaRaw) seenCargaIds.add(idCargaRaw)
       const cdPortaRaw = String(r.CD_PORTA ?? '').trim()
       const crono = idCargaRaw ? cronoByCarga.get(idCargaRaw) : undefined
       const carga = idCargaRaw ? cargaById.get(idCargaRaw) : undefined
@@ -424,6 +434,10 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
         formatDateFromRaw(r.DT_CARREGAMENTO_PCP) ||
         formatDateFromRaw(r.DT_SEPARACAO) ||
         'Sem Cronograma'
+
+      if (dataCheckin && dataCheckin !== 'Sem Cronograma') {
+        wisDates.add(dataCheckin)
+      }
 
       const embarque =
         formatEmbarqueTime(crono?.faixaCarreg) ||
@@ -457,6 +471,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
       let g = accMap.get(groupKey)
       if (!g) {
         g = {
+          origemStatus: crono ? 'AMBOS' : 'SEM_GRADE',
           dataCheckin,
           embarque,
           destino,
@@ -539,6 +554,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
 
       result.push({
         key,
+        origemStatus: g.origemStatus,
         dataCheckin: g.dataCheckin,
         embarque: g.embarque,
         destino: g.destino,
@@ -560,8 +576,62 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
       })
     }
 
+    // Opção A (parte da Opção C): Cargas que JÁ estão no Cronograma (GRADE_V1), mas ainda NÃO entraram no WIS
+    const minRangeKey = dataset?.manifest?.date_start_br
+      ? dateSortKey(dataset.manifest.date_start_br)
+      : 0
+    const maxRangeKey = dataset?.manifest?.date_end_br
+      ? dateSortKey(dataset.manifest.date_end_br)
+      : 0
+    const addedCronoOnly = new Set<string>()
+
+    for (const crono of cronogramaRows) {
+      const id = normalizeId(crono.idCarga)
+      if (!id || seenCargaIds.has(id) || addedCronoOnly.has(id)) continue
+
+      const cDate = String(crono.data || '').trim()
+      if (!cDate) continue
+      const cKey = dateSortKey(cDate)
+      const inRange =
+        wisDates.has(cDate) ||
+        (minRangeKey > 0 && maxRangeKey > 0 && cKey >= minRangeKey && cKey <= maxRangeKey) ||
+        (selectedDate !== 'ALL' && cDate === selectedDate)
+      if (!inRange) continue
+
+      addedCronoOnly.add(id)
+      const carga = cargaById.get(id)
+      const qntProd = Number(crono.pecas || 0) || 0
+      const qntM3 = Number(crono.cubTotal || 0) || 0
+
+      result.push({
+        key: `CRONO_ONLY|${id}|${cDate}`,
+        origemStatus: 'SO_CRONOGRAMA',
+        dataCheckin: cDate,
+        embarque: formatEmbarqueTime(crono.faixaCarreg) || '-',
+        destino: (carga?.destino && carga.destino.trim()) || (crono.rota && crono.rota.trim()) || '-',
+        transportador:
+          (crono.transportador && crono.transportador.trim()) ||
+          (carga?.transportador && carga.transportador.trim()) ||
+          '-',
+        idCargaPcp: id,
+        cdPorta: '-',
+        qntProduto: qntProd,
+        qntSeparado: 0,
+        qntConferido: 0,
+        qntCancelado: 0,
+        pcsFaturada: 0,
+        qntM3,
+        cubagemS: 0,
+        pcsAltoBaixo: 0,
+        pctSeparado: 0,
+        pctValidada: 0,
+        pctFaturada: 0,
+        pctAltoBaixo: 100,
+      })
+    }
+
     return result
-  }, [dataset, cronoByCarga, cargaById])
+  }, [dataset, cronogramaRows, cronoByCarga, cargaById, selectedDate])
 
   // Opções de filtros dinâmicas
   const availableDates = useMemo(() => {
@@ -589,6 +659,24 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'))
   }, [groupedRows])
 
+  // Contagens por origem (WIS+Grade, Aguard. WIS, Sem Grade) respeitando data/embarque/transportador
+  const origemCounts = useMemo(() => {
+    let all = 0
+    let ambos = 0
+    let soCrono = 0
+    let semGrade = 0
+    for (const r of groupedRows) {
+      if (selectedDate !== 'ALL' && r.dataCheckin !== selectedDate) continue
+      if (selectedEmbarque !== 'ALL' && r.embarque !== selectedEmbarque) continue
+      if (selectedTransportador !== 'ALL' && r.transportador !== selectedTransportador) continue
+      all++
+      if (r.origemStatus === 'AMBOS') ambos++
+      else if (r.origemStatus === 'SO_CRONOGRAMA') soCrono++
+      else if (r.origemStatus === 'SEM_GRADE') semGrade++
+    }
+    return { all, ambos, soCrono, semGrade }
+  }, [groupedRows, selectedDate, selectedEmbarque, selectedTransportador])
+
   // Linhas filtradas e ordenadas
   const filteredRows = useMemo(() => {
     const q = searchTerm.trim().toLowerCase()
@@ -596,6 +684,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
       if (selectedDate !== 'ALL' && r.dataCheckin !== selectedDate) return false
       if (selectedEmbarque !== 'ALL' && r.embarque !== selectedEmbarque) return false
       if (selectedTransportador !== 'ALL' && r.transportador !== selectedTransportador) return false
+      if (selectedOrigem !== 'ALL' && r.origemStatus !== selectedOrigem) return false
       if (!q) return true
       return (
         r.destino.toLowerCase().includes(q) ||
@@ -625,7 +714,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
     })
 
     return list
-  }, [groupedRows, selectedDate, selectedEmbarque, selectedTransportador, searchTerm, sortCol, sortAsc])
+  }, [groupedRows, selectedDate, selectedEmbarque, selectedTransportador, selectedOrigem, searchTerm, sortCol, sortAsc])
 
   // Totais Gerais (para Cards KPI + Rodapé)
   const totals = useMemo(() => {
@@ -690,6 +779,12 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
   const handleExportExcel = () => {
     if (filteredRows.length === 0) return
     const rowsExport = filteredRows.map(r => ({
+      'Status Grade':
+        r.origemStatus === 'SO_CRONOGRAMA'
+          ? 'Aguardando WIS'
+          : r.origemStatus === 'SEM_GRADE'
+            ? 'Sem Grade'
+            : 'WIS + Grade',
       'Qnt Separado %': `${Math.round(r.pctSeparado)}%`,
       'Qnt Validada %': `${Math.round(r.pctValidada)}%`,
       'Qnt PÇS FAT %': `${Math.round(r.pctFaturada)}%`,
@@ -988,22 +1083,65 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
               </button>
             </div>
 
-            {/* Segmentação Escala - Embarque (igual Slicer do Excel) */}
-            <div className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
-              <div className="flex items-center justify-between mb-1">
+            {/* Segmentação Escala - Embarque + Filtros de Situação Grade/WIS */}
+            <div className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-[10px] font-bold text-slate-500 flex items-center gap-1 uppercase tracking-wider">
                   <Clock size={11} />
                   Escala - Embarque
                 </span>
-                {selectedEmbarque !== 'ALL' && (
+                <div className="flex items-center gap-1 flex-wrap">
                   <button
                     type="button"
-                    onClick={() => setSelectedEmbarque('ALL')}
-                    className="text-[10px] font-bold text-blue-600 hover:underline cursor-pointer"
+                    onClick={() => setSelectedOrigem('ALL')}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
+                      selectedOrigem === 'ALL'
+                        ? 'bg-slate-800 text-white'
+                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
                   >
-                    Limpar
+                    Todos ({origemCounts.all})
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedOrigem(prev => (prev === 'AMBOS' ? 'ALL' : 'AMBOS'))}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
+                      selectedOrigem === 'AMBOS'
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                    }`}
+                  >
+                    WIS + Grade ({origemCounts.ambos})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedOrigem(prev => (prev === 'SO_CRONOGRAMA' ? 'ALL' : 'SO_CRONOGRAMA'))
+                    }
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
+                      selectedOrigem === 'SO_CRONOGRAMA'
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-indigo-50 border border-indigo-200 text-indigo-800 hover:bg-indigo-100'
+                    }`}
+                    title="Cargas lançadas no Cronograma (GRADE_V1) que ainda não entraram no WIS"
+                  >
+                    Aguard. WIS ({origemCounts.soCrono})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedOrigem(prev => (prev === 'SEM_GRADE' ? 'ALL' : 'SEM_GRADE'))
+                    }
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
+                      selectedOrigem === 'SEM_GRADE'
+                        ? 'bg-amber-600 text-white'
+                        : 'bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100'
+                    }`}
+                    title="Cargas que já estão no WIS mas ainda não foram lançadas no Cronograma (GRADE_V1)"
+                  >
+                    Sem Grade ({origemCounts.semGrade})
+                  </button>
+                </div>
               </div>
               <div className="flex items-center gap-1 flex-wrap">
                 <button
@@ -1254,10 +1392,17 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
               </thead>
 
               <tbody>
-                {filteredRows.map(row => (
+                {filteredRows.map(row => {
+                  const rowBg =
+                    row.origemStatus === 'SO_CRONOGRAMA'
+                      ? 'bg-indigo-50/75 hover:bg-indigo-100/80'
+                      : row.origemStatus === 'SEM_GRADE'
+                        ? 'bg-amber-50/75 hover:bg-amber-100/80'
+                        : 'odd:bg-[#edf2f8] even:bg-white hover:bg-blue-100/70'
+                  return (
                   <tr
                     key={row.key}
-                    className="odd:bg-[#edf2f8] even:bg-white hover:bg-blue-100/70 transition-colors"
+                    className={`${rowBg} transition-colors`}
                   >
                     {/* 3 colunas Status com mapa de calor */}
                     <td
@@ -1296,7 +1441,25 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                       {row.transportador}
                     </td>
                     <td className="px-2 py-1 text-center font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap">
-                      {row.idCargaPcp}
+                      <div className="inline-flex items-center gap-1.5">
+                        <span>{row.idCargaPcp}</span>
+                        {row.origemStatus === 'SO_CRONOGRAMA' && (
+                          <span
+                            className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-sans font-bold uppercase tracking-tight"
+                            title="Lançado na Grade/Cronograma, aguardando entrada no WIS50"
+                          >
+                            Aguard. WIS
+                          </span>
+                        )}
+                        {row.origemStatus === 'SEM_GRADE' && (
+                          <span
+                            className="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[9px] font-sans font-bold uppercase tracking-tight"
+                            title="Presente no WIS50, ainda não lançado na Grade/Cronograma"
+                          >
+                            Sem Grade
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-2 py-1 text-center font-mono text-slate-700 border border-slate-300/80 whitespace-nowrap">
                       {row.cdPorta}
@@ -1329,7 +1492,8 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                       {Math.round(row.pctAltoBaixo)}%
                     </td>
                   </tr>
-                ))}
+                  )
+                })}
               </tbody>
 
               {/* RODAPÉ TOTAL GERAL */}
