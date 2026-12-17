@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import * as XLSX from 'xlsx'
 import {
   RefreshCw,
@@ -12,11 +12,24 @@ import {
   ArrowUpDown,
   Truck,
   CalendarDays,
+  Calendar,
   Clock,
+  Settings2,
+  Save,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react'
 import {
   fetchCheckInExpedicaoDataset,
+  triggerCheckInExpedicaoSync,
+  getCheckInExpedicaoSyncStatus,
+  getDefaultDateRange,
+  getCheckInAutoSyncConfig,
+  saveCheckInAutoSyncConfig,
+  DEFAULT_CHECKIN_AUTOSYNC_CONFIG,
   type CheckInExpedicaoDataset,
+  type CheckInExpedicaoSyncStatus,
+  type CheckInAutoSyncConfig,
 } from '../lib/checkInExpedicaoService'
 import {
   fetchGradeCronograma,
@@ -99,13 +112,48 @@ function fmtDec(n: number, dec = 1): string {
   return n.toLocaleString('pt-BR', { minimumFractionDigits: dec, maximumFractionDigits: dec })
 }
 
+function formatUpdatedAtBR(iso?: string): string {
+  if (!iso) return ''
+  try {
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return iso
+    return d.toLocaleString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+  } catch {
+    return iso
+  }
+}
+
 export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
+  const defaultRange = useMemo(() => getDefaultDateRange(), [])
+  const [dateStart, setDateStart] = useState<string>(defaultRange.start)
+  const [dateEnd, setDateEnd] = useState<string>(defaultRange.end)
+
   const [dataset, setDataset] = useState<CheckInExpedicaoDataset | null>(null)
   const [cronogramaRows, setCronogramaRows] = useState<GradeCronogramaRow[]>([])
   const [cargaList, setCargaList] = useState<PcpCarga[]>([])
   const [loading, setLoading] = useState<boolean>(true)
   const [refreshing, setRefreshing] = useState<boolean>(false)
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false)
+
+  // Sync WIS ao vivo + Auto-Sync configurável
+  const [syncingWis, setSyncingWis] = useState<boolean>(false)
+  const [wisStatus, setWisStatus] = useState<CheckInExpedicaoSyncStatus | null>(null)
+  const [wisError, setWisError] = useState<string | null>(null)
+  const pollTimerRef = useRef<number | null>(null)
+  const lastManifestRef = useRef<string>('')
+
+  const [autoCfg, setAutoCfg] = useState<CheckInAutoSyncConfig>(DEFAULT_CHECKIN_AUTOSYNC_CONFIG)
+  const [draftAutoCfg, setDraftAutoCfg] = useState<CheckInAutoSyncConfig>(DEFAULT_CHECKIN_AUTOSYNC_CONFIG)
+  const [showAutoModal, setShowAutoModal] = useState<boolean>(false)
+  const [savingAutoCfg, setSavingAutoCfg] = useState<boolean>(false)
+  const [autoSaveMsg, setAutoSaveMsg] = useState<string | null>(null)
+  const autoPopoverRef = useRef<HTMLDivElement>(null)
 
   // Filtros
   const [selectedDate, setSelectedDate] = useState<string>('ALL')
@@ -156,6 +204,9 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
       ])
 
       setDataset(baseData)
+      if (baseData?.manifest?.updated_at) {
+        lastManifestRef.current = baseData.manifest.updated_at
+      }
       setCronogramaRows(cronoData)
       setCargaList(cargaData)
     } finally {
@@ -166,7 +217,136 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
 
   useEffect(() => {
     loadAllSources(false)
+    getCheckInAutoSyncConfig().then(cfg => {
+      setAutoCfg(cfg)
+      setDraftAutoCfg(cfg)
+      if (cfg.dateMode === 'custom' && cfg.dateStart && cfg.dateEnd) {
+        setDateStart(cfg.dateStart)
+        setDateEnd(cfg.dateEnd)
+      }
+    })
+    return () => {
+      if (pollTimerRef.current) window.clearInterval(pollTimerRef.current)
+    }
   }, [loadAllSources])
+
+  // Fechar popover de Auto-Sync ao clicar fora
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (autoPopoverRef.current && !autoPopoverRef.current.contains(e.target as Node)) {
+        setShowAutoModal(false)
+      }
+    }
+    document.addEventListener('mousedown', onOutside)
+    return () => document.removeEventListener('mousedown', onOutside)
+  }, [])
+
+  // Quando Auto-Sync está ligado, verifica novos snapshots do R2 a cada 20s (custo zero)
+  useEffect(() => {
+    if (!autoCfg.enabled) return
+    const timer = window.setInterval(async () => {
+      if (syncingWis) return
+      try {
+        const latest = await fetchCheckInExpedicaoDataset(false)
+        if (latest?.manifest?.updated_at && latest.manifest.updated_at !== lastManifestRef.current) {
+          lastManifestRef.current = latest.manifest.updated_at
+          setDataset(latest)
+        }
+      } catch {}
+    }, 20000)
+    return () => window.clearInterval(timer)
+  }, [autoCfg.enabled, syncingWis])
+
+  const handleSyncWis = async () => {
+    if (!dateStart || !dateEnd) {
+      setWisError('Selecione a Data Início e a Data Fim.')
+      return
+    }
+    if (dateStart > dateEnd) {
+      setWisError('A Data Início não pode ser maior que a Data Fim.')
+      return
+    }
+
+    setWisError(null)
+    setSyncingWis(true)
+    setWisStatus({
+      status: 'requested',
+      message: `Enviando solicitação ao WIS50 (${dateStart} até ${dateEnd})...`,
+      progress: 5,
+    })
+
+    try {
+      const reqStartMs = Date.now()
+      await triggerCheckInExpedicaoSync(dateStart, dateEnd)
+
+      if (pollTimerRef.current) window.clearInterval(pollTimerRef.current)
+      pollTimerRef.current = window.setInterval(async () => {
+        try {
+          const st = await getCheckInExpedicaoSyncStatus()
+          if (!st) return
+          setWisStatus(st)
+
+          const stTime = st.updated_at ? new Date(st.updated_at).getTime() : 0
+          const isFresh = stTime >= reqStartMs - 5000
+
+          if (isFresh && st.status === 'success') {
+            if (pollTimerRef.current) {
+              window.clearInterval(pollTimerRef.current)
+              pollTimerRef.current = null
+            }
+            setSyncingWis(false)
+            await loadAllSources(true)
+          } else if (isFresh && st.status === 'error') {
+            if (pollTimerRef.current) {
+              window.clearInterval(pollTimerRef.current)
+              pollTimerRef.current = null
+            }
+            setSyncingWis(false)
+            setWisError(st.message || 'Erro na sincronização WIS50.')
+          } else if (Date.now() - reqStartMs > 240000) {
+            if (pollTimerRef.current) {
+              window.clearInterval(pollTimerRef.current)
+              pollTimerRef.current = null
+            }
+            setSyncingWis(false)
+            setWisError('Tempo limite aguardando o sentinela. Verifique se sincronizador_servidor.py está rodando.')
+          }
+        } catch {}
+      }, 2500)
+    } catch (err: any) {
+      setSyncingWis(false)
+      setWisError(err?.message || 'Erro ao solicitar atualização do WIS.')
+    }
+  }
+
+  const handleSaveAutoConfig = async () => {
+    setSavingAutoCfg(true)
+    setAutoSaveMsg(null)
+    try {
+      const toSave: CheckInAutoSyncConfig = {
+        ...draftAutoCfg,
+        intervalMinutes: Math.max(1, Math.min(120, Math.round(Number(draftAutoCfg.intervalMinutes) || 2))),
+        dateStart: draftAutoCfg.dateMode === 'custom' ? dateStart : undefined,
+        dateEnd: draftAutoCfg.dateMode === 'custom' ? dateEnd : undefined,
+      }
+      const saved = await saveCheckInAutoSyncConfig(toSave)
+      setAutoCfg(saved)
+      setDraftAutoCfg(saved)
+      setAutoSaveMsg(
+        saved.enabled
+          ? `Salvo! Atualização automática a cada ${saved.intervalMinutes} min.`
+          : 'Salvo! Atualização automática desativada.'
+      )
+      setTimeout(() => {
+        setAutoSaveMsg(null)
+        setShowAutoModal(false)
+      }, 1500)
+    } catch (err: any) {
+      setAutoSaveMsg(`Erro ao salvar: ${err?.message || 'falha'}`)
+    } finally {
+      setSavingAutoCfg(false)
+    }
+  }
 
   // Índices de cruzamento por ID_CARGA_PCP
   const cronoByCarga = useMemo(() => {
@@ -542,9 +722,9 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
   return (
     <div className={wrapperClass}>
       {/* BANNER SUPERIOR CHECK-IN 994 (ESPELHO DO EXCEL MAGALOG) */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-visible">
         {/* Faixa Arco-íris Magalu/Magalog */}
-        <div className="h-1.5 bg-gradient-to-r from-amber-400 via-rose-500 via-50% to-sky-500" />
+        <div className="h-1.5 rounded-t-2xl bg-gradient-to-r from-amber-400 via-rose-500 via-50% to-sky-500" />
 
         <div className="p-3 grid grid-cols-1 xl:grid-cols-12 gap-3 items-stretch">
           {/* BLOCO KPI ESQUERDO (2x3 igual Excel) */}
@@ -588,28 +768,174 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
             </div>
           </div>
 
-          {/* BLOCO CENTRAL: TÍTULO CHECK-IN 994 + ESCALA EMBARQUE */}
+          {/* BLOCO CENTRAL: TÍTULO CHECK-IN 994 + TIMESTAMP + WIS + ESCALA EMBARQUE */}
           <div className="xl:col-span-6 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-2xl sm:text-3xl font-black italic tracking-tight text-[#1e4e79]">
                   Check-in 994
                 </h1>
                 <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-bold text-slate-600">
                   {filteredRows.length} carga(s)
                 </span>
+                {dataset?.manifest?.updated_at && (
+                  <span
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-[11px] font-bold text-[#1e4e79]"
+                    title={
+                      dataset.manifest.date_start_br && dataset.manifest.date_end_br
+                        ? `Período WIS: ${dataset.manifest.date_start_br} até ${dataset.manifest.date_end_br}`
+                        : 'Data e hora da última atualização do WIS'
+                    }
+                  >
+                    <Clock size={11} className="text-sky-600 shrink-0" />
+                    Atualizado: {formatUpdatedAtBR(dataset.manifest.updated_at)}
+                  </span>
+                )}
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {/* Botão + Popover Auto-Sync configurável */}
+                <div className="relative" ref={autoPopoverRef}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftAutoCfg(autoCfg)
+                      setAutoSaveMsg(null)
+                      setShowAutoModal(v => !v)
+                    }}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 border transition-all cursor-pointer ${
+                      autoCfg.enabled
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                    title="Configurar atualização automática do WIS"
+                  >
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        autoCfg.enabled ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'
+                      }`}
+                    />
+                    <Settings2 size={12} />
+                    {autoCfg.enabled ? `Auto: ${autoCfg.intervalMinutes} min` : 'Auto: OFF'}
+                  </button>
+
+                  {showAutoModal && (
+                    <div className="absolute right-0 mt-1.5 w-72 bg-white border border-slate-200 rounded-xl shadow-2xl p-3.5 z-50 space-y-3 text-left">
+                      <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                        <span className="text-xs font-black text-slate-800">
+                          Auto-Atualização WIS50
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowAutoModal(false)}
+                          className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+
+                      <label className="flex items-center justify-between gap-2 cursor-pointer">
+                        <span className="text-xs font-bold text-slate-700">
+                          Ativar disparo automático
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={draftAutoCfg.enabled}
+                          onChange={e =>
+                            setDraftAutoCfg(prev => ({ ...prev, enabled: e.target.checked }))
+                          }
+                          className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"
+                        />
+                      </label>
+
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold text-slate-600">
+                          Intervalo (minutos)
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min={1}
+                            max={120}
+                            value={draftAutoCfg.intervalMinutes}
+                            onChange={e =>
+                              setDraftAutoCfg(prev => ({
+                                ...prev,
+                                intervalMinutes: Math.max(1, Math.min(120, Number(e.target.value) || 1)),
+                              }))
+                            }
+                            className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-black text-slate-800 outline-none focus:border-blue-500"
+                          />
+                          <div className="flex items-center gap-1">
+                            {[2, 5, 10, 15].map(m => (
+                              <button
+                                key={m}
+                                type="button"
+                                onClick={() =>
+                                  setDraftAutoCfg(prev => ({ ...prev, intervalMinutes: m }))
+                                }
+                                className={`px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer ${
+                                  draftAutoCfg.intervalMinutes === m
+                                    ? 'bg-[#1e4e79] text-white'
+                                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                }`}
+                              >
+                                {m}m
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold text-slate-600">
+                          Período consultado automaticamente
+                        </label>
+                        <select
+                          value={draftAutoCfg.dateMode}
+                          onChange={e =>
+                            setDraftAutoCfg(prev => ({
+                              ...prev,
+                              dateMode: e.target.value === 'custom' ? 'custom' : 'today_plus_1',
+                            }))
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 bg-white outline-none"
+                        >
+                          <option value="today_plus_1">Sempre Hoje até Hoje+1 (Recomendado)</option>
+                          <option value="custom">
+                            Faixa selecionada ({dateStart} até {dateEnd})
+                          </option>
+                        </select>
+                      </div>
+
+                      {autoSaveMsg && (
+                        <div className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                          {autoSaveMsg}
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={handleSaveAutoConfig}
+                        disabled={savingAutoCfg}
+                        className="w-full py-1.5 rounded-lg bg-[#1e4e79] hover:bg-[#163a5c] disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        {savingAutoCfg ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+                        Gravar configuração
+                      </button>
+                    </div>
+                  )}
+                </div>
+
                 <button
                   type="button"
                   onClick={() => loadAllSources(true)}
                   disabled={refreshing}
                   className="px-2.5 py-1.5 rounded-lg bg-[#1e4e79] hover:bg-[#163a5c] disabled:opacity-60 text-white text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer"
-                  title="Atualizar base, Cronograma e Controle de Carga"
+                  title="Recarregar base, Cronograma e Controle de Carga"
                 >
                   <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
-                  Atualizar
+                  Recarregar
                 </button>
                 <button
                   type="button"
@@ -629,6 +955,37 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                   {isFullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
                 </button>
               </div>
+            </div>
+
+            {/* Faixa de Datas + Botão Atualizar do WIS (igual Subpágina 4) */}
+            <div className="flex items-center justify-between gap-2 flex-wrap bg-slate-50/90 border border-slate-200 rounded-xl px-2.5 py-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <Calendar size={12} className="text-slate-400 shrink-0" />
+                <span className="text-[11px] font-bold text-slate-500">De:</span>
+                <input
+                  type="date"
+                  value={dateStart}
+                  onChange={e => setDateStart(e.target.value)}
+                  className="bg-white border border-slate-200 rounded-lg px-2 py-0.5 text-[11px] font-bold text-slate-800 outline-none cursor-pointer"
+                />
+                <span className="text-[11px] font-bold text-slate-400">até</span>
+                <input
+                  type="date"
+                  value={dateEnd}
+                  onChange={e => setDateEnd(e.target.value)}
+                  className="bg-white border border-slate-200 rounded-lg px-2 py-0.5 text-[11px] font-bold text-slate-800 outline-none cursor-pointer"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={handleSyncWis}
+                disabled={syncingWis}
+                className="px-3 py-1 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 disabled:opacity-60 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer"
+              >
+                {syncingWis ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+                {syncingWis ? 'Atualizando WIS...' : 'Atualizar do WIS'}
+              </button>
             </div>
 
             {/* Segmentação Escala - Embarque (igual Slicer do Excel) */}
@@ -734,6 +1091,59 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* BARRA DE PROGRESSO / STATUS DO SYNC WIS50 */}
+      {syncingWis && wisStatus && (
+        <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-2 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2 text-xs font-semibold text-blue-800">
+            <Loader2 size={14} className="animate-spin text-blue-600 shrink-0" />
+            <span>{wisStatus.message}</span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="w-28 h-2 bg-blue-100 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-blue-600 transition-all duration-300"
+                style={{ width: `${Math.min(100, Math.max(5, wisStatus.progress || 10))}%` }}
+              />
+            </div>
+            <span className="text-[11px] font-black text-blue-700 w-9 text-right">
+              {wisStatus.progress || 0}%
+            </span>
+          </div>
+        </div>
+      )}
+
+      {!syncingWis && wisStatus?.status === 'success' && (
+        <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-2 flex items-center justify-between text-xs font-semibold text-emerald-800">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />
+            <span>{wisStatus.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setWisStatus(null)}
+            className="text-emerald-600 hover:text-emerald-800 cursor-pointer"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {wisError && (
+        <div className="bg-rose-50 border border-rose-200 rounded-xl px-4 py-2 flex items-center justify-between text-xs font-semibold text-rose-800">
+          <div className="flex items-center gap-2">
+            <AlertCircle size={14} className="text-rose-600 shrink-0" />
+            <span>{wisError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setWisError(null)}
+            className="text-rose-600 hover:text-rose-800 cursor-pointer"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       {/* TABELA PRINCIPAL CHECK-IN 994 */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">

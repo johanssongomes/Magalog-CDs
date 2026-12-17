@@ -14,6 +14,22 @@ const STORAGE_BUCKET = 'pcp-checkin-expedicao'
 const IDB_CACHE_KEY = 'pcp_checkin_expedicao_v1'
 const CMD_KEY = 'checkin_expedicao_sync_command'
 const STATUS_KEY = 'checkin_expedicao_sync_status'
+const AUTOSYNC_CONFIG_KEY = 'checkin_expedicao_autosync_config'
+
+export interface CheckInAutoSyncConfig {
+  enabled: boolean
+  intervalMinutes: number
+  dateMode: 'today_plus_1' | 'custom'
+  dateStart?: string
+  dateEnd?: string
+  updated_at?: string
+}
+
+export const DEFAULT_CHECKIN_AUTOSYNC_CONFIG: CheckInAutoSyncConfig = {
+  enabled: false,
+  intervalMinutes: 2,
+  dateMode: 'today_plus_1',
+}
 
 export interface CheckInExpedicaoColumn {
   key: string
@@ -222,4 +238,54 @@ export async function getCheckInExpedicaoSyncStatus(): Promise<CheckInExpedicaoS
     return tCmd >= tSt ? cmdParsed : statusParsed
   }
   return statusParsed || cmdParsed
+}
+
+export async function getCheckInAutoSyncConfig(): Promise<CheckInAutoSyncConfig> {
+  try {
+    const { data, error } = await supabase
+      .from('performance_metrics')
+      .select('value')
+      .eq('cell_key', AUTOSYNC_CONFIG_KEY)
+      .maybeSingle()
+    if (!error && data?.value) {
+      const parsed = typeof data.value === 'string' ? JSON.parse(data.value) : data.value
+      if (parsed && typeof parsed === 'object') {
+        return {
+          enabled: Boolean(parsed.enabled),
+          intervalMinutes: Math.max(1, Math.min(120, Number(parsed.intervalMinutes) || 2)),
+          dateMode: parsed.dateMode === 'custom' ? 'custom' : 'today_plus_1',
+          dateStart: parsed.dateStart || undefined,
+          dateEnd: parsed.dateEnd || undefined,
+          updated_at: parsed.updated_at,
+        }
+      }
+    }
+  } catch {}
+  return { ...DEFAULT_CHECKIN_AUTOSYNC_CONFIG }
+}
+
+export async function saveCheckInAutoSyncConfig(
+  cfg: CheckInAutoSyncConfig
+): Promise<CheckInAutoSyncConfig> {
+  const nowIso = new Date().toISOString()
+  const normalized: CheckInAutoSyncConfig = {
+    enabled: Boolean(cfg.enabled),
+    intervalMinutes: Math.max(1, Math.min(120, Math.round(Number(cfg.intervalMinutes) || 2))),
+    dateMode: cfg.dateMode === 'custom' ? 'custom' : 'today_plus_1',
+    dateStart: cfg.dateStart || undefined,
+    dateEnd: cfg.dateEnd || undefined,
+    updated_at: nowIso,
+  }
+  const { error } = await supabase
+    .from('performance_metrics')
+    .upsert(
+      {
+        cell_key: AUTOSYNC_CONFIG_KEY,
+        value: JSON.stringify(normalized),
+        updated_at: nowIso,
+      },
+      { onConflict: 'cell_key' }
+    )
+  if (error) throw new Error(error.message)
+  return normalized
 }

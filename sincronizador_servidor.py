@@ -1718,6 +1718,22 @@ def get_supabase_checkin_expedicao_command():
     return None
 
 
+def get_supabase_checkin_autosync_config():
+    try:
+        url = f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.checkin_expedicao_autosync_config&select=value"
+        res = SUPA_HTTP.get(url, headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"}, verify=False, timeout=8)
+        if res.status_code == 200:
+            data = res.json()
+            if data and "value" in data[0]:
+                val = data[0]["value"]
+                parsed = json.loads(val) if isinstance(val, str) else val
+                if isinstance(parsed, dict):
+                    return parsed
+    except Exception:
+        pass
+    return None
+
+
 def update_checkin_expedicao_status(status, message, progress=0, total=0, elapsed_seconds=0, date_start="", date_end=""):
     try:
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -2412,6 +2428,9 @@ def sentinel_loop():
     last_supply_time = ""
     last_estoque_time = ""
     last_checkin_time = ""
+    last_checkin_cfg_check = 0.0
+    last_checkin_auto_run = 0.0
+    cached_checkin_auto_cfg = None
     last_gchat_time = ""
     last_api_pcp_time = ""
     last_api_pcp_query_id = ""
@@ -2475,10 +2494,34 @@ def sentinel_loop():
                     if not active_syncs["checkin_expedicao"]:
                         ds = checkin_cmd.get("date_start")
                         de = checkin_cmd.get("date_end")
+                        last_checkin_auto_run = time.time()
                         print(f"\n[CHECKIN] Sinal detectado do site às {c_req_time} ({ds} -> {de}). Iniciando sync WIS em paralelo...")
                         threading.Thread(target=_run_checkin_expedicao_thread, args=(ds, de), daemon=True).start()
                     else:
                         print(f"\n[CHECKIN] Sincronização do Check in Expedição já em andamento. Aguardando...")
+
+            # --- Agendador Automático Check in Expedição (intervalo configurável salvo no Supabase) ---
+            now_ci = time.time()
+            if now_ci - last_checkin_cfg_check >= 15.0:
+                last_checkin_cfg_check = now_ci
+                cfg_ci = get_supabase_checkin_autosync_config()
+                if cfg_ci is not None:
+                    cached_checkin_auto_cfg = cfg_ci
+            if cached_checkin_auto_cfg and cached_checkin_auto_cfg.get("enabled") and not active_syncs["checkin_expedicao"]:
+                interval_sec = max(60.0, float(cached_checkin_auto_cfg.get("intervalMinutes") or 2) * 60.0)
+                if (now_ci - last_checkin_auto_run) >= interval_sec:
+                    last_checkin_auto_run = now_ci
+                    if cached_checkin_auto_cfg.get("dateMode") == "custom":
+                        ds_auto = cached_checkin_auto_cfg.get("dateStart")
+                        de_auto = cached_checkin_auto_cfg.get("dateEnd")
+                    else:
+                        today_d = datetime.date.today()
+                        ds_auto = today_d.strftime("%Y-%m-%d")
+                        de_auto = (today_d + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+                    print(
+                        f"\n[CHECKIN AUTO] Disparo automático (a cada {int(interval_sec // 60)} min | {ds_auto} -> {de_auto})..."
+                    )
+                    threading.Thread(target=_run_checkin_expedicao_thread, args=(ds_auto, de_auto), daemon=True).start()
 
             # --- Canal API PCP (Sincronização 90d via Site) ---
             api_pcp_cmd = get_supabase_api_pcp_command()
