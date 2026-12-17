@@ -220,7 +220,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
         destino: string
         transportador: string
         idCargaPcp: string
-        cdPorta: string
+        cdPortas: Set<string>
         qntProduto: number
         qntSeparado: number
         qntConferido: number
@@ -234,7 +234,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
 
     for (const r of rawRows) {
       const idCargaRaw = normalizeId(r.ID_CARGA_PCP || r.CD_CARGA)
-      const cdPorta = String(r.CD_PORTA ?? '').trim() || '-'
+      const cdPortaRaw = String(r.CD_PORTA ?? '').trim()
       const crono = idCargaRaw ? cronoByCarga.get(idCargaRaw) : undefined
       const carga = idCargaRaw ? cargaById.get(idCargaRaw) : undefined
 
@@ -271,7 +271,9 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
         (carga?.transportador && carga.transportador.trim()) ||
         '-'
 
-      const groupKey = `${dataCheckin}|${embarque}|${idCargaRaw || 'SEM_ID'}|${cdPorta}`
+      const groupKey = idCargaRaw
+        ? `CARGA|${idCargaRaw}`
+        : `${dataCheckin}|${embarque}|${destino}|SEM_ID`
       let g = accMap.get(groupKey)
       if (!g) {
         g = {
@@ -280,7 +282,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
           destino,
           transportador,
           idCargaPcp: idCargaRaw || '-',
-          cdPorta,
+          cdPortas: new Set<string>(),
           qntProduto: 0,
           qntSeparado: 0,
           qntConferido: 0,
@@ -291,6 +293,9 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
           pcsAltoBaixo: 0,
         }
         accMap.set(groupKey, g)
+      }
+      if (cdPortaRaw) {
+        g.cdPortas.add(cdPortaRaw)
       }
 
       const qtProd = Number(r.QT_PRODUTO || 0) || 0
@@ -345,9 +350,29 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
       const pctAltoBaixo =
         g.qntProduto > 0 ? Math.max(0, ((g.qntProduto - g.pcsAltoBaixo) / g.qntProduto) * 100) : 100
 
+      const cdPorta =
+        g.cdPortas.size > 0
+          ? Array.from(g.cdPortas)
+              .sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true }))
+              .join(',')
+          : '-'
+
       result.push({
         key,
-        ...g,
+        dataCheckin: g.dataCheckin,
+        embarque: g.embarque,
+        destino: g.destino,
+        transportador: g.transportador,
+        idCargaPcp: g.idCargaPcp,
+        cdPorta,
+        qntProduto: g.qntProduto,
+        qntSeparado: g.qntSeparado,
+        qntConferido: g.qntConferido,
+        qntCancelado: g.qntCancelado,
+        pcsFaturada: g.pcsFaturada,
+        qntM3: g.qntM3,
+        cubagemS: g.cubagemS,
+        pcsAltoBaixo: g.pcsAltoBaixo,
         pctSeparado,
         pctValidada,
         pctFaturada,
