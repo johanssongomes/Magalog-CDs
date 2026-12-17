@@ -730,39 +730,39 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
           {/* BLOCO KPI ESQUERDO (2x3 igual Excel) */}
           <div className="xl:col-span-3 grid grid-cols-3 border border-slate-400 rounded-xl overflow-hidden text-center shadow-2xs">
             {/* Linha 1: Peças */}
-            <div className="bg-slate-200/80 border-b border-r border-slate-400 px-2 py-1.5 flex flex-col justify-center">
-              <span className="text-[10px] font-bold italic text-slate-600 leading-none">Pçs</span>
-              <span className="text-base font-black text-slate-900 leading-tight mt-0.5">
+            <div className="bg-slate-200/80 border-b border-r border-slate-400 px-2 py-2 flex flex-col justify-center">
+              <span className="text-xs font-bold italic text-slate-600 leading-none">Pçs</span>
+              <span className="text-2xl font-black text-slate-900 leading-tight mt-0.5 tabular-nums">
                 {fmtInt(totals.qntProduto)}
               </span>
             </div>
-            <div className="bg-[#c00000] border-b border-r border-slate-400 px-2 py-1.5 flex flex-col justify-center text-white">
-              <span className="text-[10px] font-bold italic text-rose-100 leading-none">Pçs Pendentes</span>
-              <span className="text-base font-black leading-tight mt-0.5">
+            <div className="bg-[#c00000] border-b border-r border-slate-400 px-2 py-2 flex flex-col justify-center text-white">
+              <span className="text-xs font-bold italic text-rose-100 leading-none">Pçs Pendentes</span>
+              <span className="text-2xl font-black leading-tight mt-0.5 tabular-nums">
                 {fmtInt(totals.pcsPendentes)}
               </span>
             </div>
-            <div className="bg-slate-200/80 border-b border-slate-400 px-2 py-1.5 flex items-center justify-center">
-              <span className="text-base font-black text-slate-900">
+            <div className="bg-slate-200/80 border-b border-slate-400 px-2 py-2 flex items-center justify-center">
+              <span className="text-2xl font-black text-slate-900 tabular-nums">
                 {fmtDec(totals.pctPcs, 1)}%
               </span>
             </div>
 
             {/* Linha 2: m³ */}
-            <div className="bg-slate-200/80 border-r border-slate-400 px-2 py-1.5 flex flex-col justify-center">
-              <span className="text-[10px] font-bold italic text-slate-600 leading-none">m³</span>
-              <span className="text-base font-black text-slate-900 leading-tight mt-0.5">
+            <div className="bg-slate-200/80 border-r border-slate-400 px-2 py-2 flex flex-col justify-center">
+              <span className="text-xs font-bold italic text-slate-600 leading-none">m³</span>
+              <span className="text-2xl font-black text-slate-900 leading-tight mt-0.5 tabular-nums">
                 {fmtInt(totals.qntM3)}
               </span>
             </div>
-            <div className="bg-[#c00000] border-r border-slate-400 px-2 py-1.5 flex flex-col justify-center text-white">
-              <span className="text-[10px] font-bold italic text-rose-100 leading-none">M³ Pendentes</span>
-              <span className="text-base font-black leading-tight mt-0.5">
+            <div className="bg-[#c00000] border-r border-slate-400 px-2 py-2 flex flex-col justify-center text-white">
+              <span className="text-xs font-bold italic text-rose-100 leading-none">M³ Pendentes</span>
+              <span className="text-2xl font-black leading-tight mt-0.5 tabular-nums">
                 {fmtDec(totals.m3Pendentes, 2)}
               </span>
             </div>
-            <div className="bg-slate-200/80 px-2 py-1.5 flex items-center justify-center">
-              <span className="text-base font-black text-slate-900">
+            <div className="bg-slate-200/80 px-2 py-2 flex items-center justify-center">
+              <span className="text-2xl font-black text-slate-900 tabular-nums">
                 {fmtDec(totals.pctM3, 1)}%
               </span>
             </div>
@@ -1214,14 +1214,14 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                       { key: 'transportador', label: 'Transportador', align: 'left' },
                       { key: 'idCargaPcp', label: 'ID_CARGA_PCP', align: 'center' },
                       { key: 'cdPorta', label: 'CD_PORTA', align: 'center' },
-                      { key: 'qntProduto', label: 'QNT Produto', align: 'right' },
-                      { key: 'qntSeparado', label: 'QNT Separado', align: 'right' },
-                      { key: 'qntConferido', label: 'QNT Conferido', align: 'right' },
-                      { key: 'qntCancelado', label: 'QNT Cancelado', align: 'right', accent: 'text-yellow-300' },
-                      { key: 'pcsFaturada', label: 'PÇS Faturada', align: 'right' },
-                      { key: 'qntM3', label: 'QNT M³', align: 'right' },
-                      { key: 'cubagemS', label: 'Cubagem S', align: 'right' },
-                      { key: 'pcsAltoBaixo', label: 'PÇS_Alto_Baixo', align: 'right' },
+                      { key: 'qntProduto', label: 'QNT Produto', align: 'center' },
+                      { key: 'qntSeparado', label: 'QNT Separado', align: 'center' },
+                      { key: 'qntConferido', label: 'QNT Conferido', align: 'center' },
+                      { key: 'qntCancelado', label: 'QNT Cancelado', align: 'center', accent: 'text-yellow-300' },
+                      { key: 'pcsFaturada', label: 'PÇS Faturada', align: 'center' },
+                      { key: 'qntM3', label: 'QNT M³', align: 'center' },
+                      { key: 'cubagemS', label: 'Cubagem S', align: 'center' },
+                      { key: 'pcsAltoBaixo', label: 'PÇS_Alto_Baixo', align: 'center' },
                       { key: 'pctAltoBaixo', label: '%', align: 'center' },
                     ] as Array<{
                       key: keyof CheckInGroupRow
@@ -1301,28 +1301,28 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                     <td className="px-2 py-1 text-center font-mono text-slate-700 border border-slate-300/80 whitespace-nowrap">
                       {row.cdPorta}
                     </td>
-                    <td className="px-2 py-1 text-right font-mono font-bold text-slate-900 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                    <td className="px-2 py-1 text-center font-mono font-bold text-slate-900 border border-slate-300/80 whitespace-nowrap tabular-nums">
                       {fmtInt(row.qntProduto)}
                     </td>
-                    <td className="px-2 py-1 text-right font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                    <td className="px-2 py-1 text-center font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
                       {row.qntSeparado > 0 ? fmtInt(row.qntSeparado) : ''}
                     </td>
-                    <td className="px-2 py-1 text-right font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                    <td className="px-2 py-1 text-center font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
                       {row.qntConferido > 0 ? fmtInt(row.qntConferido) : ''}
                     </td>
-                    <td className="px-2 py-1 text-right font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                    <td className="px-2 py-1 text-center font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
                       {fmtInt(row.qntCancelado)}
                     </td>
-                    <td className="px-2 py-1 text-right font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                    <td className="px-2 py-1 text-center font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
                       {row.pcsFaturada > 0 ? fmtInt(row.pcsFaturada) : ''}
                     </td>
-                    <td className="px-2 py-1 text-right font-mono text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                    <td className="px-2 py-1 text-center font-mono text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
                       {fmtDec(row.qntM3, 1)}
                     </td>
-                    <td className="px-2 py-1 text-right font-mono text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                    <td className="px-2 py-1 text-center font-mono text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
                       {fmtDec(row.cubagemS, 1)}
                     </td>
-                    <td className="px-2 py-1 text-right font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                    <td className="px-2 py-1 text-center font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
                       {fmtInt(row.pcsAltoBaixo)}
                     </td>
                     <td className="px-2 py-1 text-center font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
@@ -1353,28 +1353,28 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                   <td colSpan={6} className="px-2.5 py-1.5 text-left uppercase tracking-wider border border-slate-500/60">
                     Total Geral ({filteredRows.length} cargas)
                   </td>
-                  <td className="px-2 py-1.5 text-right font-mono border border-slate-500/60 tabular-nums">
+                  <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
                     {fmtInt(totals.qntProduto)}
                   </td>
-                  <td className="px-2 py-1.5 text-right font-mono border border-slate-500/60 tabular-nums">
+                  <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
                     {fmtInt(totals.qntSeparado)}
                   </td>
-                  <td className="px-2 py-1.5 text-right font-mono border border-slate-500/60 tabular-nums">
+                  <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
                     {fmtInt(totals.qntConferido)}
                   </td>
-                  <td className="px-2 py-1.5 text-right font-mono text-yellow-300 border border-slate-500/60 tabular-nums">
+                  <td className="px-2 py-1.5 text-center font-mono text-yellow-300 border border-slate-500/60 tabular-nums">
                     {fmtInt(totals.qntCancelado)}
                   </td>
-                  <td className="px-2 py-1.5 text-right font-mono border border-slate-500/60 tabular-nums">
+                  <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
                     {fmtInt(totals.pcsFaturada)}
                   </td>
-                  <td className="px-2 py-1.5 text-right font-mono border border-slate-500/60 tabular-nums">
+                  <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
                     {fmtDec(totals.qntM3, 1)}
                   </td>
-                  <td className="px-2 py-1.5 text-right font-mono border border-slate-500/60 tabular-nums">
+                  <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
                     {fmtDec(totals.cubagemS, 1)}
                   </td>
-                  <td className="px-2 py-1.5 text-right font-mono border border-slate-500/60 tabular-nums">
+                  <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
                     {fmtInt(totals.pcsAltoBaixo)}
                   </td>
                   <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
