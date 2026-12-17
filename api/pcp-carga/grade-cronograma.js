@@ -4,7 +4,7 @@ export const maxDuration = 60
 
 const DEFAULT_GRADE_URL = 'https://docs.google.com/spreadsheets/d/1ZyYr_e4ylQ0w-3daE3Ji8BGm524mXd7VzzW1nJkX0II/edit?usp=sharing'
 const DEFAULT_GRADE_GID = '429711062'
-const EXPORT_MAX_ROW = 4500
+const EXPORT_MAX_ROW = 15000
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 25000) {
   const controller = new AbortController()

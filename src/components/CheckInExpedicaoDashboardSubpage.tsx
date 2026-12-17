@@ -157,6 +157,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
   const [showAutoModal, setShowAutoModal] = useState<boolean>(false)
   const [savingAutoCfg, setSavingAutoCfg] = useState<boolean>(false)
   const [autoSaveMsg, setAutoSaveMsg] = useState<string | null>(null)
+  const [autoCountdownSec, setAutoCountdownSec] = useState<number | null>(null)
   const autoPopoverRef = useRef<HTMLDivElement>(null)
 
   // Filtros
@@ -257,7 +258,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
     return () => document.removeEventListener('mousedown', onOutside)
   }, [])
 
-  // Quando Auto-Sync está ligado, verifica novos snapshots do R2 a cada 20s (custo zero)
+  // Quando Auto-Sync está ligado, verifica novos snapshots do R2 a cada 15s (custo zero)
   useEffect(() => {
     if (!autoCfg.enabled) return
     const timer = window.setInterval(async () => {
@@ -267,11 +268,42 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
         if (latest?.manifest?.updated_at && latest.manifest.updated_at !== lastManifestRef.current) {
           lastManifestRef.current = latest.manifest.updated_at
           setDataset(latest)
+          // Atualiza também o Cronograma ao vivo quando chega novo snapshot
+          fetchGradeCronograma()
+            .then(live => {
+              if (live.success && live.data?.rows && live.data.rows.length > 0) {
+                setCronogramaRows(live.data.rows)
+              }
+            })
+            .catch(() => {})
         }
       } catch {}
-    }, 20000)
+    }, 15000)
     return () => window.clearInterval(timer)
   }, [autoCfg.enabled, syncingWis])
+
+  // Contador regressivo (MM:SS) indicando quanto falta para a próxima atualização automática
+  useEffect(() => {
+    if (!autoCfg.enabled) {
+      setAutoCountdownSec(null)
+      return
+    }
+    const intervalSec = Math.max(60, (Number(autoCfg.intervalMinutes) || 2) * 60)
+    const calcRemaining = () => {
+      const refIso = dataset?.manifest?.updated_at || autoCfg.updated_at
+      const refMs = refIso ? new Date(refIso).getTime() : Date.now()
+      if (!Number.isFinite(refMs)) return intervalSec
+      const elapsedSec = Math.floor((Date.now() - refMs) / 1000)
+      if (elapsedSec < 0) return intervalSec
+      const rem = intervalSec - elapsedSec
+      return rem > 0 ? rem : 0
+    }
+    setAutoCountdownSec(calcRemaining())
+    const tick = window.setInterval(() => {
+      setAutoCountdownSec(calcRemaining())
+    }, 1000)
+    return () => window.clearInterval(tick)
+  }, [autoCfg.enabled, autoCfg.intervalMinutes, autoCfg.updated_at, dataset?.manifest?.updated_at])
 
   const handleSyncWis = async () => {
     if (!dateStart || !dateEnd) {
@@ -943,7 +975,20 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                       }`}
                     />
                     <Settings2 size={12} />
-                    {autoCfg.enabled ? `Auto: ${autoCfg.intervalMinutes} min` : 'Auto: OFF'}
+                    {autoCfg.enabled ? (
+                      <span className="inline-flex items-center gap-1 tabular-nums">
+                        <span>Auto: {autoCfg.intervalMinutes}m</span>
+                        {autoCountdownSec !== null && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-mono font-black leading-none">
+                            {autoCountdownSec > 0
+                              ? `${String(Math.floor(autoCountdownSec / 60)).padStart(2, '0')}:${String(autoCountdownSec % 60).padStart(2, '0')}`
+                              : 'Sync...'}
+                          </span>
+                        )}
+                      </span>
+                    ) : (
+                      'Auto: OFF'
+                    )}
                   </button>
 
                   {showAutoModal && (
@@ -1230,7 +1275,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                   setSelectedTurno(e.target.value)
                   setSelectedEmbarque('ALL')
                 }}
-                className="w-24 shrink-0 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 outline-none cursor-pointer"
+                className="w-28 shrink-0 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 outline-none cursor-pointer"
                 title="Filtrar por Turno"
               >
                 <option value="ALL">Turno: Todos</option>
