@@ -103,20 +103,51 @@ function parsePtBrNumber(raw) {
   return Number.isFinite(num) ? num : 0
 }
 
-// Parseia CSV bruto de A1:AC15000 da aba GRADE_V1 (preserva 100% de textos mistos e células com Alt+Enter)
+// Parseia CSV bruto de A1:AC8000 da aba GRADE_V1 (preserva 100% de textos mistos, células com Alt+Enter e TODOS os IDs do mesmo bloco da grade)
 function parseCronogramaExportCsv(csvText) {
   const rows = []
   const parsedLines = parseCsvRows(csvText)
+  let blockIds = new Set()
+
+  const collectIds = (raw) => {
+    const s = String(raw || '').trim()
+    if (!s) return
+    const matches = s.match(/\d{5,}/g)
+    if (matches) {
+      for (const m of matches) {
+        blockIds.add(m.replace(/^0+(?=\d)/, ''))
+      }
+    }
+  }
+
   for (const c of parsedLines) {
     const data = String(c[0] || '').trim()
-    if (!/^\d{2}\/\d{2}\/\d{4}$/.test(data)) continue
+    const colTurno = String(c[2] || '').trim().toUpperCase()
+    const colDoca = String(c[19] || '').trim().toUpperCase()
+
+    // Início de um novo bloco da grade (cabeçalho "Turno" / "Doca") -> zera acumulador de IDs do bloco
+    if (!data && (colTurno === 'TURNO' || colDoca === 'DOCA')) {
+      blockIds = new Set()
+      continue
+    }
+
+    // Linha de detalhe (lote) dentro do bloco -> acumula o ID de carga da Coluna H (c[7])
+    if (!/^\d{2}\/\d{2}\/\d{4}$/.test(data)) {
+      collectIds(c[7])
+      continue
+    }
+
+    // Linha de resumo do bloco (possui Data dd/mm/yyyy na Coluna A)
+    collectIds(c[7])
+    const summaryIdRaw = String(c[7] || '').replace(/[\r\n]+/g, ',').replace(/\s*,\s*/g, ',').trim()
+    const idCarga = blockIds.size > 0 ? Array.from(blockIds).join(',') : summaryIdRaw
+    blockIds = new Set()
 
     const rota = String(c[1] || '').trim()
     const turno = String(c[2] || '').trim()
     const faixaCarreg = String(c[3] || '').trim()
     const dataSaida = String(c[4] || '').trim()
     const hsSaida = String(c[5] || '').trim()
-    const idCarga = String(c[7] || '').replace(/[\r\n]+/g, ',').replace(/\s*,\s*/g, ',').trim()
     const status = String(c[9] || '').trim()
     const pedidos = Math.round(parsePtBrNumber(c[13]))
     const pecas = Math.round(parsePtBrNumber(c[14]))
