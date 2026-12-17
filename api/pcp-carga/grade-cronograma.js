@@ -4,7 +4,7 @@ export const maxDuration = 60
 
 const DEFAULT_GRADE_URL = 'https://docs.google.com/spreadsheets/d/1ZyYr_e4ylQ0w-3daE3Ji8BGm524mXd7VzzW1nJkX0II/edit?usp=sharing'
 const DEFAULT_GRADE_GID = '429711062'
-const EXPORT_MAX_ROW = 15000
+const EXPORT_MAX_ROW = 8000
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 25000) {
   const controller = new AbortController()
@@ -116,7 +116,7 @@ function parseCronogramaExportCsv(csvText) {
     const faixaCarreg = String(c[3] || '').trim()
     const dataSaida = String(c[4] || '').trim()
     const hsSaida = String(c[5] || '').trim()
-    const idCarga = String(c[7] || '').trim()
+    const idCarga = String(c[7] || '').replace(/[\r\n]+/g, ',').replace(/\s*,\s*/g, ',').trim()
     const status = String(c[9] || '').trim()
     const pedidos = Math.round(parsePtBrNumber(c[13]))
     const pecas = Math.round(parsePtBrNumber(c[14]))
@@ -305,7 +305,7 @@ export default async function handler(req, res) {
     let lastErr = null
 
     try {
-      const r = await fetchWithTimeout(exportUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 16000)
+      const r = await fetchWithTimeout(exportUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 25000)
       if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })
       const txt = await r.text()
       if (!txt || txt.trim().startsWith('<')) throw Object.assign(new Error('HTML retornado'), { status: 403 })

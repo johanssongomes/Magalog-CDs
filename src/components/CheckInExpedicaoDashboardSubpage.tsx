@@ -433,17 +433,18 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
     }
   }
 
-  // Índices de cruzamento por ID_CARGA_PCP (suporta múltiplos IDs na mesma célula da GRADE_V1)
+  // Índices de cruzamento por ID_CARGA_PCP (suporta múltiplos IDs na mesma célula da GRADE_V1 e os une na mesma linha)
   const cronoByCarga = useMemo(() => {
-    const map = new Map<string, GradeCronogramaRow>()
+    const map = new Map<string, { crono: GradeCronogramaRow; allIds: string[]; groupIdKey: string }>()
     for (const r of cronogramaRows) {
       const ids = extractCargaIds(r.idCarga)
       if (ids.length === 0) continue
+      const groupIdKey = ids.join(',')
       for (const id of ids) {
         // Mantém a entrada mais recente caso haja duplicidade de data
         const prev = map.get(id)
-        if (!prev || dateSortKey(r.data) >= dateSortKey(prev.data)) {
-          map.set(id, r)
+        if (!prev || dateSortKey(r.data) >= dateSortKey(prev.crono.data)) {
+          map.set(id, { crono: r, allIds: ids, groupIdKey })
         }
       }
     }
@@ -511,8 +512,23 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
       const idCargaRaw = normalizeId(r.ID_CARGA_PCP || r.CD_CARGA)
       if (idCargaRaw) seenCargaIds.add(idCargaRaw)
       const cdPortaRaw = String(r.CD_PORTA ?? '').trim()
-      const crono = idCargaRaw ? cronoByCarga.get(idCargaRaw) : undefined
+      const cronoMatch = idCargaRaw ? cronoByCarga.get(idCargaRaw) : undefined
+      const crono = cronoMatch?.crono
       const carga = idCargaRaw ? cargaById.get(idCargaRaw) : undefined
+
+      // Se a linha da Grade tem múltiplos IDs (ex.: 7973798,7974115), tenta buscar Destino/Transp em qualquer um deles
+      const firstCargaDestino =
+        (carga?.destino && carga.destino.trim()) ||
+        (cronoMatch?.allIds
+          .map(cid => cargaById.get(cid)?.destino?.trim())
+          .find(Boolean)) ||
+        ''
+      const firstCargaTransp =
+        (carga?.transportador && carga.transportador.trim()) ||
+        (cronoMatch?.allIds
+          .map(cid => cargaById.get(cid)?.transportador?.trim())
+          .find(Boolean)) ||
+        ''
 
       // Data Check in e Embarque: do Cronograma (fallback para DT_CARREGAMENTO_PCP)
       const dataCheckin =
@@ -543,19 +559,24 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
         modalNorm === 'ESTORNO FILIAL' ||
         modalNorm === 'AUDITORIA INVENTARIO'
           ? 'Reversa DQS'
-          : (carga?.destino && carga.destino.trim()) ||
+          : firstCargaDestino ||
             (crono?.rota && crono.rota.trim()) ||
             '-'
 
       // Transportador: Cronograma -> fallback Controle de Carga
       const transportador =
         (crono?.transportador && crono.transportador.trim()) ||
-        (carga?.transportador && carga.transportador.trim()) ||
+        firstCargaTransp ||
         '-'
 
-      const groupKey = idCargaRaw
-        ? `CARGA|${idCargaRaw}`
-        : `${dataCheckin}|${embarque}|${destino}|SEM_ID`
+      // Se os IDs estiverem juntos na mesma linha da Grade, agrupa todos na mesma linha (ex.: 7973798,7974115)
+      const groupKey = cronoMatch
+        ? `GRADE|${cronoMatch.crono.data}|${cronoMatch.groupIdKey}`
+        : idCargaRaw
+          ? `CARGA|${idCargaRaw}`
+          : `${dataCheckin}|${embarque}|${destino}|SEM_ID`
+      const displayIdCarga = cronoMatch ? cronoMatch.groupIdKey : idCargaRaw || '-'
+
       let g = accMap.get(groupKey)
       if (!g) {
         g = {
@@ -565,7 +586,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
           embarque,
           destino,
           transportador,
-          idCargaPcp: idCargaRaw || '-',
+          idCargaPcp: displayIdCarga,
           cdPortas: new Set<string>(),
           qntProduto: 0,
           qntSeparado: 0,
@@ -577,6 +598,9 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
           pcsAltoBaixo: 0,
         }
         accMap.set(groupKey, g)
+      } else {
+        if (g.destino === '-' && destino !== '-') g.destino = destino
+        if (g.transportador === '-' && transportador !== '-') g.transportador = transportador
       }
       if (cdPortaRaw) {
         g.cdPortas.add(cdPortaRaw)
@@ -688,40 +712,47 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
         (selectedDate !== 'ALL' && cDate === selectedDate)
       if (!inRange) continue
 
-      for (const id of ids) {
-        if (seenCargaIds.has(id) || addedCronoOnly.has(id)) continue
-        addedCronoOnly.add(id)
-        const carga = cargaById.get(id)
-        const qntProd = ids.length === 1 ? Number(crono.pecas || 0) || 0 : Number(carga?.pecas || 0) || 0
-        const qntM3 = ids.length === 1 ? Number(crono.cubTotal || 0) || 0 : Number(carga?.cubagem || 0) || 0
+      // Se qualquer um dos IDs dessa linha da Grade já está no WIS, a linha consolidada já existe em WIS + Grade
+      if (ids.some(id => seenCargaIds.has(id))) continue
 
-        result.push({
-          key: `CRONO_ONLY|${id}|${cDate}`,
-          origemStatus: 'SO_CRONOGRAMA',
-          dataCheckin: cDate,
-          turno: (crono.turno && String(crono.turno).trim()) || '-',
-          embarque: formatEmbarqueTime(crono.faixaCarreg) || '-',
-          destino: (carga?.destino && carga.destino.trim()) || (crono.rota && crono.rota.trim()) || '-',
-          transportador:
-            (crono.transportador && crono.transportador.trim()) ||
-            (carga?.transportador && carga.transportador.trim()) ||
-            '-',
-          idCargaPcp: id,
-          cdPorta: '-',
-          qntProduto: qntProd,
-          qntSeparado: 0,
-          qntConferido: 0,
-          qntCancelado: 0,
-          pcsFaturada: 0,
-          qntM3,
-          cubagemS: 0,
-          pcsAltoBaixo: 0,
-          pctSeparado: 0,
-          pctValidada: 0,
-          pctFaturada: 0,
-          pctAltoBaixo: 100,
-        })
-      }
+      const groupIdKey = ids.join(',')
+      const dedupKey = `${cDate}|${groupIdKey}`
+      if (addedCronoOnly.has(dedupKey)) continue
+      addedCronoOnly.add(dedupKey)
+
+      const firstCargaDestino =
+        ids.map(cid => cargaById.get(cid)?.destino?.trim()).find(Boolean) || ''
+      const firstCargaTransp =
+        ids.map(cid => cargaById.get(cid)?.transportador?.trim()).find(Boolean) || ''
+      const qntProd = Number(crono.pecas || 0) || 0
+      const qntM3 = Number(crono.cubTotal || 0) || 0
+
+      result.push({
+        key: `CRONO_ONLY|${groupIdKey}|${cDate}`,
+        origemStatus: 'SO_CRONOGRAMA',
+        dataCheckin: cDate,
+        turno: (crono.turno && String(crono.turno).trim()) || '-',
+        embarque: formatEmbarqueTime(crono.faixaCarreg) || '-',
+        destino: firstCargaDestino || (crono.rota && crono.rota.trim()) || '-',
+        transportador:
+          (crono.transportador && crono.transportador.trim()) ||
+          firstCargaTransp ||
+          '-',
+        idCargaPcp: groupIdKey,
+        cdPorta: '-',
+        qntProduto: qntProd,
+        qntSeparado: 0,
+        qntConferido: 0,
+        qntCancelado: 0,
+        pcsFaturada: 0,
+        qntM3,
+        cubagemS: 0,
+        pcsAltoBaixo: 0,
+        pctSeparado: 0,
+        pctValidada: 0,
+        pctFaturada: 0,
+        pctAltoBaixo: 100,
+      })
     }
 
     return result
