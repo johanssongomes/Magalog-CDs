@@ -2949,11 +2949,20 @@ export const PcpJsMartinsPage: React.FC = () => {
     if (t.id === 'checkin_expedicao') return hasPermission('pcp-js-martins', 'sub-pcp-checkin-expedicao')
     if (t.id === 'programacao') return hasPermission('pcp-js-martins', 'sub-pcp-programacao')
     if (t.id === 'controle') return hasPermission('pcp-js-martins', 'sub-pcp-controle')
+    if (t.id === 'cadastros') return hasPermission('pcp-js-martins', 'sub-pcp-cadastros')
+    if (t.id === 'api_pcp') return hasPermission('pcp-js-martins', 'sub-pcp-api-pcp')
+    if (t.id === 'controle_carga') return hasPermission('pcp-js-martins', 'sub-pcp-controle-carga')
     if (t.id === 'mobile_entregas') return hasPermission('pcp-js-martins', 'sub-pcp-entregas-tracking')
     if (t.id === 'rpp') return hasPermission('pcp-js-martins', 'sub-pcp-rpp')
     if (t.id === 'san') return hasPermission('pcp-js-martins', 'sub-pcp-san')
-    return true
+    return false
   })
+
+  useEffect(() => {
+    if (visibleTabs.length > 0 && !visibleTabs.some(t => t.id === activeTab)) {
+      setActiveTab(visibleTabs[0].id)
+    }
+  }, [visibleTabs, activeTab])
 
   const currentTabInfo = visibleTabs.find(t => t.id === activeTab) || visibleTabs[0] || tabs[0]
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize))
@@ -3302,7 +3311,7 @@ export const PcpJsMartinsPage: React.FC = () => {
       {/* ------------------------------------------------------------------ */}
       {/* ABA 4: CADASTROS AUXILIARES (DE-PARA DE PARÂMETROS E REGRAS)       */}
       {/* ------------------------------------------------------------------ */}
-      {activeTab === 'cadastros' && (
+      {activeTab === 'cadastros' && hasPermission('pcp-js-martins', 'sub-pcp-cadastros') && (
         <div className="space-y-5 animate-in fade-in duration-300">
           <div className="bg-linear-to-r from-blue-50 to-indigo-50/50 p-4 rounded-2xl border border-blue-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div>
@@ -11637,14 +11646,14 @@ export const PcpJsMartinsPage: React.FC = () => {
       {/* ------------------------------------------------------------------ */}
       {/* ABA 5: API PCP (REVISÃO DE PEDIDOS — 18 COLUNAS + 90 DIAS + LIVE)  */}
       {/* ------------------------------------------------------------------ */}
-      {activeTab === 'api_pcp' && (
+      {activeTab === 'api_pcp' && hasPermission('pcp-js-martins', 'sub-pcp-api-pcp') && (
         <ApiPcpTab />
       )}
 
       {/* ------------------------------------------------------------------ */}
       {/* ABA 6: CONTROLE DE CARGA (15 COLUNAS + LOTES EXPANSÍVEIS + LIVE)   */}
       {/* ------------------------------------------------------------------ */}
-      {activeTab === 'controle_carga' && (
+      {activeTab === 'controle_carga' && hasPermission('pcp-js-martins', 'sub-pcp-controle-carga') && (
         <ControleCargaTab />
       )}
 
