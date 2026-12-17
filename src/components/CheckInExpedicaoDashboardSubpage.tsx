@@ -123,6 +123,28 @@ function getHeatmapClass(pct: number): string {
   return 'bg-rose-500/90 text-white font-bold'
 }
 
+/**
+ * Divide uma busca múltipla em termos individuais (OR):
+ * - Suporta separadores: vírgula, ponto e vírgula, quebra de linha, tabulação ou pipe
+ * - Também suporta múltiplos códigos numéricos separados por espaço (ex.: "7973798 7973832")
+ * - Mantém frases textuais intactas (ex.: "FORTALEZA F")
+ */
+function parseMultiSearchTerms(raw: string): string[] {
+  const trimmed = raw.trim().toLowerCase()
+  if (!trimmed) return []
+  if (/[,;\n\r\t|]/.test(trimmed)) {
+    return trimmed
+      .split(/[,;\n\r\t|]+/)
+      .map(s => s.trim())
+      .filter(Boolean)
+  }
+  const spaceParts = trimmed.split(/\s+/).filter(Boolean)
+  if (spaceParts.length > 1 && spaceParts.every(p => /^\d{3,}$/.test(p))) {
+    return spaceParts
+  }
+  return [trimmed]
+}
+
 function fmtInt(n: number): string {
   return Math.round(n).toLocaleString('pt-BR')
 }
@@ -762,23 +784,16 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
 
   // Linhas filtradas e ordenadas
   const filteredRows = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase()
+    const terms = parseMultiSearchTerms(searchTerm)
     const list = groupedRows.filter(r => {
       if (selectedDate !== 'ALL' && r.dataCheckin !== selectedDate) return false
       if (selectedTurno !== 'ALL' && r.turno !== selectedTurno) return false
       if (selectedEmbarque !== 'ALL' && r.embarque !== selectedEmbarque) return false
       if (selectedTransportador !== 'ALL' && r.transportador !== selectedTransportador) return false
       if (selectedOrigem !== 'ALL' && r.origemStatus !== selectedOrigem) return false
-      if (!q) return true
-      return (
-        r.destino.toLowerCase().includes(q) ||
-        r.transportador.toLowerCase().includes(q) ||
-        r.idCargaPcp.toLowerCase().includes(q) ||
-        r.cdPorta.toLowerCase().includes(q) ||
-        r.dataCheckin.toLowerCase().includes(q) ||
-        r.turno.toLowerCase().includes(q) ||
-        r.embarque.toLowerCase().includes(q)
-      )
+      if (terms.length === 0) return true
+      const hay = `${r.destino} ${r.transportador} ${r.idCargaPcp} ${r.cdPorta} ${r.dataCheckin} ${r.turno} ${r.embarque}`.toLowerCase()
+      return terms.some(t => hay.includes(t))
     })
 
     const mult = sortAsc ? 1 : -1
@@ -1327,7 +1342,20 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                 type="text"
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
-                placeholder="Buscar destino, carga, porta..."
+                onPaste={e => {
+                  const pasted = e.clipboardData.getData('text')
+                  if (/[\r\n\t]/.test(pasted)) {
+                    e.preventDefault()
+                    const normalized = pasted
+                      .split(/[\r\n\t]+/)
+                      .map(s => s.trim())
+                      .filter(Boolean)
+                      .join(', ')
+                    setSearchTerm(prev => (prev.trim() ? `${prev.trim()}, ${normalized}` : normalized))
+                  }
+                }}
+                placeholder="Buscar 1 ou vários (vírgula, espaço ou colar Excel)..."
+                title="Você pode buscar múltiplos IDs, destinos ou portas separados por vírgula, espaço ou colando uma coluna do Excel"
                 className="w-full pl-7 pr-6 py-1 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 placeholder:text-slate-400 outline-none focus:border-blue-500"
               />
               {searchTerm && (

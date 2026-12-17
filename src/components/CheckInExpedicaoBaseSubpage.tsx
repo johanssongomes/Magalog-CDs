@@ -206,26 +206,22 @@ export const CheckInExpedicaoBaseSubpage: React.FC = () => {
   }, [allRows])
 
   const filteredRows = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase()
+    const trimmed = searchTerm.trim().toLowerCase()
+    const terms: string[] = !trimmed
+      ? []
+      : /[,;\n\r\t|]/.test(trimmed)
+        ? trimmed.split(/[,;\n\r\t|]+/).map(s => s.trim()).filter(Boolean)
+        : (() => {
+            const parts = trimmed.split(/\s+/).filter(Boolean)
+            return parts.length > 1 && parts.every(p => /^\d{3,}$/.test(p)) ? parts : [trimmed]
+          })()
     const out = allRows.filter(r => {
       if (filterSituacao !== 'ALL' && String(r.DS_SITUACAO || '').trim() !== filterSituacao) return false
       if (filterModal !== 'ALL' && String(r.DS_MODAL_FRETE || '').trim() !== filterModal) return false
       if (filterPosto !== 'ALL' && String(r.DS_POSTO || '').trim() !== filterPosto) return false
-      if (!q) return true
-      return (
-        String(r.NU_PEDIDO_ORIGEM || '').toLowerCase().includes(q) ||
-        String(r.ID_CARGA_PCP || '').toLowerCase().includes(q) ||
-        String(r.CD_CARGA || '').toLowerCase().includes(q) ||
-        String(r.CD_PRODUTO || '').toLowerCase().includes(q) ||
-        String(r.DS_PRODUTO || '').toLowerCase().includes(q) ||
-        String(r.CD_ENDERECO || '').toLowerCase().includes(q) ||
-        String(r.NM_FUNCIONARIO || '').toLowerCase().includes(q) ||
-        String(r.NU_CONTENEDOR || '').toLowerCase().includes(q) ||
-        String(r.NU_NOTA || '').toLowerCase().includes(q) ||
-        String(r.NU_TAREFA || '').toLowerCase().includes(q) ||
-        String(r.DS_POSTO || '').toLowerCase().includes(q) ||
-        String(r.CD_BARRAS_ORIGINAL || '').toLowerCase().includes(q)
-      )
+      if (terms.length === 0) return true
+      const hay = `${r.NU_PEDIDO_ORIGEM || ''} ${r.ID_CARGA_PCP || ''} ${r.CD_CARGA || ''} ${r.CD_PRODUTO || ''} ${r.DS_PRODUTO || ''} ${r.CD_ENDERECO || ''} ${r.NM_FUNCIONARIO || ''} ${r.NU_CONTENEDOR || ''} ${r.NU_NOTA || ''} ${r.NU_TAREFA || ''} ${r.DS_POSTO || ''} ${r.CD_BARRAS_ORIGINAL || ''}`.toLowerCase()
+      return terms.some(t => hay.includes(t))
     })
 
     if (sortCol) {
@@ -501,7 +497,19 @@ export const CheckInExpedicaoBaseSubpage: React.FC = () => {
               type="text"
               value={searchTerm}
               onChange={e => setSearchTerm(e.target.value)}
-              placeholder="Buscar pedido, carga, produto, endereço, funcionário, NF, tarefa..."
+              onPaste={e => {
+                const pasted = e.clipboardData.getData('text')
+                if (/[\r\n\t]/.test(pasted)) {
+                  e.preventDefault()
+                  const normalized = pasted
+                    .split(/[\r\n\t]+/)
+                    .map(s => s.trim())
+                    .filter(Boolean)
+                    .join(', ')
+                  setSearchTerm(prev => (prev.trim() ? `${prev.trim()}, ${normalized}` : normalized))
+                }
+              }}
+              placeholder="Buscar 1 ou vários pedidos, cargas, produtos (vírgula, espaço ou colar Excel)..."
               className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-slate-200 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 outline-none"
             />
             {searchTerm && (
