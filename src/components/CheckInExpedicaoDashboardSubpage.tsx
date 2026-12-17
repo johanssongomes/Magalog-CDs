@@ -18,6 +18,8 @@ import {
   Save,
   CheckCircle2,
   AlertCircle,
+  Moon,
+  Sun,
 } from 'lucide-react'
 import {
   fetchCheckInExpedicaoDataset,
@@ -170,7 +172,16 @@ function formatUpdatedAtBR(iso?: string): string {
   }
 }
 
-export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
+interface CheckInExpedicaoDashboardSubpageProps {
+  darkMode?: boolean
+  onToggleDarkMode?: () => void
+}
+
+export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboardSubpageProps> = ({
+  darkMode = false,
+  onToggleDarkMode,
+}) => {
+  const isDark = Boolean(darkMode)
   const defaultRange = useMemo(() => getDefaultDateRange(), [])
   const [dateStart, setDateStart] = useState<string>(defaultRange.start)
   const [dateEnd, setDateEnd] = useState<string>(defaultRange.end)
@@ -943,53 +954,122 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
   }
 
   const wrapperClass = isFullscreen
-    ? 'fixed inset-0 z-50 bg-slate-100 p-3 overflow-auto flex flex-col gap-3'
+    ? `fixed inset-0 z-50 p-3 overflow-auto flex flex-col gap-3 ${isDark ? 'bg-[#070d18] text-slate-100' : 'bg-slate-100'}`
     : 'space-y-3'
+
+  const cellBorder = isDark ? 'border-slate-700/80' : 'border-slate-300/80'
+  const statusBorder = isDark ? 'border-slate-700' : 'border-slate-400/80'
 
   return (
     <div className={wrapperClass}>
       {/* BANNER SUPERIOR CHECK-IN 994 (ESPELHO DO EXCEL MAGALOG) */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-visible">
+      <div
+        className={`rounded-2xl border shadow-2xs overflow-visible transition-colors ${
+          isDark ? 'bg-[#0f172a] border-slate-700/80' : 'bg-white border-slate-200'
+        }`}
+      >
         {/* Faixa Arco-íris Magalu/Magalog */}
         <div className="h-1.5 rounded-t-2xl bg-gradient-to-r from-amber-400 via-rose-500 via-50% to-sky-500" />
 
         <div className="p-3 grid grid-cols-1 xl:grid-cols-12 gap-3 items-stretch">
           {/* BLOCO KPI ESQUERDO (2x3 igual Excel) */}
-          <div className="xl:col-span-3 grid grid-cols-3 border border-slate-400 rounded-xl overflow-hidden text-center shadow-2xs">
+          <div
+            className={`xl:col-span-3 grid grid-cols-3 border rounded-xl overflow-hidden text-center shadow-2xs ${
+              isDark ? 'border-slate-600' : 'border-slate-400'
+            }`}
+          >
             {/* Linha 1: Peças */}
-            <div className="bg-slate-200/80 border-b border-r border-slate-400 px-2 py-2 flex flex-col justify-center">
-              <span className="text-xs font-bold italic text-slate-600 leading-none">Pçs</span>
-              <span className="text-2xl font-black text-slate-900 leading-tight mt-0.5 tabular-nums">
+            <div
+              className={`border-b border-r px-2 py-2 flex flex-col justify-center ${
+                isDark
+                  ? 'bg-[#162033] border-slate-600'
+                  : 'bg-slate-200/80 border-slate-400'
+              }`}
+            >
+              <span
+                className={`text-xs font-bold italic leading-none ${
+                  isDark ? 'text-slate-300' : 'text-slate-600'
+                }`}
+              >
+                Pçs
+              </span>
+              <span
+                className={`text-2xl font-black leading-tight mt-0.5 tabular-nums ${
+                  isDark ? 'text-white' : 'text-slate-900'
+                }`}
+              >
                 {fmtInt(totals.qntProduto)}
               </span>
             </div>
-            <div className="bg-[#c00000] border-b border-r border-slate-400 px-2 py-2 flex flex-col justify-center text-white">
+            <div
+              className={`border-b border-r px-2 py-2 flex flex-col justify-center text-white ${
+                isDark ? 'bg-[#b91c1c] border-slate-600' : 'bg-[#c00000] border-slate-400'
+              }`}
+            >
               <span className="text-xs font-bold italic text-rose-100 leading-none">Pçs Pendentes</span>
               <span className="text-2xl font-black leading-tight mt-0.5 tabular-nums">
                 {fmtInt(totals.pcsPendentes)}
               </span>
             </div>
-            <div className="bg-slate-200/80 border-b border-slate-400 px-2 py-2 flex items-center justify-center">
-              <span className="text-2xl font-black text-slate-900 tabular-nums">
+            <div
+              className={`border-b px-2 py-2 flex items-center justify-center ${
+                isDark
+                  ? 'bg-[#162033] border-slate-600'
+                  : 'bg-slate-200/80 border-slate-400'
+              }`}
+            >
+              <span
+                className={`text-2xl font-black tabular-nums ${
+                  isDark ? 'text-white' : 'text-slate-900'
+                }`}
+              >
                 {fmtDec(totals.pctPcs, 1)}%
               </span>
             </div>
 
             {/* Linha 2: m³ */}
-            <div className="bg-slate-200/80 border-r border-slate-400 px-2 py-2 flex flex-col justify-center">
-              <span className="text-xs font-bold italic text-slate-600 leading-none">m³</span>
-              <span className="text-2xl font-black text-slate-900 leading-tight mt-0.5 tabular-nums">
+            <div
+              className={`border-r px-2 py-2 flex flex-col justify-center ${
+                isDark
+                  ? 'bg-[#162033] border-slate-600'
+                  : 'bg-slate-200/80 border-slate-400'
+              }`}
+            >
+              <span
+                className={`text-xs font-bold italic leading-none ${
+                  isDark ? 'text-slate-300' : 'text-slate-600'
+                }`}
+              >
+                m³
+              </span>
+              <span
+                className={`text-2xl font-black leading-tight mt-0.5 tabular-nums ${
+                  isDark ? 'text-white' : 'text-slate-900'
+                }`}
+              >
                 {fmtInt(totals.qntM3)}
               </span>
             </div>
-            <div className="bg-[#c00000] border-r border-slate-400 px-2 py-2 flex flex-col justify-center text-white">
+            <div
+              className={`border-r px-2 py-2 flex flex-col justify-center text-white ${
+                isDark ? 'bg-[#b91c1c] border-slate-600' : 'bg-[#c00000] border-slate-400'
+              }`}
+            >
               <span className="text-xs font-bold italic text-rose-100 leading-none">M³ Pendentes</span>
               <span className="text-2xl font-black leading-tight mt-0.5 tabular-nums">
                 {fmtDec(totals.m3Pendentes, 2)}
               </span>
             </div>
-            <div className="bg-slate-200/80 px-2 py-2 flex items-center justify-center">
-              <span className="text-2xl font-black text-slate-900 tabular-nums">
+            <div
+              className={`px-2 py-2 flex items-center justify-center ${
+                isDark ? 'bg-[#162033]' : 'bg-slate-200/80'
+              }`}
+            >
+              <span
+                className={`text-2xl font-black tabular-nums ${
+                  isDark ? 'text-white' : 'text-slate-900'
+                }`}
+              >
                 {fmtDec(totals.pctM3, 1)}%
               </span>
             </div>
@@ -999,22 +1079,36 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
           <div className="xl:col-span-6 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-2xl sm:text-3xl font-black italic tracking-tight text-[#1e4e79]">
+                <h1
+                  className={`text-2xl sm:text-3xl font-black italic tracking-tight ${
+                    isDark ? 'text-sky-300' : 'text-[#1e4e79]'
+                  }`}
+                >
                   Check-in 994
                 </h1>
-                <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-bold text-slate-600">
+                <span
+                  className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${
+                    isDark
+                      ? 'bg-slate-800 border-slate-700 text-slate-200'
+                      : 'bg-slate-100 border-slate-200 text-slate-600'
+                  }`}
+                >
                   {filteredRows.length} carga(s)
                 </span>
                 {dataset?.manifest?.updated_at && (
                   <span
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-[11px] font-bold text-[#1e4e79]"
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold ${
+                      isDark
+                        ? 'bg-sky-950/80 border-sky-700/70 text-sky-200'
+                        : 'bg-sky-50 border-sky-200 text-[#1e4e79]'
+                    }`}
                     title={
                       dataset.manifest.date_start_br && dataset.manifest.date_end_br
                         ? `Período WIS: ${dataset.manifest.date_start_br} até ${dataset.manifest.date_end_br}`
                         : 'Data e hora da última atualização do WIS'
                     }
                   >
-                    <Clock size={11} className="text-sky-600 shrink-0" />
+                    <Clock size={11} className={isDark ? 'text-sky-400 shrink-0' : 'text-sky-600 shrink-0'} />
                     Atualizado: {formatUpdatedAtBR(dataset.manifest.updated_at)}
                   </span>
                 )}
@@ -1032,8 +1126,12 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                     }}
                     className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 border transition-all cursor-pointer ${
                       autoCfg.enabled
-                        ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
-                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                        ? isDark
+                          ? 'bg-emerald-950/80 border-emerald-600/70 text-emerald-200 hover:bg-emerald-900/80'
+                          : 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                        : isDark
+                          ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
                     }`}
                     title="Configurar atualização automática do WIS"
                   >
@@ -1060,22 +1158,32 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                   </button>
 
                   {showAutoModal && (
-                    <div className="absolute right-0 mt-1.5 w-72 bg-white border border-slate-200 rounded-xl shadow-2xl p-3.5 z-50 space-y-3 text-left">
-                      <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                        <span className="text-xs font-black text-slate-800">
+                    <div
+                      className={`absolute right-0 mt-1.5 w-72 border rounded-xl shadow-2xl p-3.5 z-50 space-y-3 text-left ${
+                        isDark
+                          ? 'bg-[#0f172a] border-slate-700 text-slate-100'
+                          : 'bg-white border-slate-200 text-slate-800'
+                      }`}
+                    >
+                      <div
+                        className={`flex items-center justify-between border-b pb-2 ${
+                          isDark ? 'border-slate-700' : 'border-slate-100'
+                        }`}
+                      >
+                        <span className={`text-xs font-black ${isDark ? 'text-white' : 'text-slate-800'}`}>
                           Auto-Atualização WIS50
                         </span>
                         <button
                           type="button"
                           onClick={() => setShowAutoModal(false)}
-                          className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                          className="text-slate-400 hover:text-slate-200 cursor-pointer"
                         >
                           <X size={14} />
                         </button>
                       </div>
 
                       <label className="flex items-center justify-between gap-2 cursor-pointer">
-                        <span className="text-xs font-bold text-slate-700">
+                        <span className={`text-xs font-bold ${isDark ? 'text-slate-200' : 'text-slate-700'}`}>
                           Ativar disparo automático
                         </span>
                         <input
@@ -1089,7 +1197,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                       </label>
 
                       <div className="space-y-1">
-                        <label className="block text-[11px] font-bold text-slate-600">
+                        <label className={`block text-[11px] font-bold ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
                           Intervalo (minutos)
                         </label>
                         <div className="flex items-center gap-2">
@@ -1104,7 +1212,11 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                                 intervalMinutes: Math.max(1, Math.min(120, Number(e.target.value) || 1)),
                               }))
                             }
-                            className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-black text-slate-800 outline-none focus:border-blue-500"
+                            className={`w-20 px-2.5 py-1.5 rounded-lg border text-xs font-black outline-none focus:border-blue-500 ${
+                              isDark
+                                ? 'bg-[#0b1220] border-slate-600 text-white'
+                                : 'bg-white border-slate-300 text-slate-800'
+                            }`}
                           />
                           <div className="flex items-center gap-1">
                             {[2, 5, 10, 15].map(m => (
@@ -1116,8 +1228,12 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                                 }
                                 className={`px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer ${
                                   draftAutoCfg.intervalMinutes === m
-                                    ? 'bg-[#1e4e79] text-white'
-                                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                    ? isDark
+                                      ? 'bg-sky-500 text-slate-950'
+                                      : 'bg-[#1e4e79] text-white'
+                                    : isDark
+                                      ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                                 }`}
                               >
                                 {m}m
@@ -1128,7 +1244,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                       </div>
 
                       <div className="space-y-1">
-                        <label className="block text-[11px] font-bold text-slate-600">
+                        <label className={`block text-[11px] font-bold ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
                           Período consultado automaticamente
                         </label>
                         <select
@@ -1139,7 +1255,11 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                               dateMode: e.target.value === 'custom' ? 'custom' : 'today_plus_1',
                             }))
                           }
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 bg-white outline-none"
+                          className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-semibold outline-none ${
+                            isDark
+                              ? 'bg-[#0b1220] border-slate-600 text-slate-100 [color-scheme:dark]'
+                              : 'bg-white border-slate-300 text-slate-700'
+                          }`}
                         >
                           <option value="today_plus_1">Sempre Hoje até Hoje+1 (Recomendado)</option>
                           <option value="custom">
@@ -1186,10 +1306,28 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                   <Download size={12} />
                   Excel
                 </button>
+                {isFullscreen && onToggleDarkMode && (
+                  <button
+                    type="button"
+                    onClick={onToggleDarkMode}
+                    className={`px-2 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                      isDark
+                        ? 'bg-amber-400/15 border-amber-400/40 text-amber-300 hover:bg-amber-400/25'
+                        : 'bg-slate-900 border-slate-800 text-white hover:bg-slate-800'
+                    }`}
+                    title={isDark ? 'Alternar para tema claro' : 'Alternar para tema escuro'}
+                  >
+                    {isDark ? <Sun size={12} /> : <Moon size={12} />}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setIsFullscreen(v => !v)}
-                  className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer"
+                  className={`px-2 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                    isDark
+                      ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200'
+                      : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                  }`}
                   title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
                 >
                   {isFullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
@@ -1198,22 +1336,34 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
             </div>
 
             {/* Faixa de Datas + Botão Atualizar do WIS (igual Subpágina 4) */}
-            <div className="flex items-center justify-between gap-2 flex-wrap bg-slate-50/90 border border-slate-200 rounded-xl px-2.5 py-1.5">
+            <div
+              className={`flex items-center justify-between gap-2 flex-wrap border rounded-xl px-2.5 py-1.5 ${
+                isDark ? 'bg-[#111c30] border-slate-700/80' : 'bg-slate-50/90 border-slate-200'
+              }`}
+            >
               <div className="flex items-center gap-1.5 flex-wrap">
-                <Calendar size={12} className="text-slate-400 shrink-0" />
-                <span className="text-[11px] font-bold text-slate-500">De:</span>
+                <Calendar size={12} className={isDark ? 'text-slate-400 shrink-0' : 'text-slate-400 shrink-0'} />
+                <span className={`text-[11px] font-bold ${isDark ? 'text-slate-300' : 'text-slate-500'}`}>De:</span>
                 <input
                   type="date"
                   value={dateStart}
                   onChange={e => setDateStart(e.target.value)}
-                  className="bg-white border border-slate-200 rounded-lg px-2 py-0.5 text-[11px] font-bold text-slate-800 outline-none cursor-pointer"
+                  className={`border rounded-lg px-2 py-0.5 text-[11px] font-bold outline-none cursor-pointer ${
+                    isDark
+                      ? 'bg-[#0b1220] border-slate-600 text-slate-100 [color-scheme:dark]'
+                      : 'bg-white border-slate-200 text-slate-800'
+                  }`}
                 />
-                <span className="text-[11px] font-bold text-slate-400">até</span>
+                <span className={`text-[11px] font-bold ${isDark ? 'text-slate-400' : 'text-slate-400'}`}>até</span>
                 <input
                   type="date"
                   value={dateEnd}
                   onChange={e => setDateEnd(e.target.value)}
-                  className="bg-white border border-slate-200 rounded-lg px-2 py-0.5 text-[11px] font-bold text-slate-800 outline-none cursor-pointer"
+                  className={`border rounded-lg px-2 py-0.5 text-[11px] font-bold outline-none cursor-pointer ${
+                    isDark
+                      ? 'bg-[#0b1220] border-slate-600 text-slate-100 [color-scheme:dark]'
+                      : 'bg-white border-slate-200 text-slate-800'
+                  }`}
                 />
               </div>
 
@@ -1229,9 +1379,17 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
             </div>
 
             {/* Segmentação Escala - Embarque + Filtros de Situação Grade/WIS */}
-            <div className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 space-y-1.5">
+            <div
+              className={`border rounded-xl px-2.5 py-1.5 space-y-1.5 ${
+                isDark ? 'bg-[#111c30] border-slate-700/80' : 'bg-slate-50 border-slate-200'
+              }`}
+            >
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-[10px] font-bold text-slate-500 flex items-center gap-1 uppercase tracking-wider">
+                <span
+                  className={`text-[10px] font-bold flex items-center gap-1 uppercase tracking-wider ${
+                    isDark ? 'text-slate-300' : 'text-slate-500'
+                  }`}
+                >
                   <Clock size={11} />
                   Escala - Embarque
                 </span>
@@ -1241,8 +1399,12 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                     onClick={() => setSelectedOrigem('ALL')}
                     className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
                       selectedOrigem === 'ALL'
-                        ? 'bg-slate-800 text-white'
-                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                        ? isDark
+                          ? 'bg-sky-500 text-slate-950'
+                          : 'bg-slate-800 text-white'
+                        : isDark
+                          ? 'bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700'
+                          : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
                     }`}
                   >
                     Todos ({origemCounts.all})
@@ -1253,7 +1415,9 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                     className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
                       selectedOrigem === 'AMBOS'
                         ? 'bg-emerald-600 text-white'
-                        : 'bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                        : isDark
+                          ? 'bg-emerald-950/70 border border-emerald-700/70 text-emerald-300 hover:bg-emerald-900/70'
+                          : 'bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100'
                     }`}
                   >
                     WIS + Grade ({origemCounts.ambos})
@@ -1266,7 +1430,9 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                     className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
                       selectedOrigem === 'SO_CRONOGRAMA'
                         ? 'bg-indigo-600 text-white'
-                        : 'bg-indigo-50 border border-indigo-200 text-indigo-800 hover:bg-indigo-100'
+                        : isDark
+                          ? 'bg-indigo-950/70 border border-indigo-700/70 text-indigo-300 hover:bg-indigo-900/70'
+                          : 'bg-indigo-50 border border-indigo-200 text-indigo-800 hover:bg-indigo-100'
                     }`}
                     title="Cargas lançadas no Cronograma (GRADE_V1) que ainda não entraram no WIS"
                   >
@@ -1279,8 +1445,10 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                     }
                     className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
                       selectedOrigem === 'SEM_GRADE'
-                        ? 'bg-amber-600 text-white'
-                        : 'bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100'
+                        ? 'bg-amber-500 text-slate-950'
+                        : isDark
+                          ? 'bg-amber-950/70 border border-amber-700/70 text-amber-300 hover:bg-amber-900/70'
+                          : 'bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100'
                     }`}
                     title="Cargas que já estão no WIS mas ainda não foram lançadas no Cronograma (GRADE_V1)"
                   >
@@ -1294,8 +1462,12 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                   onClick={() => setSelectedEmbarque('ALL')}
                   className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
                     selectedEmbarque === 'ALL'
-                      ? 'bg-[#1e4e79] text-white shadow-2xs'
-                      : 'bg-slate-200/80 text-slate-700 hover:bg-slate-300/80'
+                      ? isDark
+                        ? 'bg-sky-500 text-slate-950 shadow-2xs'
+                        : 'bg-[#1e4e79] text-white shadow-2xs'
+                      : isDark
+                        ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                        : 'bg-slate-200/80 text-slate-700 hover:bg-slate-300/80'
                   }`}
                 >
                   Todos
@@ -1307,8 +1479,12 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                     onClick={() => setSelectedEmbarque(prev => (prev === emb ? 'ALL' : emb))}
                     className={`px-2.5 py-1 rounded-md text-[11px] font-bold font-mono transition-all cursor-pointer ${
                       selectedEmbarque === emb
-                        ? 'bg-[#1e4e79] text-white shadow-2xs'
-                        : 'bg-slate-200/80 text-slate-700 hover:bg-slate-300/80'
+                        ? isDark
+                          ? 'bg-sky-500 text-slate-950 shadow-2xs'
+                          : 'bg-[#1e4e79] text-white shadow-2xs'
+                        : isDark
+                          ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                          : 'bg-slate-200/80 text-slate-700 hover:bg-slate-300/80'
                     }`}
                   >
                     {emb}
@@ -1319,9 +1495,13 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
           </div>
 
           {/* BLOCO DIREITO: CHECK IN DATA + TURNO + TRANSPORTADOR + BUSCA */}
-          <div className="xl:col-span-3 flex flex-col justify-between gap-1.5 bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+          <div
+            className={`xl:col-span-3 flex flex-col justify-between gap-1.5 border rounded-xl p-2.5 ${
+              isDark ? 'bg-[#111c30] border-slate-700/80' : 'bg-slate-50 border-slate-200'
+            }`}
+          >
             <div className="flex items-center gap-1.5">
-              <CalendarDays size={13} className="text-slate-500 shrink-0" />
+              <CalendarDays size={13} className={isDark ? 'text-slate-400 shrink-0' : 'text-slate-500 shrink-0'} />
               <select
                 value={selectedDate}
                 onChange={e => {
@@ -1329,7 +1509,11 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                   setSelectedTurno('ALL')
                   setSelectedEmbarque('ALL')
                 }}
-                className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 outline-none cursor-pointer"
+                className={`flex-1 min-w-0 px-2 py-1 rounded-lg border text-xs font-bold outline-none cursor-pointer ${
+                  isDark
+                    ? 'border-slate-600 bg-[#0b1220] text-slate-100 [color-scheme:dark]'
+                    : 'border-slate-300 bg-white text-slate-800'
+                }`}
                 title="Data Check in"
               >
                 <option value="ALL">Data: Todas ({availableDates.length})</option>
@@ -1343,7 +1527,11 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                   setSelectedTurno(e.target.value)
                   setSelectedEmbarque('ALL')
                 }}
-                className="w-28 shrink-0 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 outline-none cursor-pointer"
+                className={`w-28 shrink-0 px-2 py-1 rounded-lg border text-xs font-bold outline-none cursor-pointer ${
+                  isDark
+                    ? 'border-slate-600 bg-[#0b1220] text-slate-100 [color-scheme:dark]'
+                    : 'border-slate-300 bg-white text-slate-800'
+                }`}
                 title="Filtrar por Turno"
               >
                 <option value="ALL">Turno: Todos</option>
@@ -1354,11 +1542,15 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-1.5">
-              <Truck size={13} className="text-slate-500 shrink-0" />
+              <Truck size={13} className={isDark ? 'text-slate-400 shrink-0' : 'text-slate-500 shrink-0'} />
               <select
                 value={selectedTransportador}
                 onChange={e => setSelectedTransportador(e.target.value)}
-                className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 outline-none cursor-pointer"
+                className={`flex-1 min-w-0 px-2 py-1 rounded-lg border text-xs font-semibold outline-none cursor-pointer ${
+                  isDark
+                    ? 'border-slate-600 bg-[#0b1220] text-slate-100 [color-scheme:dark]'
+                    : 'border-slate-300 bg-white text-slate-700'
+                }`}
               >
                 <option value="ALL">Transportador: Todos ({availableTransportadores.length})</option>
                 {availableTransportadores.map(t => (
@@ -1387,7 +1579,11 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                 }}
                 placeholder="Buscar 1 ou vários (vírgula, espaço ou colar Excel)..."
                 title="Você pode buscar múltiplos IDs, destinos ou portas separados por vírgula, espaço ou colando uma coluna do Excel"
-                className="w-full pl-7 pr-6 py-1 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 placeholder:text-slate-400 outline-none focus:border-blue-500"
+                className={`w-full pl-7 pr-6 py-1 rounded-lg border text-xs outline-none focus:border-sky-500 ${
+                  isDark
+                    ? 'border-slate-600 bg-[#0b1220] text-slate-100 placeholder:text-slate-500'
+                    : 'border-slate-300 bg-white text-slate-800 placeholder:text-slate-400'
+                }`}
               />
               {searchTerm && (
                 <button
@@ -1457,18 +1653,22 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
       )}
 
       {/* TABELA PRINCIPAL CHECK-IN 994 */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+      <div
+        className={`rounded-2xl border shadow-2xs overflow-hidden transition-colors ${
+          isDark ? 'bg-[#0f172a] border-slate-700/80' : 'bg-white border-slate-200'
+        }`}
+      >
         {loading ? (
-          <div className="p-16 flex flex-col items-center justify-center gap-3 text-slate-500">
-            <Loader2 size={28} className="animate-spin text-[#1e4e79]" />
+          <div className={`p-16 flex flex-col items-center justify-center gap-3 ${isDark ? 'text-slate-300' : 'text-slate-500'}`}>
+            <Loader2 size={28} className={`animate-spin ${isDark ? 'text-sky-400' : 'text-[#1e4e79]'}`} />
             <span className="text-xs font-semibold">
               Cruzando Base WIS50 × Plano Cortado (PCP) × Cronograma...
             </span>
           </div>
         ) : filteredRows.length === 0 ? (
           <div className="p-16 flex flex-col items-center justify-center gap-2 text-center">
-            <Database size={32} className="text-slate-300" />
-            <p className="text-sm font-bold text-slate-700">
+            <Database size={32} className={isDark ? 'text-slate-600' : 'text-slate-300'} />
+            <p className={`text-sm font-bold ${isDark ? 'text-slate-200' : 'text-slate-700'}`}>
               {groupedRows.length === 0
                 ? 'Nenhuma base do Check in Expedição carregada ainda'
                 : 'Nenhuma carga encontrada para os filtros selecionados'}
@@ -1487,11 +1687,18 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                 <tr>
                   <th
                     colSpan={3}
-                    className="bg-slate-200 text-slate-800 text-[10px] font-black italic uppercase tracking-wider py-1 border border-slate-400 text-center"
+                    className={`text-[10px] font-black italic uppercase tracking-wider py-1 border text-center ${
+                      isDark
+                        ? 'bg-[#1e293b] text-slate-100 border-slate-600'
+                        : 'bg-slate-200 text-slate-800 border-slate-400'
+                    }`}
                   >
                     Status
                   </th>
-                  <th colSpan={16} className="bg-slate-50 border-b border-slate-300" />
+                  <th
+                    colSpan={16}
+                    className={isDark ? 'bg-[#0b1220] border-b border-slate-700' : 'bg-slate-50 border-b border-slate-300'}
+                  />
                 </tr>
 
                 {/* Cabeçalhos das colunas */}
@@ -1499,19 +1706,31 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                   {/* 3 colunas Status */}
                   <th
                     onClick={() => handleSort('pctSeparado')}
-                    className="bg-[#4f81bd] text-white font-bold italic text-[10px] px-2 py-1.5 border border-slate-400 text-center whitespace-nowrap cursor-pointer hover:bg-[#3e6ea8]"
+                    className={`text-white font-bold italic text-[10px] px-2 py-1.5 border text-center whitespace-nowrap cursor-pointer ${
+                      isDark
+                        ? 'bg-[#1e40af] border-slate-600 hover:bg-[#1d4ed8]'
+                        : 'bg-[#4f81bd] border-slate-400 hover:bg-[#3e6ea8]'
+                    }`}
                   >
                     Qnt Separado
                   </th>
                   <th
                     onClick={() => handleSort('pctValidada')}
-                    className="bg-[#4f81bd] text-white font-bold italic text-[10px] px-2 py-1.5 border border-slate-400 text-center whitespace-nowrap cursor-pointer hover:bg-[#3e6ea8]"
+                    className={`text-white font-bold italic text-[10px] px-2 py-1.5 border text-center whitespace-nowrap cursor-pointer ${
+                      isDark
+                        ? 'bg-[#1e40af] border-slate-600 hover:bg-[#1d4ed8]'
+                        : 'bg-[#4f81bd] border-slate-400 hover:bg-[#3e6ea8]'
+                    }`}
                   >
                     Qnt Validada
                   </th>
                   <th
                     onClick={() => handleSort('pctFaturada')}
-                    className="bg-[#4f81bd] text-white font-bold italic text-[10px] px-2 py-1.5 border border-slate-400 text-center whitespace-nowrap cursor-pointer hover:bg-[#3e6ea8]"
+                    className={`text-white font-bold italic text-[10px] px-2 py-1.5 border text-center whitespace-nowrap cursor-pointer ${
+                      isDark
+                        ? 'bg-[#1e40af] border-slate-600 hover:bg-[#1d4ed8]'
+                        : 'bg-[#4f81bd] border-slate-400 hover:bg-[#3e6ea8]'
+                    }`}
                   >
                     Qnt PÇS FAT
                   </th>
@@ -1545,7 +1764,11 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                     <th
                       key={col.key}
                       onClick={() => handleSort(col.key)}
-                      className={`bg-[#1f3864] ${col.accent || 'text-white'} font-bold italic text-[10px] px-2 py-1.5 border border-slate-500/60 whitespace-nowrap cursor-pointer hover:bg-[#16294a] select-none ${
+                      className={`${
+                        isDark
+                          ? 'bg-[#0c1a33] border-slate-700 hover:bg-[#13284d]'
+                          : 'bg-[#1f3864] border-slate-500/60 hover:bg-[#16294a]'
+                      } ${col.accent || 'text-white'} font-bold italic text-[10px] px-2 py-1.5 border whitespace-nowrap cursor-pointer select-none ${
                         col.align === 'right'
                           ? 'text-right'
                           : col.align === 'center'
@@ -1567,12 +1790,20 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
 
               <tbody>
                 {filteredRows.map(row => {
-                  const rowBg =
-                    row.origemStatus === 'SO_CRONOGRAMA'
+                  const rowBg = isDark
+                    ? row.origemStatus === 'SO_CRONOGRAMA'
+                      ? 'bg-indigo-950/60 hover:bg-indigo-900/60'
+                      : row.origemStatus === 'SEM_GRADE'
+                        ? 'bg-amber-950/45 hover:bg-amber-900/50'
+                        : 'odd:bg-[#111c30] even:bg-[#0b1323] hover:bg-sky-950/70'
+                    : row.origemStatus === 'SO_CRONOGRAMA'
                       ? 'bg-indigo-50/75 hover:bg-indigo-100/80'
                       : row.origemStatus === 'SEM_GRADE'
                         ? 'bg-amber-50/75 hover:bg-amber-100/80'
                         : 'odd:bg-[#edf2f8] even:bg-white hover:bg-blue-100/70'
+                  const txtStrong = isDark ? 'text-white' : 'text-slate-900'
+                  const txtMain = isDark ? 'text-slate-100' : 'text-slate-800'
+                  const txtMuted = isDark ? 'text-slate-300' : 'text-slate-700'
                   return (
                   <tr
                     key={row.key}
@@ -1580,44 +1811,44 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                   >
                     {/* 3 colunas Status com mapa de calor */}
                     <td
-                      className={`px-2 py-1 text-center border border-slate-400/80 whitespace-nowrap tabular-nums ${getHeatmapClass(row.pctSeparado)}`}
+                      className={`px-2 py-1 text-center border ${statusBorder} whitespace-nowrap tabular-nums ${getHeatmapClass(row.pctSeparado)}`}
                     >
                       {Math.round(row.pctSeparado)}%
                     </td>
                     <td
-                      className={`px-2 py-1 text-center border border-slate-400/80 whitespace-nowrap tabular-nums ${getHeatmapClass(row.pctValidada)}`}
+                      className={`px-2 py-1 text-center border ${statusBorder} whitespace-nowrap tabular-nums ${getHeatmapClass(row.pctValidada)}`}
                     >
                       {Math.round(row.pctValidada)}%
                     </td>
                     <td
-                      className={`px-2 py-1 text-center border border-slate-400/80 whitespace-nowrap tabular-nums ${getHeatmapClass(row.pctFaturada)}`}
+                      className={`px-2 py-1 text-center border ${statusBorder} whitespace-nowrap tabular-nums ${getHeatmapClass(row.pctFaturada)}`}
                     >
                       {Math.round(row.pctFaturada)}%
                     </td>
 
                     {/* Dados da carga */}
-                    <td className="px-2 py-1 text-center font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap">
+                    <td className={`px-2 py-1 text-center font-semibold ${txtMain} border ${cellBorder} whitespace-nowrap`}>
                       {row.dataCheckin}
                     </td>
-                    <td className="px-2 py-1 text-center font-bold text-slate-700 border border-slate-300/80 whitespace-nowrap">
+                    <td className={`px-2 py-1 text-center font-bold ${txtMuted} border ${cellBorder} whitespace-nowrap`}>
                       {row.turno}
                     </td>
-                    <td className="px-2 py-1 text-center font-mono font-semibold text-slate-700 border border-slate-300/80 whitespace-nowrap">
+                    <td className={`px-2 py-1 text-center font-mono font-semibold ${txtMuted} border ${cellBorder} whitespace-nowrap`}>
                       {row.embarque}
                     </td>
                     <td
-                      className="px-2 py-1 text-left font-bold text-slate-900 border border-slate-300/80 whitespace-nowrap max-w-[230px] truncate"
+                      className={`px-2 py-1 text-left font-bold ${txtStrong} border ${cellBorder} whitespace-nowrap max-w-[230px] truncate`}
                       title={row.destino}
                     >
                       {row.destino}
                     </td>
                     <td
-                      className="px-2 py-1 text-left font-medium text-slate-700 border border-slate-300/80 whitespace-nowrap max-w-[160px] truncate"
+                      className={`px-2 py-1 text-left font-medium ${txtMuted} border ${cellBorder} whitespace-nowrap max-w-[160px] truncate`}
                       title={row.transportador}
                     >
                       {row.transportador}
                     </td>
-                    <td className="px-2 py-1 text-center font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap">
+                    <td className={`px-2 py-1 text-center font-mono font-semibold ${txtMain} border ${cellBorder} whitespace-nowrap`}>
                       <div className="inline-flex items-center gap-1.5">
                         <span>{row.idCargaPcp}</span>
                         {row.origemStatus === 'SO_CRONOGRAMA' && (
@@ -1630,7 +1861,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                         )}
                         {row.origemStatus === 'SEM_GRADE' && (
                           <span
-                            className="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[9px] font-sans font-bold uppercase tracking-tight"
+                            className="px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 text-[9px] font-sans font-bold uppercase tracking-tight"
                             title="Presente no WIS50, ainda não lançado na Grade/Cronograma"
                           >
                             Sem Grade
@@ -1638,34 +1869,34 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                         )}
                       </div>
                     </td>
-                    <td className="px-2 py-1 text-center font-mono text-slate-700 border border-slate-300/80 whitespace-nowrap">
+                    <td className={`px-2 py-1 text-center font-mono ${txtMuted} border ${cellBorder} whitespace-nowrap`}>
                       {row.cdPorta}
                     </td>
-                    <td className="px-2 py-1 text-center font-mono font-bold text-slate-900 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                    <td className={`px-2 py-1 text-center font-mono font-bold ${txtStrong} border ${cellBorder} whitespace-nowrap tabular-nums`}>
                       {fmtInt(row.qntProduto)}
                     </td>
-                    <td className="px-2 py-1 text-center font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                    <td className={`px-2 py-1 text-center font-mono font-semibold ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
                       {row.qntSeparado > 0 ? fmtInt(row.qntSeparado) : ''}
                     </td>
-                    <td className="px-2 py-1 text-center font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                    <td className={`px-2 py-1 text-center font-mono font-semibold ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
                       {row.qntConferido > 0 ? fmtInt(row.qntConferido) : ''}
                     </td>
-                    <td className="px-2 py-1 text-center font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                    <td className={`px-2 py-1 text-center font-mono font-semibold ${row.qntCancelado > 0 && isDark ? 'text-amber-300' : txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
                       {fmtInt(row.qntCancelado)}
                     </td>
-                    <td className="px-2 py-1 text-center font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                    <td className={`px-2 py-1 text-center font-mono font-semibold ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
                       {row.pcsFaturada > 0 ? fmtInt(row.pcsFaturada) : ''}
                     </td>
-                    <td className="px-2 py-1 text-center font-mono text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                    <td className={`px-2 py-1 text-center font-mono ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
                       {fmtDec(row.qntM3, 1)}
                     </td>
-                    <td className="px-2 py-1 text-center font-mono text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                    <td className={`px-2 py-1 text-center font-mono ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
                       {fmtDec(row.cubagemS, 1)}
                     </td>
-                    <td className="px-2 py-1 text-center font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                    <td className={`px-2 py-1 text-center font-mono font-semibold ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
                       {fmtInt(row.pcsAltoBaixo)}
                     </td>
-                    <td className="px-2 py-1 text-center font-mono font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap tabular-nums">
+                    <td className={`px-2 py-1 text-center font-mono font-semibold ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
                       {Math.round(row.pctAltoBaixo)}%
                     </td>
                   </tr>
@@ -1675,7 +1906,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
 
               {/* RODAPÉ TOTAL GERAL */}
               <tfoot className="sticky bottom-0 z-10">
-                <tr className="bg-[#1f3864] text-white font-black text-[11px]">
+                <tr className={`${isDark ? 'bg-[#0c1a33]' : 'bg-[#1f3864]'} text-white font-black text-[11px]`}>
                   <td
                     className={`px-2 py-1.5 text-center border border-slate-400 tabular-nums ${getHeatmapClass(totals.pctPcs)}`}
                   >

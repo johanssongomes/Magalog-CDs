@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { ClipboardCheck, Layers, Clock, ShieldAlert } from 'lucide-react'
+import { ClipboardCheck, Layers, Clock, ShieldAlert, Moon, Sun } from 'lucide-react'
 import { useAuth } from '../lib/authContext'
 import { CheckInExpedicaoBaseSubpage } from './CheckInExpedicaoBaseSubpage'
 import { CheckInExpedicaoDashboardSubpage } from './CheckInExpedicaoDashboardSubpage'
@@ -82,6 +82,20 @@ export const CheckInExpedicaoTab: React.FC = () => {
     return '1'
   })
 
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('magalog_pcp_checkin_dark_mode') === '1'
+    } catch {
+      return false
+    }
+  })
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('magalog_pcp_checkin_dark_mode', darkMode ? '1' : '0')
+    } catch {}
+  }, [darkMode])
+
   useEffect(() => {
     if (allowedSubpages.length > 0 && !allowedSubpages.some(sp => sp.id === subPage)) {
       setSubPage(allowedSubpages[0].id)
@@ -110,13 +124,27 @@ export const CheckInExpedicaoTab: React.FC = () => {
 
   const current = allowedSubpages.find(sp => sp.id === subPage) || allowedSubpages[0]
 
+  const isDarkActive = darkMode && current.id === '1'
+
   return (
     <div className="space-y-4">
       {/* SUB-NAVEGAÇÃO CHECK IN EXPEDIÇÃO */}
-      <div className="bg-white rounded-2xl border border-slate-200 px-3 py-2 shadow-2xs flex items-center justify-between gap-3 flex-wrap">
+      <div
+        className={`rounded-2xl border px-3 py-2 shadow-2xs flex items-center justify-between gap-3 flex-wrap transition-colors ${
+          isDarkActive
+            ? 'bg-[#0f172a] border-slate-700/80 text-slate-100'
+            : 'bg-white border-slate-200'
+        }`}
+      >
         <div className="flex items-center gap-1.5 flex-wrap">
-          <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-black mr-1">
-            <ClipboardCheck size={14} className="text-blue-600" />
+          <div
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-black mr-1 ${
+              isDarkActive
+                ? 'bg-slate-800 text-slate-100 border border-slate-700'
+                : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            <ClipboardCheck size={14} className={isDarkActive ? 'text-sky-400' : 'text-blue-600'} />
             Check in Expedição
           </div>
           {allowedSubpages.map(sp => {
@@ -129,7 +157,9 @@ export const CheckInExpedicaoTab: React.FC = () => {
                 className={`min-w-[38px] px-3.5 py-1.5 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                   isActive
                     ? sp.pillActive
-                    : 'text-slate-600 hover:bg-slate-100 border border-slate-200/80'
+                    : isDarkActive
+                      ? 'text-slate-300 hover:bg-slate-800 border border-slate-700'
+                      : 'text-slate-600 hover:bg-slate-100 border border-slate-200/80'
                 }`}
               >
                 {sp.label}
@@ -138,14 +168,38 @@ export const CheckInExpedicaoTab: React.FC = () => {
           })}
         </div>
 
-        <span className="text-[11px] font-medium text-slate-400 hidden sm:inline">
-          Check in Expedição • {current.title}
-        </span>
+        <div className="flex items-center gap-2.5">
+          {current.id === '1' && (
+            <button
+              type="button"
+              onClick={() => setDarkMode(v => !v)}
+              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1.5 border transition-all cursor-pointer ${
+                darkMode
+                  ? 'bg-amber-400/15 border-amber-400/40 text-amber-300 hover:bg-amber-400/25'
+                  : 'bg-slate-900 border-slate-800 text-slate-100 hover:bg-slate-800'
+              }`}
+              title={darkMode ? 'Alternar para tema claro' : 'Alternar para tema escuro'}
+            >
+              {darkMode ? <Sun size={13} /> : <Moon size={13} />}
+              {darkMode ? 'Tema Claro' : 'Tema Escuro'}
+            </button>
+          )}
+          <span
+            className={`text-[11px] font-medium hidden sm:inline ${
+              isDarkActive ? 'text-slate-400' : 'text-slate-400'
+            }`}
+          >
+            Check in Expedição • {current.title}
+          </span>
+        </div>
       </div>
 
       {/* CONTEÚDO DA SUBPÁGINA */}
       {current.id === '1' ? (
-        <CheckInExpedicaoDashboardSubpage />
+        <CheckInExpedicaoDashboardSubpage
+          darkMode={darkMode}
+          onToggleDarkMode={() => setDarkMode(v => !v)}
+        />
       ) : current.id === '4' ? (
         <CheckInExpedicaoBaseSubpage />
       ) : (
