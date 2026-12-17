@@ -46,6 +46,7 @@ interface CheckInGroupRow {
   key: string
   origemStatus: CheckInOrigemStatus
   dataCheckin: string
+  turno: string
   embarque: string
   destino: string
   transportador: string
@@ -160,6 +161,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
 
   // Filtros
   const [selectedDate, setSelectedDate] = useState<string>('ALL')
+  const [selectedTurno, setSelectedTurno] = useState<string>('ALL')
   const [selectedEmbarque, setSelectedEmbarque] = useState<string>('ALL')
   const [selectedTransportador, setSelectedTransportador] = useState<string>('ALL')
   const [selectedOrigem, setSelectedOrigem] = useState<'ALL' | CheckInOrigemStatus>('ALL')
@@ -402,6 +404,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
       {
         origemStatus: CheckInOrigemStatus
         dataCheckin: string
+        turno: string
         embarque: string
         destino: string
         transportador: string
@@ -444,6 +447,8 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
         formatEmbarqueTime(r.DT_CARREGAMENTO_PCP) ||
         '-'
 
+      const turno = (crono?.turno && String(crono.turno).trim()) || '-'
+
       // Destino: se DS_MODAL_FRETE for REFAT TRANSFERENCIA, ESTORNO FILIAL ou AUDITORIA INVENTARIO -> "Reversa DQS"
       const modalNorm = String(r.DS_MODAL_FRETE ?? '')
         .trim()
@@ -473,6 +478,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
         g = {
           origemStatus: crono ? 'AMBOS' : 'SEM_GRADE',
           dataCheckin,
+          turno,
           embarque,
           destino,
           transportador,
@@ -556,6 +562,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
         key,
         origemStatus: g.origemStatus,
         dataCheckin: g.dataCheckin,
+        turno: g.turno,
         embarque: g.embarque,
         destino: g.destino,
         transportador: g.transportador,
@@ -607,6 +614,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
         key: `CRONO_ONLY|${id}|${cDate}`,
         origemStatus: 'SO_CRONOGRAMA',
         dataCheckin: cDate,
+        turno: (crono.turno && String(crono.turno).trim()) || '-',
         embarque: formatEmbarqueTime(crono.faixaCarreg) || '-',
         destino: (carga?.destino && carga.destino.trim()) || (crono.rota && crono.rota.trim()) || '-',
         transportador:
@@ -642,14 +650,24 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
     return Array.from(set).sort((a, b) => dateSortKey(b) - dateSortKey(a))
   }, [groupedRows])
 
+  const availableTurnos = useMemo(() => {
+    const set = new Set<string>()
+    for (const r of groupedRows) {
+      if (selectedDate !== 'ALL' && r.dataCheckin !== selectedDate) continue
+      if (r.turno && r.turno !== '-') set.add(r.turno)
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true }))
+  }, [groupedRows, selectedDate])
+
   const availableEmbarques = useMemo(() => {
     const set = new Set<string>()
     for (const r of groupedRows) {
       if (selectedDate !== 'ALL' && r.dataCheckin !== selectedDate) continue
+      if (selectedTurno !== 'ALL' && r.turno !== selectedTurno) continue
       if (r.embarque && r.embarque !== '-') set.add(r.embarque)
     }
     return Array.from(set).sort()
-  }, [groupedRows, selectedDate])
+  }, [groupedRows, selectedDate, selectedTurno])
 
   const availableTransportadores = useMemo(() => {
     const set = new Set<string>()
@@ -667,6 +685,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
     let semGrade = 0
     for (const r of groupedRows) {
       if (selectedDate !== 'ALL' && r.dataCheckin !== selectedDate) continue
+      if (selectedTurno !== 'ALL' && r.turno !== selectedTurno) continue
       if (selectedEmbarque !== 'ALL' && r.embarque !== selectedEmbarque) continue
       if (selectedTransportador !== 'ALL' && r.transportador !== selectedTransportador) continue
       all++
@@ -675,13 +694,14 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
       else if (r.origemStatus === 'SEM_GRADE') semGrade++
     }
     return { all, ambos, soCrono, semGrade }
-  }, [groupedRows, selectedDate, selectedEmbarque, selectedTransportador])
+  }, [groupedRows, selectedDate, selectedTurno, selectedEmbarque, selectedTransportador])
 
   // Linhas filtradas e ordenadas
   const filteredRows = useMemo(() => {
     const q = searchTerm.trim().toLowerCase()
     const list = groupedRows.filter(r => {
       if (selectedDate !== 'ALL' && r.dataCheckin !== selectedDate) return false
+      if (selectedTurno !== 'ALL' && r.turno !== selectedTurno) return false
       if (selectedEmbarque !== 'ALL' && r.embarque !== selectedEmbarque) return false
       if (selectedTransportador !== 'ALL' && r.transportador !== selectedTransportador) return false
       if (selectedOrigem !== 'ALL' && r.origemStatus !== selectedOrigem) return false
@@ -692,6 +712,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
         r.idCargaPcp.toLowerCase().includes(q) ||
         r.cdPorta.toLowerCase().includes(q) ||
         r.dataCheckin.toLowerCase().includes(q) ||
+        r.turno.toLowerCase().includes(q) ||
         r.embarque.toLowerCase().includes(q)
       )
     })
@@ -714,7 +735,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
     })
 
     return list
-  }, [groupedRows, selectedDate, selectedEmbarque, selectedTransportador, selectedOrigem, searchTerm, sortCol, sortAsc])
+  }, [groupedRows, selectedDate, selectedTurno, selectedEmbarque, selectedTransportador, selectedOrigem, searchTerm, sortCol, sortAsc])
 
   // Totais Gerais (para Cards KPI + Rodapé)
   const totals = useMemo(() => {
@@ -789,6 +810,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
       'Qnt Validada %': `${Math.round(r.pctValidada)}%`,
       'Qnt PÇS FAT %': `${Math.round(r.pctFaturada)}%`,
       'Data Check in': r.dataCheckin,
+      Turno: r.turno,
       Embarque: r.embarque,
       Destino: r.destino,
       Transportador: r.transportador,
@@ -1173,22 +1195,37 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
             </div>
           </div>
 
-          {/* BLOCO DIREITO: CHECK IN DATA + TRANSPORTADOR + BUSCA */}
+          {/* BLOCO DIREITO: CHECK IN DATA + TURNO + TRANSPORTADOR + BUSCA */}
           <div className="xl:col-span-3 flex flex-col justify-between gap-1.5 bg-slate-50 border border-slate-200 rounded-xl p-2.5">
             <div className="flex items-center gap-1.5">
               <CalendarDays size={13} className="text-slate-500 shrink-0" />
-              <span className="text-[10px] font-bold text-slate-500 uppercase shrink-0">Check in data:</span>
               <select
                 value={selectedDate}
                 onChange={e => {
                   setSelectedDate(e.target.value)
+                  setSelectedTurno('ALL')
                   setSelectedEmbarque('ALL')
                 }}
                 className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 outline-none cursor-pointer"
+                title="Data Check in"
               >
-                <option value="ALL">Todas ({availableDates.length})</option>
+                <option value="ALL">Data: Todas ({availableDates.length})</option>
                 {availableDates.map(d => (
                   <option key={d} value={d}>{d}</option>
+                ))}
+              </select>
+              <select
+                value={selectedTurno}
+                onChange={e => {
+                  setSelectedTurno(e.target.value)
+                  setSelectedEmbarque('ALL')
+                }}
+                className="w-24 shrink-0 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 outline-none cursor-pointer"
+                title="Filtrar por Turno"
+              >
+                <option value="ALL">Turno: Todos</option>
+                {availableTurnos.map(t => (
+                  <option key={t} value={t}>Turno {t}</option>
                 ))}
               </select>
             </div>
@@ -1318,7 +1355,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                   >
                     Status
                   </th>
-                  <th colSpan={15} className="bg-slate-50 border-b border-slate-300" />
+                  <th colSpan={16} className="bg-slate-50 border-b border-slate-300" />
                 </tr>
 
                 {/* Cabeçalhos das colunas */}
@@ -1347,6 +1384,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                   {(
                     [
                       { key: 'dataCheckin', label: 'Data Check in', align: 'center' },
+                      { key: 'turno', label: 'Turno', align: 'center' },
                       { key: 'embarque', label: 'Embarque', align: 'center' },
                       { key: 'destino', label: 'Destino', align: 'left' },
                       { key: 'transportador', label: 'Transportador', align: 'left' },
@@ -1424,6 +1462,9 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                     {/* Dados da carga */}
                     <td className="px-2 py-1 text-center font-semibold text-slate-800 border border-slate-300/80 whitespace-nowrap">
                       {row.dataCheckin}
+                    </td>
+                    <td className="px-2 py-1 text-center font-bold text-slate-700 border border-slate-300/80 whitespace-nowrap">
+                      {row.turno}
                     </td>
                     <td className="px-2 py-1 text-center font-mono font-semibold text-slate-700 border border-slate-300/80 whitespace-nowrap">
                       {row.embarque}
@@ -1514,7 +1555,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
                   >
                     {Math.round(totals.pctFaturada)}%
                   </td>
-                  <td colSpan={6} className="px-2.5 py-1.5 text-left uppercase tracking-wider border border-slate-500/60">
+                  <td colSpan={7} className="px-2.5 py-1.5 text-left uppercase tracking-wider border border-slate-500/60">
                     Total Geral ({filteredRows.length} cargas)
                   </td>
                   <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
