@@ -74,6 +74,21 @@ function normalizeId(raw: unknown): string {
   return cleaned.replace(/^0+(?=\d)/, '')
 }
 
+/**
+ * Extrai todos os IDs de carga presentes em uma célula do Cronograma
+ * (suporta múltiplos IDs juntos separados por /, vírgula, +, -, espaço ou quebra de linha).
+ */
+function extractCargaIds(raw: unknown): string[] {
+  const s = String(raw ?? '').trim()
+  if (!s) return []
+  const matches = s.match(/\d{4,}/g)
+  if (matches && matches.length > 0) {
+    return Array.from(new Set(matches.map(m => normalizeId(m)).filter(Boolean)))
+  }
+  const single = normalizeId(s)
+  return single ? [single] : []
+}
+
 function formatDateFromRaw(raw: unknown): string {
   const s = String(raw ?? '').trim()
   if (!s) return ''
@@ -396,23 +411,25 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
     }
   }
 
-  // Índices de cruzamento por ID_CARGA_PCP
+  // Índices de cruzamento por ID_CARGA_PCP (suporta múltiplos IDs na mesma célula da GRADE_V1)
   const cronoByCarga = useMemo(() => {
     const map = new Map<string, GradeCronogramaRow>()
     for (const r of cronogramaRows) {
-      const id = normalizeId(r.idCarga)
-      if (!id) continue
-      // Mantém a entrada mais recente caso haja duplicidade de data
-      const prev = map.get(id)
-      if (!prev || dateSortKey(r.data) >= dateSortKey(prev.data)) {
-        map.set(id, r)
+      const ids = extractCargaIds(r.idCarga)
+      if (ids.length === 0) continue
+      for (const id of ids) {
+        // Mantém a entrada mais recente caso haja duplicidade de data
+        const prev = map.get(id)
+        if (!prev || dateSortKey(r.data) >= dateSortKey(prev.data)) {
+          map.set(id, r)
+        }
       }
     }
     return map
   }, [cronogramaRows])
 
   const cargaById = useMemo(() => {
-    const map = new Map<string, { destino: string; transportador: string }>()
+    const map = new Map<string, { destino: string; transportador: string; pecas: number; cubagem: number }>()
     for (const c of cargaList) {
       const id = normalizeId(c.id_carga)
       if (!id) continue
@@ -430,6 +447,8 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
       map.set(id, {
         destino,
         transportador: String(c.transportador || '').trim(),
+        pecas: Number(c.pecas || 0) || 0,
+        cubagem: Number(c.cubagem || 0) || 0,
       })
     }
     return map
@@ -635,8 +654,8 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
     const addedCronoOnly = new Set<string>()
 
     for (const crono of cronogramaRows) {
-      const id = normalizeId(crono.idCarga)
-      if (!id || seenCargaIds.has(id) || addedCronoOnly.has(id)) continue
+      const ids = extractCargaIds(crono.idCarga)
+      if (ids.length === 0) continue
 
       const cDate = String(crono.data || '').trim()
       if (!cDate) continue
@@ -647,37 +666,40 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
         (selectedDate !== 'ALL' && cDate === selectedDate)
       if (!inRange) continue
 
-      addedCronoOnly.add(id)
-      const carga = cargaById.get(id)
-      const qntProd = Number(crono.pecas || 0) || 0
-      const qntM3 = Number(crono.cubTotal || 0) || 0
+      for (const id of ids) {
+        if (seenCargaIds.has(id) || addedCronoOnly.has(id)) continue
+        addedCronoOnly.add(id)
+        const carga = cargaById.get(id)
+        const qntProd = ids.length === 1 ? Number(crono.pecas || 0) || 0 : Number(carga?.pecas || 0) || 0
+        const qntM3 = ids.length === 1 ? Number(crono.cubTotal || 0) || 0 : Number(carga?.cubagem || 0) || 0
 
-      result.push({
-        key: `CRONO_ONLY|${id}|${cDate}`,
-        origemStatus: 'SO_CRONOGRAMA',
-        dataCheckin: cDate,
-        turno: (crono.turno && String(crono.turno).trim()) || '-',
-        embarque: formatEmbarqueTime(crono.faixaCarreg) || '-',
-        destino: (carga?.destino && carga.destino.trim()) || (crono.rota && crono.rota.trim()) || '-',
-        transportador:
-          (crono.transportador && crono.transportador.trim()) ||
-          (carga?.transportador && carga.transportador.trim()) ||
-          '-',
-        idCargaPcp: id,
-        cdPorta: '-',
-        qntProduto: qntProd,
-        qntSeparado: 0,
-        qntConferido: 0,
-        qntCancelado: 0,
-        pcsFaturada: 0,
-        qntM3,
-        cubagemS: 0,
-        pcsAltoBaixo: 0,
-        pctSeparado: 0,
-        pctValidada: 0,
-        pctFaturada: 0,
-        pctAltoBaixo: 100,
-      })
+        result.push({
+          key: `CRONO_ONLY|${id}|${cDate}`,
+          origemStatus: 'SO_CRONOGRAMA',
+          dataCheckin: cDate,
+          turno: (crono.turno && String(crono.turno).trim()) || '-',
+          embarque: formatEmbarqueTime(crono.faixaCarreg) || '-',
+          destino: (carga?.destino && carga.destino.trim()) || (crono.rota && crono.rota.trim()) || '-',
+          transportador:
+            (crono.transportador && crono.transportador.trim()) ||
+            (carga?.transportador && carga.transportador.trim()) ||
+            '-',
+          idCargaPcp: id,
+          cdPorta: '-',
+          qntProduto: qntProd,
+          qntSeparado: 0,
+          qntConferido: 0,
+          qntCancelado: 0,
+          pcsFaturada: 0,
+          qntM3,
+          cubagemS: 0,
+          pcsAltoBaixo: 0,
+          pctSeparado: 0,
+          pctValidada: 0,
+          pctFaturada: 0,
+          pctAltoBaixo: 100,
+        })
+      }
     }
 
     return result
