@@ -23,6 +23,7 @@ import {
 } from 'lucide-react'
 import {
   fetchCheckInExpedicaoDataset,
+  fetchExpedicaoComandas,
   triggerCheckInExpedicaoSync,
   getCheckInExpedicaoSyncStatus,
   getDefaultDateRange,
@@ -32,6 +33,7 @@ import {
   type CheckInExpedicaoDataset,
   type CheckInExpedicaoSyncStatus,
   type CheckInAutoSyncConfig,
+  type ExpedicaoComandaRecord,
 } from '../lib/checkInExpedicaoService'
 import {
   fetchGradeCronograma,
@@ -50,6 +52,9 @@ interface CheckInGroupRow {
   dataCheckin: string
   turno: string
   embarque: string
+  dataComanda: string
+  liberacaoSaida: string
+  statusComanda: string
   destino: string
   transportador: string
   idCargaPcp: string
@@ -189,6 +194,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
   const [dataset, setDataset] = useState<CheckInExpedicaoDataset | null>(null)
   const [cronogramaRows, setCronogramaRows] = useState<GradeCronogramaRow[]>([])
   const [cargaList, setCargaList] = useState<PcpCarga[]>([])
+  const [comandasList, setComandasList] = useState<ExpedicaoComandaRecord[]>([])
   const [loading, setLoading] = useState<boolean>(true)
   const [refreshing, setRefreshing] = useState<boolean>(false)
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false)
@@ -262,10 +268,16 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         return parts.flat()
       })()
 
-      const [baseData, cronoData, cargaData] = await Promise.all([
+      // 4) Liberação de Comandas (R2 pcp-comandas/ + IndexedDB)
+      const comandasPromise = fetchExpedicaoComandas(forceRefresh)
+        .then(r => r.records || [])
+        .catch(() => [] as ExpedicaoComandaRecord[])
+
+      const [baseData, cronoData, cargaData, comandasData] = await Promise.all([
         basePromise,
         cronoPromise,
         cargaPromise,
+        comandasPromise,
       ])
 
       setDataset(baseData)
@@ -274,6 +286,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       }
       setCronogramaRows(cronoData)
       setCargaList(cargaData)
+      setComandasList(comandasData)
     } finally {
       setLoading(false)
       setRefreshing(false)
@@ -316,12 +329,17 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         if (latest?.manifest?.updated_at && latest.manifest.updated_at !== lastManifestRef.current) {
           lastManifestRef.current = latest.manifest.updated_at
           setDataset(latest)
-          // Atualiza também o Cronograma ao vivo quando chega novo snapshot
+          // Atualiza também o Cronograma e as Comandas quando chega novo snapshot
           fetchGradeCronograma()
             .then(live => {
               if (live.success && live.data?.rows && live.data.rows.length > 0) {
                 setCronogramaRows(live.data.rows)
               }
+            })
+            .catch(() => {})
+          fetchExpedicaoComandas(false)
+            .then(res => {
+              if (res.records.length > 0) setComandasList(res.records)
             })
             .catch(() => {})
         }
@@ -487,6 +505,38 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
     }
     return map
   }, [cargaList])
+
+  const comandaByCarga = useMemo(() => {
+    const map = new Map<string, ExpedicaoComandaRecord>()
+    for (const c of comandasList) {
+      const id = normalizeId(c.idcarga)
+      if (!id) continue
+      const prev = map.get(id)
+      if (!prev || Number(c.commandId || 0) >= Number(prev.commandId || 0)) {
+        map.set(id, c)
+      }
+    }
+    return map
+  }, [comandasList])
+
+  const resolveComandaForIds = useCallback(
+    (ids: string[]): { dataComanda: string; liberacaoSaida: string; statusComanda: string } => {
+      let best: ExpedicaoComandaRecord | undefined
+      for (const id of ids) {
+        const found = comandaByCarga.get(id)
+        if (!found) continue
+        if (!best || Number(found.commandId || 0) > Number(best.commandId || 0)) {
+          best = found
+        }
+      }
+      return {
+        dataComanda: best?.commandDate || '-',
+        liberacaoSaida: best?.releaseOut || '-',
+        statusComanda: best?.statusLabel || '-',
+      }
+    },
+    [comandaByCarga]
+  )
 
   // Agregação principal por carga (replicando exatamente as fórmulas do Excel Check-in 994)
   // + Opção C: inclui cargas que estão só no Cronograma ("Aguard. WIS") e marca cargas do WIS sem Cronograma ("Sem Grade")
@@ -676,12 +726,18 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
               .join(',')
           : '-'
 
+      const rowIds = extractCargaIds(g.idCargaPcp)
+      const cmdInfo = resolveComandaForIds(rowIds)
+
       result.push({
         key,
         origemStatus: g.origemStatus,
         dataCheckin: g.dataCheckin,
         turno: g.turno,
         embarque: g.embarque,
+        dataComanda: cmdInfo.dataComanda,
+        liberacaoSaida: cmdInfo.liberacaoSaida,
+        statusComanda: cmdInfo.statusComanda,
         destino: g.destino,
         transportador: g.transportador,
         idCargaPcp: g.idCargaPcp,
@@ -738,12 +794,17 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       const qntProd = Number(crono.pecas || 0) || 0
       const qntM3 = Number(crono.cubTotal || 0) || 0
 
+      const cmdInfo = resolveComandaForIds(ids)
+
       result.push({
         key: `CRONO_ONLY|${groupIdKey}|${cDate}`,
         origemStatus: 'SO_CRONOGRAMA',
         dataCheckin: cDate,
         turno: (crono.turno && String(crono.turno).trim()) || '-',
         embarque: formatEmbarqueTime(crono.faixaCarreg) || '-',
+        dataComanda: cmdInfo.dataComanda,
+        liberacaoSaida: cmdInfo.liberacaoSaida,
+        statusComanda: cmdInfo.statusComanda,
         destino: firstCargaDestino || (crono.rota && crono.rota.trim()) || '-',
         transportador:
           (crono.transportador && crono.transportador.trim()) ||
@@ -767,7 +828,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
     }
 
     return result
-  }, [dataset, cronogramaRows, cronoByCarga, cargaById, selectedDate])
+  }, [dataset, cronogramaRows, cronoByCarga, cargaById, selectedDate, resolveComandaForIds])
 
   // Opções de filtros dinâmicas
   const availableDates = useMemo(() => {
@@ -834,7 +895,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       if (selectedTransportador !== 'ALL' && r.transportador !== selectedTransportador) return false
       if (selectedOrigem !== 'ALL' && r.origemStatus !== selectedOrigem) return false
       if (terms.length === 0) return true
-      const hay = `${r.destino} ${r.transportador} ${r.idCargaPcp} ${r.cdPorta} ${r.dataCheckin} ${r.turno} ${r.embarque}`.toLowerCase()
+      const hay = `${r.destino} ${r.transportador} ${r.idCargaPcp} ${r.cdPorta} ${r.dataCheckin} ${r.turno} ${r.embarque} ${r.dataComanda} ${r.liberacaoSaida} ${r.statusComanda}`.toLowerCase()
       return terms.some(t => hay.includes(t))
     })
 
@@ -933,6 +994,9 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       'Data Check in': r.dataCheckin,
       Turno: r.turno,
       Embarque: r.embarque,
+      'Data Comanda': r.dataComanda,
+      'Liberação de Saída': r.liberacaoSaida,
+      'Status da Comanda': r.statusComanda,
       Destino: r.destino,
       Transportador: r.transportador,
       ID_CARGA_PCP: r.idCargaPcp,
@@ -1696,7 +1760,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                     Status
                   </th>
                   <th
-                    colSpan={16}
+                    colSpan={19}
                     className={isDark ? 'bg-[#0b1220] border-b border-slate-700' : 'bg-slate-50 border-b border-slate-300'}
                   />
                 </tr>
@@ -1741,6 +1805,9 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                       { key: 'dataCheckin', label: 'Data Check in', align: 'center' },
                       { key: 'turno', label: 'Turno', align: 'center' },
                       { key: 'embarque', label: 'Embarque', align: 'center' },
+                      { key: 'dataComanda', label: 'Data Comanda', align: 'center' },
+                      { key: 'liberacaoSaida', label: 'Liberação de Saída', align: 'center' },
+                      { key: 'statusComanda', label: 'Status da Comanda', align: 'center' },
                       { key: 'destino', label: 'Destino', align: 'left' },
                       { key: 'transportador', label: 'Transportador', align: 'left' },
                       { key: 'idCargaPcp', label: 'ID_CARGA_PCP', align: 'center' },
@@ -1836,6 +1903,37 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                     <td className={`px-2 py-1 text-center font-mono font-semibold ${txtMuted} border ${cellBorder} whitespace-nowrap`}>
                       {row.embarque}
                     </td>
+                    <td className={`px-2 py-1 text-center font-mono text-[10px] ${txtMuted} border ${cellBorder} whitespace-nowrap`}>
+                      {row.dataComanda}
+                    </td>
+                    <td className={`px-2 py-1 text-center font-mono text-[10px] ${txtMuted} border ${cellBorder} whitespace-nowrap`}>
+                      {row.liberacaoSaida}
+                    </td>
+                    <td className={`px-2 py-1 text-center border ${cellBorder} whitespace-nowrap`}>
+                      {row.statusComanda === '-' ? (
+                        <span className={txtMuted}>-</span>
+                      ) : row.statusComanda.toLowerCase().includes('liberado') ? (
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                            isDark
+                              ? 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-300'
+                              : 'bg-emerald-100 border border-emerald-300 text-emerald-800'
+                          }`}
+                        >
+                          {row.statusComanda}
+                        </span>
+                      ) : (
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                            isDark
+                              ? 'bg-amber-500/20 border border-amber-500/40 text-amber-300'
+                              : 'bg-amber-100 border border-amber-300 text-amber-800'
+                          }`}
+                        >
+                          {row.statusComanda}
+                        </span>
+                      )}
+                    </td>
                     <td
                       className={`px-2 py-1 text-left font-bold ${txtStrong} border ${cellBorder} whitespace-nowrap max-w-[230px] truncate`}
                       title={row.destino}
@@ -1922,7 +2020,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                   >
                     {Math.round(totals.pctFaturada)}%
                   </td>
-                  <td colSpan={7} className="px-2.5 py-1.5 text-left uppercase tracking-wider border border-slate-500/60">
+                  <td colSpan={10} className="px-2.5 py-1.5 text-left uppercase tracking-wider border border-slate-500/60">
                     Total Geral ({filteredRows.length} cargas)
                   </td>
                   <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">

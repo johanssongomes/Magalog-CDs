@@ -289,3 +289,81 @@ export async function saveCheckInAutoSyncConfig(
   if (error) throw new Error(error.message)
   return normalized
 }
+
+// ========================================================================
+// LIBERAÇÃO DE COMANDAS (expedicao.magazineluiza.com.br -> R2 pcp-comandas/)
+// ========================================================================
+const COMANDAS_BUCKET = 'pcp-comandas'
+const COMANDAS_IDB_KEY = 'pcp_comandas_v1'
+
+export interface ExpedicaoComandaRecord {
+  idcarga: string
+  commandId: number
+  commandNumber: string
+  commandDate: string
+  releaseOut: string
+  status: string
+  statusLabel: string
+  vehiclePendence: number
+  carPlate?: string
+  carrier?: string
+  driver?: string
+  minutaId?: string
+}
+
+export interface ExpedicaoComandaManifest {
+  updated_at: string
+  branch: number
+  date_from: string
+  date_to: string
+  total_records: number
+  file: string
+}
+
+export async function fetchExpedicaoComandas(
+  forceRefresh = false
+): Promise<{ manifest: ExpedicaoComandaManifest | null; records: ExpedicaoComandaRecord[] }> {
+  const manifest = await fetchStorageManifestJson<ExpedicaoComandaManifest>(
+    COMANDAS_BUCKET,
+    SUPABASE_URL
+  )
+  if (!manifest) return { manifest: null, records: [] }
+
+  const version = manifest.updated_at || String(manifest.total_records || 0)
+  if (!forceRefresh) {
+    const cached = await getCachedBlob<ExpedicaoComandaRecord[]>(COMANDAS_IDB_KEY, version)
+    if (cached && Array.isArray(cached)) {
+      return { manifest, records: cached }
+    }
+  }
+
+  const fname = manifest.file || 'comandas.json'
+  const payload = await fetchVersionedStorageJson<{ records?: ExpedicaoComandaRecord[] }>(
+    `${COMANDAS_IDB_KEY}_raw`,
+    version,
+    buildR2Url(COMANDAS_BUCKET, fname),
+    `${SUPABASE_URL}/storage/v1/object/public/${COMANDAS_BUCKET}/${fname}`
+  )
+  const records = Array.isArray(payload?.records) ? payload.records : []
+  await setCachedBlob(COMANDAS_IDB_KEY, version, records)
+  return { manifest, records }
+}
+
+export async function triggerComandasSync(days = 15): Promise<void> {
+  const nowIso = new Date().toISOString()
+  await supabase
+    .from('performance_metrics')
+    .upsert(
+      {
+        cell_key: 'pcp_comandas_sync_command',
+        value: JSON.stringify({
+          status: 'requested',
+          requested_at: nowIso,
+          days,
+          updated_at: nowIso,
+        }),
+        updated_at: nowIso,
+      },
+      { onConflict: 'cell_key' }
+    )
+}

@@ -78,9 +78,11 @@ PCP_API_BASE = f"https://pcp-api-ui.magazineluiza.com.br/api"
 MOBILE_ENTREGAS_API_BASE = "https://mobile-entregas-api.magazineluiza.com.br"
 SANDIEGO_API_BASE = "https://sandiego.magazineluiza.com.br/api"
 SANDIEGO_SESSION_FILE = BASE_DIR / ".cache" / "sandiego_session.json"
+COMANDAS_API_URL = "https://sonohara-api-internal.magazineluiza.com.br/v1/sonohara-api/command"
 STORAGE_BUCKET = "pcp-api-orders"
 CARGA_STORAGE_BUCKET = "pcp-controle-carga"
 ENTREGAS_STORAGE_BUCKET = "pcp-mobile-entregas"
+COMANDAS_STORAGE_BUCKET = "pcp-comandas"
 CARGA_CACHE_DIR = BASE_DIR / ".cache" / "pcp_carga_daily"
 CARGA_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 CARGA_STATUS_MAP = {
@@ -2408,7 +2410,134 @@ def run_mobile_entregas_live_query(filters: dict, client: PcpApiClient = None) -
 _LIVE_SENTINEL_STARTED = False
 _LIVE_SENTINEL_LOCK = threading.Lock()
 _PROCESSED_QUERY_IDS = set()
-_SYNC_ACTIVE_FLAG = {"running": False, "carga_running": False, "entregas_running": False}
+_SYNC_ACTIVE_FLAG = {"running": False, "carga_running": False, "entregas_running": False, "comandas_running": False}
+
+
+def _format_comanda_status(raw_status: str, vehicle_pendence=0) -> str:
+    st = str(raw_status or "").strip().upper()
+    if st == "DESATIVADO":
+        return "Veículo Liberado"
+    if st == "ATIVO":
+        return "Ag.Liberação (Pend.)" if int(vehicle_pendence or 0) == 1 else "Ag.Liberação"
+    return str(raw_status or "").strip()
+
+
+def sync_expedicao_comandas(days: int = 15, shared_client: PcpApiClient = None) -> dict:
+    """
+    Sincroniza Liberação de Comandas (sonohara-api-internal.magazineluiza.com.br)
+    para o CD 994 e publica no Cloudflare R2 (pcp-comandas/).
+    """
+    t0 = time.time()
+    days = max(1, min(60, int(days or 15)))
+    now_local = datetime.now()
+    dt_from = (now_local - timedelta(days=days)).strftime("%Y-%m-%d")
+    dt_to = (now_local + timedelta(days=1)).strftime("%Y-%m-%d")
+
+    client = shared_client or PcpApiClient()
+    if not client.jwt:
+        client.authenticate()
+
+    def _fetch_window(start_d: str, end_d: str):
+        params = {
+            "branch": BRANCH_ID,
+            "operation": "ALL",
+            "status": "ALL",
+            "limit": 5000,
+            "beginDate": f"{start_d}T00:00:00",
+            "endDate": f"{end_d}T23:59:59",
+        }
+        last_err = None
+        for attempt in range(3):
+            if not client.jwt:
+                client.authenticate()
+            hdrs = {
+                "authorization": client.jwt,
+                "accept": "application/json, text/plain, */*",
+                "origin": "https://expedicao.magazineluiza.com.br",
+                "referer": "https://expedicao.magazineluiza.com.br/",
+                "user-agent": "Mozilla/5.0",
+            }
+            try:
+                resp = client.http.get(COMANDAS_API_URL, params=params, headers=hdrs, timeout=45, verify=False)
+                if resp.status_code in (401, 403):
+                    client.authenticate(force=True)
+                    continue
+                if resp.status_code == 200:
+                    try:
+                        client._refresh_token_from_response(resp)
+                    except Exception:
+                        pass
+                    data = resp.json() or {}
+                    return data.get("records") or []
+                last_err = f"HTTP {resp.status_code}: {resp.text[:160]}"
+            except Exception as e:
+                last_err = str(e)
+            time.sleep(1.0)
+        raise RuntimeError(f"Falha ao consultar Comandas ({start_d}..{end_d}): {last_err}")
+
+    try:
+        raw_records = _fetch_window(dt_from, dt_to)
+    except Exception as e:
+        print(f"[COMANDAS ERRO] {e}", flush=True)
+        _upsert_metric("pcp_comandas_sync_command", {"status": "error", "message": str(e), "updated_at": now_iso()})
+        return {"success": False, "error": str(e)}
+
+    # Indexa por idcarga mantendo a comanda mais recente (maior commandId)
+    by_carga = {}
+    for rec in raw_records:
+        if not isinstance(rec, dict):
+            continue
+        raw_id = rec.get("idcarga")
+        if raw_id is None or str(raw_id).strip() == "":
+            continue
+        id_carga = str(raw_id).strip().split(".")[0].lstrip("0") or str(raw_id).strip()
+        cmd_id = int(rec.get("commandId") or 0)
+        prev = by_carga.get(id_carga)
+        if prev and int(prev.get("commandId") or 0) > cmd_id:
+            continue
+        st_raw = str(rec.get("status") or "").strip()
+        vp = int(rec.get("vehiclePendence") or 0)
+        by_carga[id_carga] = {
+            "idcarga": id_carga,
+            "commandId": cmd_id,
+            "commandNumber": str(rec.get("commandNumber") or "").strip(),
+            "commandDate": str(rec.get("commandDate") or "").strip(),
+            "releaseOut": str(rec.get("releaseOut") or "").strip(),
+            "status": st_raw,
+            "statusLabel": _format_comanda_status(st_raw, vp),
+            "vehiclePendence": vp,
+            "carPlate": str(rec.get("carPlate") or "").strip(),
+            "carrier": str(rec.get("carrier") or "").strip(),
+            "driver": str(rec.get("driver") or "").strip(),
+            "minutaId": str(rec.get("minutaId") or "").strip(),
+        }
+
+    records_list = list(by_carga.values())
+    now_str = now_iso()
+    manifest = {
+        "updated_at": now_str,
+        "branch": BRANCH_ID,
+        "date_from": dt_from,
+        "date_to": dt_to,
+        "total_records": len(records_list),
+        "raw_count": len(raw_records),
+        "file": "comandas.json",
+    }
+
+    ok_data = upload_storage_json("comandas.json", {"records": records_list}, bucket_name=COMANDAS_STORAGE_BUCKET)
+    ok_man = upload_storage_json("manifest.json", manifest, bucket_name=COMANDAS_STORAGE_BUCKET)
+    elapsed = round(time.time() - t0, 1)
+
+    if ok_data and ok_man:
+        msg = f"Comandas atualizadas: {len(records_list):,} cargas ({dt_from}..{dt_to}) em {elapsed}s."
+        print(f"[COMANDAS] {msg}", flush=True)
+        _upsert_metric("pcp_comandas_sync_command", {"status": "completed", "message": msg, "total_records": len(records_list), "updated_at": now_str})
+        return {"success": True, "total_records": len(records_list), "elapsed": elapsed}
+
+    err = "Falha ao publicar Comandas no Storage/R2."
+    print(f"[COMANDAS ERRO] {err}", flush=True)
+    _upsert_metric("pcp_comandas_sync_command", {"status": "error", "message": err, "updated_at": now_str})
+    return {"success": False, "error": err}
 
 
 def _upsert_metric(cell_key: str, data_obj: dict):
@@ -3056,6 +3185,8 @@ def run_sentinel_forever(shared_client: PcpApiClient = None):
     last_sync_req = ""
     last_carga_sync_req = ""
     last_entregas_sync_req = ""
+    last_comandas_sync_req = ""
+    last_comandas_auto_run = 0.0
     while True:
         try:
             if not API_PCP_LEADER.check_or_renew():
@@ -3143,6 +3274,47 @@ def run_sentinel_forever(shared_client: PcpApiClient = None):
                                     _SYNC_ACTIVE_FLAG["entregas_running"] = False
 
                             threading.Thread(target=_bg_entregas_sync, daemon=True).start()
+
+            # Canal Comandas Expedição (pcp_comandas_sync_command) + Auto-sync leve a cada 2 minutos
+            r_com = SUPA_SESSION.get(
+                f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.pcp_comandas_sync_command&select=value",
+                headers=supa_headers(None),
+                timeout=10,
+                verify=False,
+            )
+            if r_com.status_code == 200:
+                rows_cm = r_com.json() or []
+                if rows_cm and rows_cm[0].get("value"):
+                    cmd_cm = json.loads(rows_cm[0]["value"]) if isinstance(rows_cm[0]["value"], str) else rows_cm[0]["value"]
+                    if isinstance(cmd_cm, dict) and cmd_cm.get("status") == "requested":
+                        req_at_cm = str(cmd_cm.get("requested_at") or "")
+                        if req_at_cm and req_at_cm != last_comandas_sync_req and not _SYNC_ACTIVE_FLAG["comandas_running"]:
+                            last_comandas_sync_req = req_at_cm
+                            days_cm = int(cmd_cm.get("days") or 15)
+                            last_comandas_auto_run = time.time()
+                            print(f"\n[COMANDAS] Comando recebido do site ({req_at_cm}): days={days_cm}", flush=True)
+
+                            def _bg_comandas_sync(d=days_cm):
+                                _SYNC_ACTIVE_FLAG["comandas_running"] = True
+                                try:
+                                    sync_expedicao_comandas(days=d, shared_client=client)
+                                finally:
+                                    _SYNC_ACTIVE_FLAG["comandas_running"] = False
+
+                            threading.Thread(target=_bg_comandas_sync, daemon=True).start()
+
+            now_cm = time.time()
+            if (now_cm - last_comandas_auto_run) >= 120.0 and not _SYNC_ACTIVE_FLAG["comandas_running"]:
+                last_comandas_auto_run = now_cm
+
+                def _bg_comandas_auto():
+                    _SYNC_ACTIVE_FLAG["comandas_running"] = True
+                    try:
+                        sync_expedicao_comandas(days=15, shared_client=client)
+                    finally:
+                        _SYNC_ACTIVE_FLAG["comandas_running"] = False
+
+                threading.Thread(target=_bg_comandas_auto, daemon=True).start()
         except Exception as e:
             print(f"[API PCP SENTINELA AVISO] {e}", flush=True)
         time.sleep(2.0)
@@ -3161,6 +3333,7 @@ if __name__ == "__main__":
     parser.add_argument("--cargas", action="store_true", help="Sincroniza o relatório Controle de Carga (pcp-controle-carga)")
     parser.add_argument("--cargas-live-query", type=str, default="", help="JSON com filtros para consulta ao vivo de Controle de Carga")
     parser.add_argument("--entregas", action="store_true", help="Sincroniza snapshot recente do Mobile Entregas (pcp-mobile-entregas)")
+    parser.add_argument("--comandas", action="store_true", help="Sincroniza Liberação de Comandas da Expedição (pcp-comandas)")
     parser.add_argument("--entregas-live-query", type=str, default="", help="JSON com filtros para consulta ao vivo do Mobile Entregas")
     parser.add_argument("--san-live-query", type=str, default="", help="JSON com filtros para consulta ao vivo no San Diego")
     args = parser.parse_args()
@@ -3187,6 +3360,13 @@ if __name__ == "__main__":
                 run_sentinel_forever()
         elif args.entregas:
             res = sync_mobile_entregas(days=min(args.days, 7))
+            if args.once:
+                if not res.get("success"):
+                    sys.exit(1)
+            else:
+                run_sentinel_forever()
+        elif args.comandas:
+            res = sync_expedicao_comandas(days=min(args.days, 60))
             if args.once:
                 if not res.get("success"):
                     sys.exit(1)
