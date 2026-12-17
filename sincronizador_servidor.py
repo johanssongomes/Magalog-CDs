@@ -1514,7 +1514,70 @@ def sync_estoque():
 # ========================================================================
 # CHECK IN EXPEDIÇÃO (WIS50 -> Cloudflare R2 pcp-checkin-expedicao)
 # ========================================================================
-WIS_CHECKIN_EXPEDICAO_QUERY_TEMPLATE = """
+# Bloco 1: Itens já separados (usa índice B.DT_SEPARACAO -> super rápido)
+WIS_CHECKIN_SEPARADOS_SQL = """
+SELECT DISTINCT
+  B.CD_EMPRESA,
+  B.NU_CONTENEDOR,
+  B.NU_SEQ_SEPARACAO,
+  B.NU_SEPARACAO,
+  B.NU_TAREFA,
+  A.ID_CARGA_PCP,
+  A.CD_CARGA,
+  C.DT_CONVOCACAO,
+  C.DT_ACEITE,
+  C.DT_CONCLUSAO,
+  C.CD_FUNCIONARIO,
+  C.NU_TAREFA AS NU_TAREFA_2,
+  C.NU_PRIORIDADE,
+  D.CD_BARRAS_ORIGINAL,
+  B.CD_PRODUTO,
+  D.DS_PRODUTO,
+  B.CD_ENDERECO,
+  E.ID_ENDERECO_BAIXO,
+  B.CD_ENDERECO_DESTINO,
+  A.CD_PORTA,
+  B.QT_PRODUTO,
+  B.QT_SEPARADO,
+  B.NU_SEPARACAO AS NU_SEPARACAO_2,
+  B.NU_TAREFA AS NU_TAREFA_3,
+  B.CD_FUNCIONARIO AS CD_FUNCIONARIO_2,
+  M.NM_FUNCIONARIO,
+  TR.DT_CONVOCACAO AS DT_CONVOCACAO_2,
+  TR.DT_ACEITE AS DT_ACEITE_2,
+  B.DT_SEPARACAO,
+  TR.DT_CONCLUSAO AS DT_CONCLUSAO_2,
+  B.DT_INICIO_DISTRIBUICAO,
+  B.DT_DISTRIBUICAO,
+  B.QT_CONFERIDO,
+  B.NU_NOTA,
+  B.DT_NOTA_FISCAL,
+  (D.VL_ALTURA * D.VL_LARGURA * D.VL_PROFUNDIDADE) / 1000000 AS CUBAGEM,
+  A.DS_MODAL_FRETE,
+  A.NU_PEDIDO_ORIGEM,
+  F.DS_SITUACAO,
+  A.CD_FILIAL_VENDA,
+  A.DT_ENTREGA,
+  A.DT_CARREGAMENTO_PCP,
+  B.CD_GRUPO_SEPARACAO,
+  X.CD_POSTO,
+  G.DS_POSTO
+FROM WIS50.T_DET_SEPARACAO B
+INNER JOIN WIS50.T_CAB_PEDIDO_SAIDA A ON B.CD_CARGA = A.CD_CARGA AND B.CD_EMPRESA = A.CD_EMPRESA AND A.NU_PEDIDO = B.NU_PEDIDO
+LEFT JOIN WIS50.T_CAB_PRODUTO D ON D.CD_PRODUTO = B.CD_PRODUTO
+LEFT JOIN WIS50.T_TAREFAS_PENDENTES C ON B.NU_TAREFA = C.NU_TAREFA AND B.CD_EMPRESA = C.CD_EMPRESA
+LEFT JOIN WIS50.T_ENDERECO_ESTOQUE E ON B.CD_ENDERECO = E.CD_ENDERECO AND B.CD_EMPRESA = E.CD_EMPRESA
+LEFT JOIN WIS50.T_SITUACAO F ON A.CD_SITUACAO = F.CD_SITUACAO
+LEFT JOIN WIS50.T_POSTO_ENDERECO X ON X.CD_EMPRESA = B.CD_EMPRESA AND B.CD_ENDERECO = X.CD_ENDERECO
+LEFT JOIN WIS50.T_POSTO_TRABALHO G ON G.CD_POSTO = X.CD_POSTO AND G.CD_EMPRESA = X.CD_EMPRESA
+LEFT JOIN WIS50.T_FUNCIONARIO M ON M.CD_FUNCIONARIO = B.CD_FUNCIONARIO
+LEFT JOIN WIS50.T_TAREFAS_REALIZADAS TR ON TR.NU_TAREFA = B.NU_TAREFA AND TR.CD_EMPRESA = B.CD_EMPRESA
+WHERE B.CD_EMPRESA = 1994
+  AND B.DT_SEPARACAO BETWEEN TO_DATE('{date_start_br}', 'DD/MM/YYYY') AND TO_DATE('{date_end_br}', 'DD/MM/YYYY')
+"""
+
+# Bloco 2a: Itens já na T_DET_SEPARACAO mas ainda pendentes de bipar (DT_SEPARACAO IS NULL, usa índice A.DT_ADDROW)
+WIS_CHECKIN_PENDENTES_DET_SQL = """
 SELECT DISTINCT
   B.CD_EMPRESA,
   B.NU_CONTENEDOR,
@@ -1562,7 +1625,7 @@ SELECT DISTINCT
   X.CD_POSTO,
   G.DS_POSTO
 FROM WIS50.T_CAB_PEDIDO_SAIDA A
-LEFT JOIN WIS50.T_DET_SEPARACAO B ON B.CD_CARGA = A.CD_CARGA AND B.CD_EMPRESA = A.CD_EMPRESA AND A.NU_PEDIDO = B.NU_PEDIDO
+INNER JOIN WIS50.T_DET_SEPARACAO B ON B.CD_CARGA = A.CD_CARGA AND B.CD_EMPRESA = A.CD_EMPRESA AND A.NU_PEDIDO = B.NU_PEDIDO
 LEFT JOIN WIS50.T_CAB_PRODUTO D ON D.CD_PRODUTO = B.CD_PRODUTO
 LEFT JOIN WIS50.T_TAREFAS_PENDENTES C ON B.NU_TAREFA = C.NU_TAREFA AND B.CD_EMPRESA = C.CD_EMPRESA
 LEFT JOIN WIS50.T_ENDERECO_ESTOQUE E ON B.CD_ENDERECO = E.CD_ENDERECO AND B.CD_EMPRESA = E.CD_EMPRESA
@@ -1571,15 +1634,73 @@ LEFT JOIN WIS50.T_POSTO_ENDERECO X ON X.CD_EMPRESA = B.CD_EMPRESA AND B.CD_ENDER
 LEFT JOIN WIS50.T_POSTO_TRABALHO G ON G.CD_POSTO = X.CD_POSTO AND G.CD_EMPRESA = X.CD_EMPRESA
 LEFT JOIN WIS50.T_FUNCIONARIO M ON M.CD_FUNCIONARIO = B.CD_FUNCIONARIO
 LEFT JOIN WIS50.T_TAREFAS_REALIZADAS TR ON TR.NU_TAREFA = B.NU_TAREFA AND TR.CD_EMPRESA = B.CD_EMPRESA
-WHERE (
-    B.DT_SEPARACAO BETWEEN TO_DATE('{date_start_br}', 'DD/MM/YYYY') AND TO_DATE('{date_end_br}', 'DD/MM/YYYY')
-    OR (B.DT_SEPARACAO IS NULL AND A.DT_ADDROW BETWEEN TO_DATE('{date_start_br}', 'DD/MM/YYYY') AND TO_DATE('{date_end_br}', 'DD/MM/YYYY'))
+WHERE A.CD_EMPRESA = 1994
+  AND A.DT_ADDROW BETWEEN TO_DATE('{date_start_br}', 'DD/MM/YYYY') AND TO_DATE('{date_end_br}', 'DD/MM/YYYY')
+  AND B.DT_SEPARACAO IS NULL
+"""
+
+# Bloco 2b: Pedidos/lotes ainda SEM onda gerada em T_DET_SEPARACAO (busca produto/qtde em T_DET_PEDIDO_SAIDA)
+WIS_CHECKIN_SEM_ONDA_SQL = """
+SELECT DISTINCT
+  A.CD_EMPRESA,
+  CAST(NULL AS VARCHAR2(30)) AS NU_CONTENEDOR,
+  CAST(NULL AS NUMBER) AS NU_SEQ_SEPARACAO,
+  CAST(NULL AS NUMBER) AS NU_SEPARACAO,
+  CAST(NULL AS NUMBER) AS NU_TAREFA,
+  A.ID_CARGA_PCP,
+  A.CD_CARGA,
+  CAST(NULL AS DATE) AS DT_CONVOCACAO,
+  CAST(NULL AS DATE) AS DT_ACEITE,
+  CAST(NULL AS DATE) AS DT_CONCLUSAO,
+  CAST(NULL AS NUMBER) AS CD_FUNCIONARIO,
+  CAST(NULL AS NUMBER) AS NU_TAREFA_2,
+  CAST(NULL AS NUMBER) AS NU_PRIORIDADE,
+  D.CD_BARRAS_ORIGINAL,
+  P.{prod_col} AS CD_PRODUTO,
+  D.DS_PRODUTO,
+  CAST(NULL AS VARCHAR2(30)) AS CD_ENDERECO,
+  CAST(NULL AS VARCHAR2(5)) AS ID_ENDERECO_BAIXO,
+  CAST(NULL AS VARCHAR2(30)) AS CD_ENDERECO_DESTINO,
+  A.CD_PORTA,
+  P.{qt_col} AS QT_PRODUTO,
+  CAST(NULL AS NUMBER) AS QT_SEPARADO,
+  CAST(NULL AS NUMBER) AS NU_SEPARACAO_2,
+  CAST(NULL AS NUMBER) AS NU_TAREFA_3,
+  CAST(NULL AS NUMBER) AS CD_FUNCIONARIO_2,
+  CAST(NULL AS VARCHAR2(80)) AS NM_FUNCIONARIO,
+  CAST(NULL AS DATE) AS DT_CONVOCACAO_2,
+  CAST(NULL AS DATE) AS DT_ACEITE_2,
+  CAST(NULL AS DATE) AS DT_SEPARACAO,
+  CAST(NULL AS DATE) AS DT_CONCLUSAO_2,
+  CAST(NULL AS DATE) AS DT_INICIO_DISTRIBUICAO,
+  CAST(NULL AS DATE) AS DT_DISTRIBUICAO,
+  CAST(NULL AS NUMBER) AS QT_CONFERIDO,
+  CAST(NULL AS VARCHAR2(30)) AS NU_NOTA,
+  CAST(NULL AS DATE) AS DT_NOTA_FISCAL,
+  (D.VL_ALTURA * D.VL_LARGURA * D.VL_PROFUNDIDADE) / 1000000 AS CUBAGEM,
+  A.DS_MODAL_FRETE,
+  A.NU_PEDIDO_ORIGEM,
+  F.DS_SITUACAO,
+  A.CD_FILIAL_VENDA,
+  A.DT_ENTREGA,
+  A.DT_CARREGAMENTO_PCP,
+  CAST(NULL AS VARCHAR2(30)) AS CD_GRUPO_SEPARACAO,
+  CAST(NULL AS NUMBER) AS CD_POSTO,
+  CAST(NULL AS VARCHAR2(60)) AS DS_POSTO
+FROM WIS50.T_CAB_PEDIDO_SAIDA A
+INNER JOIN WIS50.T_DET_PEDIDO_SAIDA P ON P.CD_EMPRESA = A.CD_EMPRESA AND P.NU_PEDIDO = A.NU_PEDIDO
+LEFT JOIN WIS50.T_CAB_PRODUTO D ON D.CD_PRODUTO = P.{prod_col}
+LEFT JOIN WIS50.T_SITUACAO F ON A.CD_SITUACAO = F.CD_SITUACAO
+WHERE A.CD_EMPRESA = 1994
+  AND A.DT_ADDROW BETWEEN TO_DATE('{date_start_br}', 'DD/MM/YYYY') AND TO_DATE('{date_end_br}', 'DD/MM/YYYY')
+  AND NOT EXISTS (
+    SELECT 1
+    FROM WIS50.T_DET_SEPARACAO B2
+    WHERE B2.CD_EMPRESA = A.CD_EMPRESA
+      AND B2.CD_CARGA = A.CD_CARGA
+      AND B2.NU_PEDIDO = A.NU_PEDIDO
+      AND B2.CD_PRODUTO = P.{prod_col}
   )
-  AND A.CD_EMPRESA = 1994
-ORDER BY
-  B.DT_SEPARACAO ASC,
-  B.CD_ENDERECO ASC,
-  C.CD_FUNCIONARIO ASC
 """
 
 
@@ -1683,25 +1804,83 @@ def sync_checkin_expedicao(date_start=None, date_end=None):
         update_checkin_expedicao_status("error", err, 0, 0, 0, iso_start, iso_end)
         return False
 
-    sql_query = WIS_CHECKIN_EXPEDICAO_QUERY_TEMPLATE.format(
-        date_start_br=br_start,
-        date_end_br=br_end,
-    )
     update_checkin_expedicao_status(
         "running",
-        f"Executando SQL Check in Expedição no WIS50 ({br_start} até {br_end})...",
-        30,
+        f"Executando Bloco 1/3 (Separados WIS50: {br_start} até {br_end})...",
+        25,
         0,
         0,
         iso_start,
         iso_end,
     )
 
+    rows = []
+    cols = []
     try:
-        cursor.execute(sql_query)
-        rows = cursor.fetchall()
+        # Bloco 1: Itens já separados (índice B.DT_SEPARACAO)
+        sql_1 = WIS_CHECKIN_SEPARADOS_SQL.format(date_start_br=br_start, date_end_br=br_end)
+        cursor.execute(sql_1)
+        rows_1 = cursor.fetchall()
         cols = [c[0] for c in cursor.description]
-        print(f"[CHECKIN WIS] Consulta finalizada! {len(rows):,} linhas e {len(cols)} colunas retornadas.")
+        rows.extend(rows_1)
+        print(f"[CHECKIN WIS] Bloco 1 (Separados): {len(rows_1):,} linhas em {round(time.time() - t0, 1)}s.")
+
+        # Bloco 2a: Itens na T_DET_SEPARACAO ainda pendentes (DT_SEPARACAO IS NULL, índice A.DT_ADDROW)
+        update_checkin_expedicao_status(
+            "running",
+            f"Executando Bloco 2/3 (Pendentes de separação: {br_start} até {br_end})...",
+            42,
+            len(rows),
+            round(time.time() - t0, 1),
+            iso_start,
+            iso_end,
+        )
+        sql_2a = WIS_CHECKIN_PENDENTES_DET_SQL.format(date_start_br=br_start, date_end_br=br_end)
+        cursor.execute(sql_2a)
+        rows_2a = cursor.fetchall()
+        rows.extend(rows_2a)
+        print(f"[CHECKIN WIS] Bloco 2a (Pendentes T_DET_SEPARACAO): {len(rows_2a):,} linhas em {round(time.time() - t0, 1)}s.")
+
+        # Bloco 2b: Itens ainda sem onda gerada (consulta WIS50.T_DET_PEDIDO_SAIDA com autodetecção de colunas)
+        update_checkin_expedicao_status(
+            "running",
+            f"Executando Bloco 3/3 (Itens sem onda gerada: {br_start} até {br_end})...",
+            58,
+            len(rows),
+            round(time.time() - t0, 1),
+            iso_start,
+            iso_end,
+        )
+        try:
+            cursor.execute(
+                "SELECT COLUMN_NAME FROM ALL_TAB_COLUMNS WHERE OWNER = 'WIS50' AND TABLE_NAME = 'T_DET_PEDIDO_SAIDA'"
+            )
+            det_cols = {str(r[0]).upper() for r in cursor.fetchall()}
+            prod_col = next((c for c in ("CD_PRODUTO", "CD_ITEM") if c in det_cols), None)
+            qt_col = next(
+                (c for c in ("QT_PRODUTO", "QT_PEDIDA", "QT_SOLICITADA", "QT_PEDIDO", "QT_ITEM") if c in det_cols),
+                None,
+            )
+            if prod_col and qt_col:
+                sql_2b = WIS_CHECKIN_SEM_ONDA_SQL.format(
+                    date_start_br=br_start,
+                    date_end_br=br_end,
+                    prod_col=prod_col,
+                    qt_col=qt_col,
+                )
+                cursor.execute(sql_2b)
+                rows_2b = cursor.fetchall()
+                rows.extend(rows_2b)
+                print(
+                    f"[CHECKIN WIS] Bloco 2b (Sem onda via T_DET_PEDIDO_SAIDA.{prod_col}/{qt_col}): "
+                    f"{len(rows_2b):,} linhas em {round(time.time() - t0, 1)}s."
+                )
+            else:
+                print(f"[CHECKIN WIS AVISO] T_DET_PEDIDO_SAIDA sem colunas esperadas (encontradas: {sorted(det_cols)[:15]}).")
+        except Exception as e2b:
+            print(f"[CHECKIN WIS AVISO] Bloco 2b (T_DET_PEDIDO_SAIDA) ignorado: {e2b}")
+
+        print(f"[CHECKIN WIS] Consulta completa finalizada! {len(rows):,} linhas e {len(cols)} colunas em {round(time.time() - t0, 1)}s.")
     except Exception as e:
         err = f"Erro na execução do SQL Check in Expedição: {e}"
         print(f"[ERRO CHECKIN EXPEDICAO] {err}")
