@@ -177,11 +177,21 @@ export const CheckInExpedicaoDashboardSubpage: React.FC = () => {
       // 1) Base WIS50 Check in Expedição (R2 + IndexedDB)
       const basePromise = fetchCheckInExpedicaoDataset(forceRefresh).catch(() => null)
 
-      // 2) Painel Cronograma (cache rápido + refresh se forceRefresh)
+      // 2) Painel Cronograma (mostra cache instantâneo e busca versão ao vivo do Google Sheets)
       const cronoPromise = (async () => {
         if (!forceRefresh) {
           const cached = await getGradeCronogramaCache().catch(() => null)
-          if (cached && cached.rows.length > 0) return cached.rows
+          if (cached && cached.rows.length > 0) {
+            // Atualiza em segundo plano direto do Google Sheets para nunca ficar com Cronograma antigo
+            fetchGradeCronograma()
+              .then(live => {
+                if (live.success && live.data?.rows && live.data.rows.length > 0) {
+                  setCronogramaRows(live.data.rows)
+                }
+              })
+              .catch(() => {})
+            return cached.rows
+          }
         }
         const live = await fetchGradeCronograma().catch(() => ({ success: false, data: undefined }))
         if (live.success && live.data?.rows) return live.data.rows
