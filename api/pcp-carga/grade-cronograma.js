@@ -44,28 +44,44 @@ async function discoverGradeGid(spreadsheetId, cachedGid = '') {
   return DEFAULT_GRADE_GID
 }
 
-function parseCsvLine(line) {
-  const res = []
+// Parser CSV RFC-4180 completo: preserva quebras de linha (Alt+Enter) dentro de células entre aspas
+function parseCsvRows(csvText) {
+  const text = String(csvText || '')
+  const rows = []
+  let row = []
   let cur = ''
   let inQuotes = false
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i]
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
     if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
+      if (inQuotes && text[i + 1] === '"') {
         cur += '"'
         i++
       } else {
         inQuotes = !inQuotes
       }
     } else if (ch === ',' && !inQuotes) {
-      res.push(cur)
+      row.push(cur)
       cur = ''
+    } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
+      if (ch === '\r' && text[i + 1] === '\n') i++
+      row.push(cur)
+      cur = ''
+      if (row.some(cell => cell.trim() !== '')) {
+        rows.push(row)
+      }
+      row = []
     } else {
       cur += ch
     }
   }
-  res.push(cur)
-  return res
+  if (cur !== '' || row.length > 0) {
+    row.push(cur)
+    if (row.some(cell => cell.trim() !== '')) {
+      rows.push(row)
+    }
+  }
+  return rows
 }
 
 function parsePtBrNumber(raw) {
@@ -87,13 +103,11 @@ function parsePtBrNumber(raw) {
   return Number.isFinite(num) ? num : 0
 }
 
-// Parseia CSV bruto de A1:AC4500 da aba GRADE_V1 (preserva 100% de textos mistos em ROTA, MOTORISTA, PLACA, TIPO)
+// Parseia CSV bruto de A1:AC15000 da aba GRADE_V1 (preserva 100% de textos mistos e células com Alt+Enter)
 function parseCronogramaExportCsv(csvText) {
   const rows = []
-  const lines = String(csvText || '').split(/\r?\n/)
-  for (const rawLine of lines) {
-    if (!rawLine.trim()) continue
-    const c = parseCsvLine(rawLine)
+  const parsedLines = parseCsvRows(csvText)
+  for (const c of parsedLines) {
     const data = String(c[0] || '').trim()
     if (!/^\d{2}\/\d{2}\/\d{4}$/.test(data)) continue
 
@@ -156,10 +170,8 @@ function parseCronogramaGvizCsv(csvText, prevRows = []) {
   }
 
   const rows = []
-  const lines = String(csvText || '').split(/\r?\n/)
-  for (const rawLine of lines) {
-    if (!rawLine.trim()) continue
-    const c = parseCsvLine(rawLine)
+  const parsedLines = parseCsvRows(csvText)
+  for (const c of parsedLines) {
     const data = String(c[0] || '').trim()
     if (!/^\d{2}\/\d{2}\/\d{4}$/.test(data)) continue
 
