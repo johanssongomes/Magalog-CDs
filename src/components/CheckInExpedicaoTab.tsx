@@ -90,6 +90,7 @@ export const CheckInExpedicaoTab: React.FC = () => {
       return false
     }
   })
+  const [wisSlotEl, setWisSlotEl] = useState<HTMLDivElement | null>(null)
 
   useEffect(() => {
     try {
@@ -169,7 +170,10 @@ export const CheckInExpedicaoTab: React.FC = () => {
           })}
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {current.id === '1' && (
+            <div ref={setWisSlotEl} className="flex items-center gap-2 flex-wrap" />
+          )}
           {(current.id === '1' || current.id === '2') && (
             <button
               type="button"
@@ -200,6 +204,7 @@ export const CheckInExpedicaoTab: React.FC = () => {
         <CheckInExpedicaoDashboardSubpage
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode(v => !v)}
+          wisSlotEl={wisSlotEl}
         />
       ) : current.id === '2' ? (
         <CheckInExpedicaoSeparacaoSubpage

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import * as XLSX from 'xlsx'
 import {
   RefreshCw,
@@ -182,11 +183,13 @@ function formatUpdatedAtBR(iso?: string): string {
 interface CheckInExpedicaoDashboardSubpageProps {
   darkMode?: boolean
   onToggleDarkMode?: () => void
+  wisSlotEl?: HTMLDivElement | null
 }
 
 export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboardSubpageProps> = ({
   darkMode = false,
   onToggleDarkMode,
+  wisSlotEl,
 }) => {
   const isDark = Boolean(darkMode)
   const defaultRange = useMemo(() => getDefaultDateRange(), [])
@@ -1074,8 +1077,53 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
   const cellBorder = isDark ? 'border-slate-700/80' : 'border-slate-300/80'
   const statusBorder = isDark ? 'border-slate-700' : 'border-slate-400/80'
 
+  const wisControlsNode = (
+    <>
+      <div
+        className={`flex items-center gap-1.5 px-2 py-1 rounded-xl border ${
+          isDark ? 'bg-[#0b1220] border-slate-700' : 'bg-slate-50 border-slate-200'
+        }`}
+      >
+        <Calendar size={12} className="text-slate-400 shrink-0" />
+        <span className={`text-[11px] font-bold ${isDark ? 'text-slate-300' : 'text-slate-500'}`}>De:</span>
+        <input
+          type="date"
+          value={dateStart}
+          onChange={e => setDateStart(e.target.value)}
+          className={`border rounded-lg px-2 py-0.5 text-[11px] font-bold outline-none cursor-pointer ${
+            isDark
+              ? 'bg-[#111c30] border-slate-600 text-slate-100 [color-scheme:dark]'
+              : 'bg-white border-slate-200 text-slate-800'
+          }`}
+        />
+        <span className="text-[11px] font-bold text-slate-400">até</span>
+        <input
+          type="date"
+          value={dateEnd}
+          onChange={e => setDateEnd(e.target.value)}
+          className={`border rounded-lg px-2 py-0.5 text-[11px] font-bold outline-none cursor-pointer ${
+            isDark
+              ? 'bg-[#111c30] border-slate-600 text-slate-100 [color-scheme:dark]'
+              : 'bg-white border-slate-200 text-slate-800'
+          }`}
+        />
+      </div>
+
+      <button
+        type="button"
+        onClick={handleSyncWis}
+        disabled={syncingWis}
+        className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 disabled:opacity-60 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer"
+      >
+        {syncingWis ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+        {syncingWis ? 'Atualizando WIS...' : 'Atualizar do WIS'}
+      </button>
+    </>
+  )
+
   return (
     <div className={wrapperClass}>
+      {!isFullscreen && wisSlotEl && createPortal(wisControlsNode, wisSlotEl)}
       {/* BANNER SUPERIOR CHECK-IN 994 (ESPELHO DO EXCEL MAGALOG) */}
       <div
         className={`rounded-2xl border shadow-2xs overflow-visible transition-colors ${
@@ -1470,48 +1518,16 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
               </div>
             </div>
 
-            {/* Faixa de Datas + Botão Atualizar do WIS (igual Subpágina 4) */}
-            <div
-              className={`flex items-center justify-between gap-2 flex-wrap border rounded-xl px-2.5 py-1.5 ${
-                isDark ? 'bg-[#111c30] border-slate-700/80' : 'bg-slate-50/90 border-slate-200'
-              }`}
-            >
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <Calendar size={12} className={isDark ? 'text-slate-400 shrink-0' : 'text-slate-400 shrink-0'} />
-                <span className={`text-[11px] font-bold ${isDark ? 'text-slate-300' : 'text-slate-500'}`}>De:</span>
-                <input
-                  type="date"
-                  value={dateStart}
-                  onChange={e => setDateStart(e.target.value)}
-                  className={`border rounded-lg px-2 py-0.5 text-[11px] font-bold outline-none cursor-pointer ${
-                    isDark
-                      ? 'bg-[#0b1220] border-slate-600 text-slate-100 [color-scheme:dark]'
-                      : 'bg-white border-slate-200 text-slate-800'
-                  }`}
-                />
-                <span className={`text-[11px] font-bold ${isDark ? 'text-slate-400' : 'text-slate-400'}`}>até</span>
-                <input
-                  type="date"
-                  value={dateEnd}
-                  onChange={e => setDateEnd(e.target.value)}
-                  className={`border rounded-lg px-2 py-0.5 text-[11px] font-bold outline-none cursor-pointer ${
-                    isDark
-                      ? 'bg-[#0b1220] border-slate-600 text-slate-100 [color-scheme:dark]'
-                      : 'bg-white border-slate-200 text-slate-800'
-                  }`}
-                />
-              </div>
-
-              <button
-                type="button"
-                onClick={handleSyncWis}
-                disabled={syncingWis}
-                className="px-3 py-1 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 disabled:opacity-60 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer"
+            {/* Faixa de Datas + Botão Atualizar do WIS (exibida inline apenas em Tela Cheia ou se o slot superior não estiver montado) */}
+            {(isFullscreen || !wisSlotEl) && (
+              <div
+                className={`flex items-center justify-between gap-2 flex-wrap border rounded-xl px-2.5 py-1.5 ${
+                  isDark ? 'bg-[#111c30] border-slate-700/80' : 'bg-slate-50/90 border-slate-200'
+                }`}
               >
-                {syncingWis ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
-                {syncingWis ? 'Atualizando WIS...' : 'Atualizar do WIS'}
-              </button>
-            </div>
+                {wisControlsNode}
+              </div>
+            )}
 
             {/* Segmentação dividida em 2 colunas: Esquerda = Escala Embarque | Direita = Status (Grade & Comanda) */}
             <div
