@@ -20,6 +20,8 @@ import {
   AlertCircle,
   Moon,
   Sun,
+  Eye,
+  EyeOff,
 } from 'lucide-react'
 import {
   fetchCheckInExpedicaoDataset,
@@ -198,6 +200,19 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
   const [loading, setLoading] = useState<boolean>(true)
   const [refreshing, setRefreshing] = useState<boolean>(false)
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false)
+  const [hideExtraCols, setHideExtraCols] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('magalog_pcp_checkin_hide_extras') === '1'
+    } catch {
+      return false
+    }
+  })
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('magalog_pcp_checkin_hide_extras', hideExtraCols ? '1' : '0')
+    } catch {}
+  }, [hideExtraCols])
 
   // Sync WIS ao vivo + Auto-Sync configurável
   const [syncingWis, setSyncingWis] = useState<boolean>(false)
@@ -1398,6 +1413,27 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                 </button>
                 <button
                   type="button"
+                  onClick={() => setHideExtraCols(v => !v)}
+                  className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                    hideExtraCols
+                      ? isDark
+                        ? 'bg-sky-500/20 border-sky-400/50 text-sky-300 hover:bg-sky-500/30'
+                        : 'bg-sky-50 border-sky-300 text-sky-800 hover:bg-sky-100'
+                      : isDark
+                        ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200'
+                        : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                  }`}
+                  title={
+                    hideExtraCols
+                      ? 'Mostrar colunas QNT Cancelado, PÇS Faturada, QNT M³, Cubagem S, PÇS_Alto_Baixo e %'
+                      : 'Ocultar as 6 colunas finais (QNT Cancelado até %) para ganhar espaço'
+                  }
+                >
+                  {hideExtraCols ? <Eye size={12} /> : <EyeOff size={12} />}
+                  {hideExtraCols ? 'Mostrar Extras' : 'Ocultar Extras'}
+                </button>
+                <button
+                  type="button"
                   onClick={handleExportExcel}
                   disabled={filteredRows.length === 0}
                   className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer"
@@ -1848,7 +1884,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                     Status
                   </th>
                   <th
-                    colSpan={19}
+                    colSpan={hideExtraCols ? 13 : 19}
                     className={isDark ? 'bg-[#0b1220] border-b border-slate-700' : 'bg-slate-50 border-b border-slate-300'}
                   />
                 </tr>
@@ -1903,12 +1939,16 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                       { key: 'qntProduto', label: 'QNT Produto', align: 'center' },
                       { key: 'qntSeparado', label: 'QNT Separado', align: 'center' },
                       { key: 'qntConferido', label: 'QNT Conferido', align: 'center' },
-                      { key: 'qntCancelado', label: 'QNT Cancelado', align: 'center', accent: 'text-yellow-300' },
-                      { key: 'pcsFaturada', label: 'PÇS Faturada', align: 'center' },
-                      { key: 'qntM3', label: 'QNT M³', align: 'center' },
-                      { key: 'cubagemS', label: 'Cubagem S', align: 'center' },
-                      { key: 'pcsAltoBaixo', label: 'PÇS_Alto_Baixo', align: 'center' },
-                      { key: 'pctAltoBaixo', label: '%', align: 'center' },
+                      ...(!hideExtraCols
+                        ? ([
+                            { key: 'qntCancelado', label: 'QNT Cancelado', align: 'center', accent: 'text-yellow-300' },
+                            { key: 'pcsFaturada', label: 'PÇS Faturada', align: 'center' },
+                            { key: 'qntM3', label: 'QNT M³', align: 'center' },
+                            { key: 'cubagemS', label: 'Cubagem S', align: 'center' },
+                            { key: 'pcsAltoBaixo', label: 'PÇS_Alto_Baixo', align: 'center' },
+                            { key: 'pctAltoBaixo', label: '%', align: 'center' },
+                          ] as const)
+                        : []),
                     ] as Array<{
                       key: keyof CheckInGroupRow
                       label: string
@@ -2067,24 +2107,28 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                     <td className={`px-2 py-1 text-center font-mono font-semibold ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
                       {row.qntConferido > 0 ? fmtInt(row.qntConferido) : ''}
                     </td>
-                    <td className={`px-2 py-1 text-center font-mono font-semibold ${row.qntCancelado > 0 && isDark ? 'text-amber-300' : txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
-                      {fmtInt(row.qntCancelado)}
-                    </td>
-                    <td className={`px-2 py-1 text-center font-mono font-semibold ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
-                      {row.pcsFaturada > 0 ? fmtInt(row.pcsFaturada) : ''}
-                    </td>
-                    <td className={`px-2 py-1 text-center font-mono ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
-                      {fmtDec(row.qntM3, 1)}
-                    </td>
-                    <td className={`px-2 py-1 text-center font-mono ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
-                      {fmtDec(row.cubagemS, 1)}
-                    </td>
-                    <td className={`px-2 py-1 text-center font-mono font-semibold ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
-                      {fmtInt(row.pcsAltoBaixo)}
-                    </td>
-                    <td className={`px-2 py-1 text-center font-mono font-semibold ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
-                      {Math.round(row.pctAltoBaixo)}%
-                    </td>
+                    {!hideExtraCols && (
+                      <>
+                        <td className={`px-2 py-1 text-center font-mono font-semibold ${row.qntCancelado > 0 && isDark ? 'text-amber-300' : txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
+                          {fmtInt(row.qntCancelado)}
+                        </td>
+                        <td className={`px-2 py-1 text-center font-mono font-semibold ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
+                          {row.pcsFaturada > 0 ? fmtInt(row.pcsFaturada) : ''}
+                        </td>
+                        <td className={`px-2 py-1 text-center font-mono ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
+                          {fmtDec(row.qntM3, 1)}
+                        </td>
+                        <td className={`px-2 py-1 text-center font-mono ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
+                          {fmtDec(row.cubagemS, 1)}
+                        </td>
+                        <td className={`px-2 py-1 text-center font-mono font-semibold ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
+                          {fmtInt(row.pcsAltoBaixo)}
+                        </td>
+                        <td className={`px-2 py-1 text-center font-mono font-semibold ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
+                          {Math.round(row.pctAltoBaixo)}%
+                        </td>
+                      </>
+                    )}
                   </tr>
                   )
                 })}
@@ -2120,24 +2164,28 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                   <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
                     {fmtInt(totals.qntConferido)}
                   </td>
-                  <td className="px-2 py-1.5 text-center font-mono text-yellow-300 border border-slate-500/60 tabular-nums">
-                    {fmtInt(totals.qntCancelado)}
-                  </td>
-                  <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
-                    {fmtInt(totals.pcsFaturada)}
-                  </td>
-                  <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
-                    {fmtDec(totals.qntM3, 1)}
-                  </td>
-                  <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
-                    {fmtDec(totals.cubagemS, 1)}
-                  </td>
-                  <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
-                    {fmtInt(totals.pcsAltoBaixo)}
-                  </td>
-                  <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
-                    {Math.round(totals.pctAltoBaixo)}%
-                  </td>
+                  {!hideExtraCols && (
+                    <>
+                      <td className="px-2 py-1.5 text-center font-mono text-yellow-300 border border-slate-500/60 tabular-nums">
+                        {fmtInt(totals.qntCancelado)}
+                      </td>
+                      <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
+                        {fmtInt(totals.pcsFaturada)}
+                      </td>
+                      <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
+                        {fmtDec(totals.qntM3, 1)}
+                      </td>
+                      <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
+                        {fmtDec(totals.cubagemS, 1)}
+                      </td>
+                      <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
+                        {fmtInt(totals.pcsAltoBaixo)}
+                      </td>
+                      <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
+                        {Math.round(totals.pctAltoBaixo)}%
+                      </td>
+                    </>
+                  )}
                 </tr>
               </tfoot>
             </table>
