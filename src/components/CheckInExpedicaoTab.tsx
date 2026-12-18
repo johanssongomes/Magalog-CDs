@@ -90,6 +90,7 @@ export const CheckInExpedicaoTab: React.FC = () => {
       return false
     }
   })
+  const [gradeSlotEl, setGradeSlotEl] = useState<HTMLDivElement | null>(null)
   const [wisSlotEl, setWisSlotEl] = useState<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -170,6 +171,10 @@ export const CheckInExpedicaoTab: React.FC = () => {
           })}
         </div>
 
+        {current.id === '1' && (
+          <div ref={setGradeSlotEl} className="flex items-center gap-1 flex-wrap" />
+        )}
+
         <div className="flex items-center gap-2.5 flex-wrap">
           {current.id === '1' && (
             <div ref={setWisSlotEl} className="flex items-center gap-2 flex-wrap" />
@@ -206,6 +211,7 @@ export const CheckInExpedicaoTab: React.FC = () => {
         <CheckInExpedicaoDashboardSubpage
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode(v => !v)}
+          gradeSlotEl={gradeSlotEl}
           wisSlotEl={wisSlotEl}
         />
       ) : current.id === '2' ? (

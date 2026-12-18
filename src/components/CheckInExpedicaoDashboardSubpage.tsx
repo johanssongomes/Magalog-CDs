@@ -183,12 +183,14 @@ function formatUpdatedAtBR(iso?: string): string {
 interface CheckInExpedicaoDashboardSubpageProps {
   darkMode?: boolean
   onToggleDarkMode?: () => void
+  gradeSlotEl?: HTMLDivElement | null
   wisSlotEl?: HTMLDivElement | null
 }
 
 export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboardSubpageProps> = ({
   darkMode = false,
   onToggleDarkMode,
+  gradeSlotEl,
   wisSlotEl,
 }) => {
   const isDark = Boolean(darkMode)
@@ -1382,8 +1384,80 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
     </>
   )
 
+  const gradeControlsNode = (
+    <div className="flex items-center gap-1 flex-wrap">
+      <span
+        className={`text-[9px] font-bold uppercase tracking-wider mr-0.5 ${
+          isDark ? 'text-slate-400' : 'text-slate-500'
+        }`}
+      >
+        Grade:
+      </span>
+      <button
+        type="button"
+        onClick={() => {
+          setSelectedOrigens([])
+          setSelectedComandaStatuses([])
+        }}
+        className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+          selectedOrigens.length === 0 && selectedComandaStatuses.length === 0
+            ? isDark
+              ? 'bg-sky-500 text-slate-950'
+              : 'bg-slate-800 text-white'
+            : isDark
+              ? 'bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700'
+              : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+        }`}
+      >
+        Todos ({origemCounts.all})
+      </button>
+      <button
+        type="button"
+        onClick={() => toggleOrigem('AMBOS')}
+        className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+          selectedOrigens.includes('AMBOS')
+            ? 'bg-emerald-600 text-white ring-1 ring-emerald-300'
+            : isDark
+              ? 'bg-emerald-950/70 border border-emerald-700/70 text-emerald-300 hover:bg-emerald-900/70'
+              : 'bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+        }`}
+      >
+        WIS + Grade ({origemCounts.ambos})
+      </button>
+      <button
+        type="button"
+        onClick={() => toggleOrigem('SO_CRONOGRAMA')}
+        className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+          selectedOrigens.includes('SO_CRONOGRAMA')
+            ? 'bg-indigo-600 text-white ring-1 ring-indigo-300'
+            : isDark
+              ? 'bg-indigo-950/70 border border-indigo-700/70 text-indigo-300 hover:bg-indigo-900/70'
+              : 'bg-indigo-50 border border-indigo-200 text-indigo-800 hover:bg-indigo-100'
+        }`}
+        title="Cargas lançadas no Cronograma (GRADE_V1) que ainda não entraram no WIS"
+      >
+        Aguard. WIS ({origemCounts.soCrono})
+      </button>
+      <button
+        type="button"
+        onClick={() => toggleOrigem('SEM_GRADE')}
+        className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+          selectedOrigens.includes('SEM_GRADE')
+            ? 'bg-amber-500 text-slate-950 ring-1 ring-amber-200'
+            : isDark
+              ? 'bg-amber-950/70 border border-amber-700/70 text-amber-300 hover:bg-amber-900/70'
+              : 'bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100'
+        }`}
+        title="Cargas que já estão no WIS mas ainda não foram lançadas no Cronograma (GRADE_V1)"
+      >
+        Sem Grade ({origemCounts.semGrade})
+      </button>
+    </div>
+  )
+
   return (
     <div className={wrapperClass}>
+      {!isFullscreen && gradeSlotEl && createPortal(gradeControlsNode, gradeSlotEl)}
       {!isFullscreen && wisSlotEl && createPortal(wisControlsNode, wisSlotEl)}
       {/* BANNER SUPERIOR CHECK-IN 994 (ESPELHO DO EXCEL MAGALOG) */}
       <div
@@ -1498,41 +1572,41 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
             </div>
           </div>
 
-          {/* BLOCO CENTRAL: TÍTULO CHECK-IN 994 + ESCALA EMBARQUE & STATUS */}
-          <div className="xl:col-span-6 flex flex-col justify-between gap-2">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1
-                  className={`text-2xl sm:text-3xl font-black italic tracking-tight leading-none ${
-                    isDark ? 'text-sky-300' : 'text-[#1e4e79]'
-                  }`}
-                >
-                  Check-in 994
-                </h1>
-                <span
-                  className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${
-                    isDark
-                      ? 'bg-slate-800 border-slate-700 text-slate-200'
-                      : 'bg-slate-100 border-slate-200 text-slate-600'
-                  }`}
-                >
-                  {filteredRows.length} carga(s)
-                </span>
+          {/* BLOCO CENTRAL: ESQUERDA (TÍTULO + ESCALA EMBARQUE) | DIREITA (CARDS STATUS COMANDA) */}
+          <div className="xl:col-span-6 grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-stretch">
+            {/* COLUNA ESQUERDA: TÍTULO CHECK-IN 994 + ESCALA - EMBARQUE */}
+            <div className="lg:col-span-6 flex flex-col justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h1
+                    className={`text-2xl sm:text-3xl font-black italic tracking-tight leading-none ${
+                      isDark ? 'text-sky-300' : 'text-[#1e4e79]'
+                    }`}
+                  >
+                    Check-in 994
+                  </h1>
+                  <span
+                    className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${
+                      isDark
+                        ? 'bg-slate-800 border-slate-700 text-slate-200'
+                        : 'bg-slate-100 border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {filteredRows.length} carga(s)
+                  </span>
+                </div>
+
+                {(isFullscreen || !gradeSlotEl) && gradeControlsNode}
+                {(isFullscreen || !wisSlotEl) && (
+                  <div className="flex items-center gap-1.5 flex-wrap">{wisControlsNode}</div>
+                )}
               </div>
 
-              {(isFullscreen || !wisSlotEl) && (
-                <div className="flex items-center gap-1.5 flex-wrap">{wisControlsNode}</div>
-              )}
-            </div>
-
-            {/* Segmentação dividida em 2 colunas: Esquerda = Escala Embarque | Direita = Status (Grade & Comanda) */}
-            <div
-              className={`border rounded-xl px-2.5 py-2 grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-start ${
-                isDark ? 'bg-[#111c30] border-slate-700/80' : 'bg-slate-50 border-slate-200'
-              }`}
-            >
-              {/* COLUNA ESQUERDA: ESCALA - EMBARQUE */}
-              <div className="lg:col-span-6 space-y-1.5">
+              <div
+                className={`border rounded-xl px-2.5 py-2 space-y-1.5 flex-1 flex flex-col justify-center ${
+                  isDark ? 'bg-[#111c30] border-slate-700/80' : 'bg-slate-50 border-slate-200'
+                }`}
+              >
                 <div className="flex items-center justify-between gap-2">
                   <span
                     className={`text-[10px] font-bold flex items-center gap-1 uppercase tracking-wider ${
@@ -1588,136 +1662,85 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                   ))}
                 </div>
               </div>
+            </div>
 
-              {/* COLUNA DIREITA: STATUS (GRADE + COMANDA MULTI-SELEÇÃO) */}
-              <div
-                className={`lg:col-span-6 space-y-1.5 pt-2 lg:pt-0 border-t lg:border-t-0 lg:border-l lg:pl-3 ${
-                  isDark ? 'border-slate-700/80' : 'border-slate-200'
-                }`}
-              >
-                <div className="flex items-center gap-1 flex-wrap">
-                  <span
-                    className={`text-[9px] font-bold uppercase tracking-wider mr-0.5 ${
-                      isDark ? 'text-slate-400' : 'text-slate-500'
-                    }`}
-                  >
-                    Grade:
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedOrigens([])
-                      setSelectedComandaStatuses([])
-                    }}
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
-                      selectedOrigens.length === 0 && selectedComandaStatuses.length === 0
+            {/* COLUNA DIREITA: CARDS DE STATUS DA COMANDA (MÚLTIPLA SELEÇÃO) */}
+            <div className="lg:col-span-6 flex items-stretch gap-1.5 overflow-x-auto">
+              {comandaStatusList.map(({ status, count }) => {
+                const active = selectedComandaStatuses.includes(status)
+                const hasSelection = selectedComandaStatuses.length > 0
+                const pct = origemCounts.all > 0 ? Math.round((count / origemCounts.all) * 100) : 0
+                const up = status.toUpperCase()
+                const isLib = up.includes('LIBERADO')
+                const isCancel = up.includes('CANCEL')
+                const isSem = up === 'SEM COMANDA'
+
+                const cardStyle = active
+                  ? isLib
+                    ? 'bg-emerald-600 border-emerald-300 text-white ring-2 ring-emerald-400/70 shadow-md'
+                    : isCancel
+                      ? 'bg-rose-600 border-rose-300 text-white ring-2 ring-rose-400/70 shadow-md'
+                      : isSem
+                        ? 'bg-slate-600 border-slate-300 text-white ring-2 ring-slate-400/70 shadow-md'
+                        : 'bg-amber-500 border-amber-200 text-slate-950 ring-2 ring-amber-300/80 shadow-md'
+                  : isLib
+                    ? isDark
+                      ? 'bg-emerald-950/55 border-emerald-700/70 text-emerald-200 hover:bg-emerald-900/60'
+                      : 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
+                    : isCancel
+                      ? isDark
+                        ? 'bg-rose-950/55 border-rose-700/70 text-rose-200 hover:bg-rose-900/60'
+                        : 'bg-rose-50 border-rose-200 text-rose-900 hover:bg-rose-100'
+                      : isSem
                         ? isDark
-                          ? 'bg-sky-500 text-slate-950'
-                          : 'bg-slate-800 text-white'
+                          ? 'bg-[#111c30] border-slate-700 text-slate-200 hover:bg-slate-800/80'
+                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                         : isDark
-                          ? 'bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700'
-                          : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    Todos ({origemCounts.all})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => toggleOrigem('AMBOS')}
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
-                      selectedOrigens.includes('AMBOS')
-                        ? 'bg-emerald-600 text-white ring-1 ring-emerald-300'
-                        : isDark
-                          ? 'bg-emerald-950/70 border border-emerald-700/70 text-emerald-300 hover:bg-emerald-900/70'
-                          : 'bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100'
-                    }`}
-                  >
-                    WIS + Grade ({origemCounts.ambos})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => toggleOrigem('SO_CRONOGRAMA')}
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
-                      selectedOrigens.includes('SO_CRONOGRAMA')
-                        ? 'bg-indigo-600 text-white ring-1 ring-indigo-300'
-                        : isDark
-                          ? 'bg-indigo-950/70 border border-indigo-700/70 text-indigo-300 hover:bg-indigo-900/70'
-                          : 'bg-indigo-50 border border-indigo-200 text-indigo-800 hover:bg-indigo-100'
-                    }`}
-                    title="Cargas lançadas no Cronograma (GRADE_V1) que ainda não entraram no WIS"
-                  >
-                    Aguard. WIS ({origemCounts.soCrono})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => toggleOrigem('SEM_GRADE')}
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
-                      selectedOrigens.includes('SEM_GRADE')
-                        ? 'bg-amber-500 text-slate-950 ring-1 ring-amber-200'
-                        : isDark
-                          ? 'bg-amber-950/70 border border-amber-700/70 text-amber-300 hover:bg-amber-900/70'
-                          : 'bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100'
-                    }`}
-                    title="Cargas que já estão no WIS mas ainda não foram lançadas no Cronograma (GRADE_V1)"
-                  >
-                    Sem Grade ({origemCounts.semGrade})
-                  </button>
-                </div>
+                          ? 'bg-amber-950/55 border-amber-700/70 text-amber-200 hover:bg-amber-900/60'
+                          : 'bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100'
 
-                {/* Multi-seleção de todos os Status da Comanda (motivos) */}
-                {comandaStatusList.length > 0 && (
-                  <div className="flex items-center gap-1 flex-wrap">
-                    <span
-                      className={`text-[9px] font-bold uppercase tracking-wider mr-0.5 ${
-                        isDark ? 'text-slate-400' : 'text-slate-500'
-                      }`}
-                    >
-                      Comanda:
+                const numColor = active
+                  ? isLib || isCancel || isSem
+                    ? 'text-white'
+                    : 'text-slate-950'
+                  : isLib
+                    ? isDark
+                      ? 'text-emerald-300'
+                      : 'text-emerald-700'
+                    : isCancel
+                      ? isDark
+                        ? 'text-rose-300'
+                        : 'text-rose-700'
+                      : isSem
+                        ? isDark
+                          ? 'text-white'
+                          : 'text-slate-900'
+                        : isDark
+                          ? 'text-amber-300'
+                          : 'text-amber-700'
+
+                return (
+                  <button
+                    key={status}
+                    type="button"
+                    onClick={() => toggleComandaStatus(status)}
+                    className={`flex-1 min-w-[74px] rounded-xl border px-2 py-2 flex flex-col items-center justify-between text-center transition-all cursor-pointer select-none ${cardStyle} ${
+                      hasSelection && !active ? 'opacity-50 hover:opacity-90' : ''
+                    }`}
+                    title={`${status}: ${count} carga(s) (${pct}%) — clique para filtrar (múltipla seleção)`}
+                  >
+                    <span className="text-[10px] font-extrabold leading-tight line-clamp-2 w-full">
+                      {status}
                     </span>
-                    {comandaStatusList.map(({ status, count }) => {
-                      const active = selectedComandaStatuses.includes(status)
-                      const up = status.toUpperCase()
-                      const isLib = up.includes('LIBERADO')
-                      const isCancel = up.includes('CANCEL')
-                      const isSem = up === 'SEM COMANDA'
-                      const styleClass = active
-                        ? isLib
-                          ? 'bg-emerald-600 text-white ring-1 ring-emerald-300'
-                          : isCancel
-                            ? 'bg-rose-600 text-white ring-1 ring-rose-300'
-                            : isSem
-                              ? 'bg-slate-600 text-white ring-1 ring-slate-300'
-                              : 'bg-amber-500 text-slate-950 ring-1 ring-amber-200'
-                        : isLib
-                          ? isDark
-                            ? 'bg-emerald-950/60 border border-emerald-700/60 text-emerald-300 hover:bg-emerald-900/60'
-                            : 'bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100'
-                          : isCancel
-                            ? isDark
-                              ? 'bg-rose-950/60 border border-rose-700/60 text-rose-300 hover:bg-rose-900/60'
-                              : 'bg-rose-50 border border-rose-200 text-rose-800 hover:bg-rose-100'
-                            : isSem
-                              ? isDark
-                                ? 'bg-slate-800/80 border border-slate-700 text-slate-300 hover:bg-slate-700'
-                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
-                              : isDark
-                                ? 'bg-amber-950/60 border border-amber-700/60 text-amber-300 hover:bg-amber-900/60'
-                                : 'bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100'
-                      return (
-                        <button
-                          key={status}
-                          type="button"
-                          onClick={() => toggleComandaStatus(status)}
-                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${styleClass}`}
-                          title="Clique para marcar/desmarcar (múltipla seleção)"
-                        >
-                          {status} ({count})
-                        </button>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
+                    <span className={`text-2xl font-black leading-none tabular-nums my-1 ${numColor}`}>
+                      {count}
+                    </span>
+                    <span className="text-[10px] font-bold opacity-75 tabular-nums leading-none">
+                      {pct}%
+                    </span>
+                  </button>
+                )
+              })}
             </div>
           </div>
 
