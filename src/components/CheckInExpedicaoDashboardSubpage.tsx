@@ -1077,31 +1077,292 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
   const cellBorder = isDark ? 'border-slate-700/80' : 'border-slate-300/80'
   const statusBorder = isDark ? 'border-slate-700' : 'border-slate-400/80'
 
+  const toolbarControlsNode = (
+    <>
+      {dataset?.manifest?.updated_at && (
+        <span
+          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold ${
+            isDark
+              ? 'bg-sky-950/80 border-sky-700/70 text-sky-200'
+              : 'bg-sky-50 border-sky-200 text-[#1e4e79]'
+          }`}
+          title={
+            dataset.manifest.date_start_br && dataset.manifest.date_end_br
+              ? `Período WIS: ${dataset.manifest.date_start_br} até ${dataset.manifest.date_end_br}`
+              : 'Data e hora da última atualização do WIS'
+          }
+        >
+          <Clock size={11} className={isDark ? 'text-sky-400 shrink-0' : 'text-sky-600 shrink-0'} />
+          Atualizado: {formatUpdatedAtBR(dataset.manifest.updated_at)}
+        </span>
+      )}
+
+      {/* Botão + Popover Auto-Sync configurável */}
+      <div className="relative" ref={autoPopoverRef}>
+        <button
+          type="button"
+          onClick={() => {
+            setDraftAutoCfg(autoCfg)
+            setAutoSaveMsg(null)
+            setShowAutoModal(v => !v)
+          }}
+          className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 border transition-all cursor-pointer ${
+            autoCfg.enabled
+              ? isDark
+                ? 'bg-emerald-950/80 border-emerald-600/70 text-emerald-200 hover:bg-emerald-900/80'
+                : 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+              : isDark
+                ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+          }`}
+          title="Configurar atualização automática do WIS"
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${
+              autoCfg.enabled ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'
+            }`}
+          />
+          <Settings2 size={12} />
+          {autoCfg.enabled ? (
+            <span className="inline-flex items-center gap-1 tabular-nums">
+              <span>Auto: {autoCfg.intervalMinutes}m</span>
+              {autoCountdownSec !== null && (
+                <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-mono font-black leading-none">
+                  {autoCountdownSec > 0
+                    ? `${String(Math.floor(autoCountdownSec / 60)).padStart(2, '0')}:${String(autoCountdownSec % 60).padStart(2, '0')}`
+                    : 'Sync...'}
+                </span>
+              )}
+            </span>
+          ) : (
+            'Auto: OFF'
+          )}
+        </button>
+
+        {showAutoModal && (
+          <div
+            className={`absolute right-0 mt-1.5 w-72 border rounded-xl shadow-2xl p-3.5 z-50 space-y-3 text-left ${
+              isDark
+                ? 'bg-[#0f172a] border-slate-700 text-slate-100'
+                : 'bg-white border-slate-200 text-slate-800'
+            }`}
+          >
+            <div
+              className={`flex items-center justify-between border-b pb-2 ${
+                isDark ? 'border-slate-700' : 'border-slate-100'
+              }`}
+            >
+              <span className={`text-xs font-black ${isDark ? 'text-white' : 'text-slate-800'}`}>
+                Auto-Atualização WIS50
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowAutoModal(false)}
+                className="text-slate-400 hover:text-slate-200 cursor-pointer"
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            <label className="flex items-center justify-between gap-2 cursor-pointer">
+              <span className={`text-xs font-bold ${isDark ? 'text-slate-200' : 'text-slate-700'}`}>
+                Ativar disparo automático
+              </span>
+              <input
+                type="checkbox"
+                checked={draftAutoCfg.enabled}
+                onChange={e =>
+                  setDraftAutoCfg(prev => ({ ...prev, enabled: e.target.checked }))
+                }
+                className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"
+              />
+            </label>
+
+            <div className="space-y-1">
+              <label className={`block text-[11px] font-bold ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                Intervalo (minutos)
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  max={120}
+                  value={draftAutoCfg.intervalMinutes}
+                  onChange={e =>
+                    setDraftAutoCfg(prev => ({
+                      ...prev,
+                      intervalMinutes: Math.max(1, Math.min(120, Number(e.target.value) || 1)),
+                    }))
+                  }
+                  className={`w-20 px-2.5 py-1.5 rounded-lg border text-xs font-black outline-none focus:border-blue-500 ${
+                    isDark
+                      ? 'bg-[#0b1220] border-slate-600 text-white'
+                      : 'bg-white border-slate-300 text-slate-800'
+                  }`}
+                />
+                <div className="flex items-center gap-1">
+                  {[2, 5, 10, 15].map(m => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() =>
+                        setDraftAutoCfg(prev => ({ ...prev, intervalMinutes: m }))
+                      }
+                      className={`px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer ${
+                        draftAutoCfg.intervalMinutes === m
+                          ? isDark
+                            ? 'bg-sky-500 text-slate-950'
+                            : 'bg-[#1e4e79] text-white'
+                          : isDark
+                            ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {m}m
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className={`block text-[11px] font-bold ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                Período consultado automaticamente
+              </label>
+              <select
+                value={draftAutoCfg.dateMode}
+                onChange={e =>
+                  setDraftAutoCfg(prev => ({
+                    ...prev,
+                    dateMode: e.target.value === 'custom' ? 'custom' : 'today_plus_1',
+                  }))
+                }
+                className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-semibold outline-none ${
+                  isDark
+                    ? 'bg-[#0b1220] border-slate-600 text-slate-100 [color-scheme:dark]'
+                    : 'bg-white border-slate-300 text-slate-700'
+                }`}
+              >
+                <option value="today_plus_1">Sempre Hoje até Hoje+1 (Recomendado)</option>
+                <option value="custom">
+                  Faixa selecionada ({dateStart} até {dateEnd})
+                </option>
+              </select>
+            </div>
+
+            {autoSaveMsg && (
+              <div className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                {autoSaveMsg}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleSaveAutoConfig}
+              disabled={savingAutoCfg}
+              className="w-full py-1.5 rounded-lg bg-[#1e4e79] hover:bg-[#163a5c] disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              {savingAutoCfg ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+              Gravar configuração
+            </button>
+          </div>
+        )}
+      </div>
+
+      <button
+        type="button"
+        onClick={() => loadAllSources(true)}
+        disabled={refreshing}
+        className="px-2 py-1 rounded-lg bg-[#1e4e79] hover:bg-[#163a5c] disabled:opacity-60 text-white text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer"
+        title="Recarregar base, Cronograma e Controle de Carga"
+      >
+        <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
+        Recarregar
+      </button>
+      <button
+        type="button"
+        onClick={() => setHideExtraCols(v => !v)}
+        className={`px-2 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+          hideExtraCols
+            ? isDark
+              ? 'bg-sky-500/20 border-sky-400/50 text-sky-300 hover:bg-sky-500/30'
+              : 'bg-sky-50 border-sky-300 text-sky-800 hover:bg-sky-100'
+            : isDark
+              ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200'
+              : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+        }`}
+        title={
+          hideExtraCols
+            ? 'Mostrar colunas QNT Cancelado, PÇS Faturada, QNT M³, Cubagem S, PÇS_Alto_Baixo e %'
+            : 'Ocultar as 6 colunas finais (QNT Cancelado até %) para ganhar espaço'
+        }
+      >
+        {hideExtraCols ? <Eye size={12} /> : <EyeOff size={12} />}
+        {hideExtraCols ? 'Extras' : 'Ocultar Extras'}
+      </button>
+      <button
+        type="button"
+        onClick={handleExportExcel}
+        disabled={filteredRows.length === 0}
+        className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer"
+      >
+        <Download size={12} />
+        Excel
+      </button>
+      {isFullscreen && onToggleDarkMode && (
+        <button
+          type="button"
+          onClick={onToggleDarkMode}
+          className={`px-2 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+            isDark
+              ? 'bg-amber-400/15 border-amber-400/40 text-amber-300 hover:bg-amber-400/25'
+              : 'bg-slate-900 border-slate-800 text-white hover:bg-slate-800'
+          }`}
+          title={isDark ? 'Alternar para tema claro' : 'Alternar para tema escuro'}
+        >
+          {isDark ? <Sun size={12} /> : <Moon size={12} />}
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={() => setIsFullscreen(v => !v)}
+        className={`px-2 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+          isDark
+            ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200'
+            : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+        }`}
+        title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
+      >
+        {isFullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+      </button>
+    </>
+  )
+
   const wisControlsNode = (
     <>
+      {toolbarControlsNode}
       <div
-        className={`flex items-center gap-1.5 px-2 py-1 rounded-xl border ${
+        className={`flex items-center gap-1 px-2 py-0.5 rounded-lg border ${
           isDark ? 'bg-[#0b1220] border-slate-700' : 'bg-slate-50 border-slate-200'
         }`}
       >
-        <Calendar size={12} className="text-slate-400 shrink-0" />
-        <span className={`text-[11px] font-bold ${isDark ? 'text-slate-300' : 'text-slate-500'}`}>De:</span>
+        <Calendar size={11} className="text-slate-400 shrink-0" />
         <input
           type="date"
           value={dateStart}
           onChange={e => setDateStart(e.target.value)}
-          className={`border rounded-lg px-2 py-0.5 text-[11px] font-bold outline-none cursor-pointer ${
+          className={`border rounded px-1.5 py-0.5 text-[11px] font-bold outline-none cursor-pointer ${
             isDark
               ? 'bg-[#111c30] border-slate-600 text-slate-100 [color-scheme:dark]'
               : 'bg-white border-slate-200 text-slate-800'
           }`}
         />
-        <span className="text-[11px] font-bold text-slate-400">até</span>
+        <span className="text-[10px] font-bold text-slate-400">a</span>
         <input
           type="date"
           value={dateEnd}
           onChange={e => setDateEnd(e.target.value)}
-          className={`border rounded-lg px-2 py-0.5 text-[11px] font-bold outline-none cursor-pointer ${
+          className={`border rounded px-1.5 py-0.5 text-[11px] font-bold outline-none cursor-pointer ${
             isDark
               ? 'bg-[#111c30] border-slate-600 text-slate-100 [color-scheme:dark]'
               : 'bg-white border-slate-200 text-slate-800'
@@ -1113,10 +1374,10 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         type="button"
         onClick={handleSyncWis}
         disabled={syncingWis}
-        className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 disabled:opacity-60 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer"
+        className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 disabled:opacity-60 text-white text-[11px] font-bold flex items-center gap-1 shadow-2xs transition-all cursor-pointer"
       >
         {syncingWis ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
-        {syncingWis ? 'Atualizando WIS...' : 'Atualizar do WIS'}
+        {syncingWis ? 'WIS...' : 'Atualizar WIS'}
       </button>
     </>
   )
@@ -1237,12 +1498,12 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
             </div>
           </div>
 
-          {/* BLOCO CENTRAL: TÍTULO CHECK-IN 994 + TIMESTAMP + WIS + ESCALA EMBARQUE */}
+          {/* BLOCO CENTRAL: TÍTULO CHECK-IN 994 + ESCALA EMBARQUE & STATUS */}
           <div className="xl:col-span-6 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 flex-wrap">
                 <h1
-                  className={`text-2xl sm:text-3xl font-black italic tracking-tight ${
+                  className={`text-2xl sm:text-3xl font-black italic tracking-tight leading-none ${
                     isDark ? 'text-sky-300' : 'text-[#1e4e79]'
                   }`}
                 >
@@ -1257,277 +1518,12 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                 >
                   {filteredRows.length} carga(s)
                 </span>
-                {dataset?.manifest?.updated_at && (
-                  <span
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold ${
-                      isDark
-                        ? 'bg-sky-950/80 border-sky-700/70 text-sky-200'
-                        : 'bg-sky-50 border-sky-200 text-[#1e4e79]'
-                    }`}
-                    title={
-                      dataset.manifest.date_start_br && dataset.manifest.date_end_br
-                        ? `Período WIS: ${dataset.manifest.date_start_br} até ${dataset.manifest.date_end_br}`
-                        : 'Data e hora da última atualização do WIS'
-                    }
-                  >
-                    <Clock size={11} className={isDark ? 'text-sky-400 shrink-0' : 'text-sky-600 shrink-0'} />
-                    Atualizado: {formatUpdatedAtBR(dataset.manifest.updated_at)}
-                  </span>
-                )}
               </div>
 
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {/* Botão + Popover Auto-Sync configurável */}
-                <div className="relative" ref={autoPopoverRef}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDraftAutoCfg(autoCfg)
-                      setAutoSaveMsg(null)
-                      setShowAutoModal(v => !v)
-                    }}
-                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 border transition-all cursor-pointer ${
-                      autoCfg.enabled
-                        ? isDark
-                          ? 'bg-emerald-950/80 border-emerald-600/70 text-emerald-200 hover:bg-emerald-900/80'
-                          : 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
-                        : isDark
-                          ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
-                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                    }`}
-                    title="Configurar atualização automática do WIS"
-                  >
-                    <span
-                      className={`w-2 h-2 rounded-full ${
-                        autoCfg.enabled ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'
-                      }`}
-                    />
-                    <Settings2 size={12} />
-                    {autoCfg.enabled ? (
-                      <span className="inline-flex items-center gap-1 tabular-nums">
-                        <span>Auto: {autoCfg.intervalMinutes}m</span>
-                        {autoCountdownSec !== null && (
-                          <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-mono font-black leading-none">
-                            {autoCountdownSec > 0
-                              ? `${String(Math.floor(autoCountdownSec / 60)).padStart(2, '0')}:${String(autoCountdownSec % 60).padStart(2, '0')}`
-                              : 'Sync...'}
-                          </span>
-                        )}
-                      </span>
-                    ) : (
-                      'Auto: OFF'
-                    )}
-                  </button>
-
-                  {showAutoModal && (
-                    <div
-                      className={`absolute right-0 mt-1.5 w-72 border rounded-xl shadow-2xl p-3.5 z-50 space-y-3 text-left ${
-                        isDark
-                          ? 'bg-[#0f172a] border-slate-700 text-slate-100'
-                          : 'bg-white border-slate-200 text-slate-800'
-                      }`}
-                    >
-                      <div
-                        className={`flex items-center justify-between border-b pb-2 ${
-                          isDark ? 'border-slate-700' : 'border-slate-100'
-                        }`}
-                      >
-                        <span className={`text-xs font-black ${isDark ? 'text-white' : 'text-slate-800'}`}>
-                          Auto-Atualização WIS50
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setShowAutoModal(false)}
-                          className="text-slate-400 hover:text-slate-200 cursor-pointer"
-                        >
-                          <X size={14} />
-                        </button>
-                      </div>
-
-                      <label className="flex items-center justify-between gap-2 cursor-pointer">
-                        <span className={`text-xs font-bold ${isDark ? 'text-slate-200' : 'text-slate-700'}`}>
-                          Ativar disparo automático
-                        </span>
-                        <input
-                          type="checkbox"
-                          checked={draftAutoCfg.enabled}
-                          onChange={e =>
-                            setDraftAutoCfg(prev => ({ ...prev, enabled: e.target.checked }))
-                          }
-                          className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"
-                        />
-                      </label>
-
-                      <div className="space-y-1">
-                        <label className={`block text-[11px] font-bold ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
-                          Intervalo (minutos)
-                        </label>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="number"
-                            min={1}
-                            max={120}
-                            value={draftAutoCfg.intervalMinutes}
-                            onChange={e =>
-                              setDraftAutoCfg(prev => ({
-                                ...prev,
-                                intervalMinutes: Math.max(1, Math.min(120, Number(e.target.value) || 1)),
-                              }))
-                            }
-                            className={`w-20 px-2.5 py-1.5 rounded-lg border text-xs font-black outline-none focus:border-blue-500 ${
-                              isDark
-                                ? 'bg-[#0b1220] border-slate-600 text-white'
-                                : 'bg-white border-slate-300 text-slate-800'
-                            }`}
-                          />
-                          <div className="flex items-center gap-1">
-                            {[2, 5, 10, 15].map(m => (
-                              <button
-                                key={m}
-                                type="button"
-                                onClick={() =>
-                                  setDraftAutoCfg(prev => ({ ...prev, intervalMinutes: m }))
-                                }
-                                className={`px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer ${
-                                  draftAutoCfg.intervalMinutes === m
-                                    ? isDark
-                                      ? 'bg-sky-500 text-slate-950'
-                                      : 'bg-[#1e4e79] text-white'
-                                    : isDark
-                                      ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-                                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                                }`}
-                              >
-                                {m}m
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="space-y-1">
-                        <label className={`block text-[11px] font-bold ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
-                          Período consultado automaticamente
-                        </label>
-                        <select
-                          value={draftAutoCfg.dateMode}
-                          onChange={e =>
-                            setDraftAutoCfg(prev => ({
-                              ...prev,
-                              dateMode: e.target.value === 'custom' ? 'custom' : 'today_plus_1',
-                            }))
-                          }
-                          className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-semibold outline-none ${
-                            isDark
-                              ? 'bg-[#0b1220] border-slate-600 text-slate-100 [color-scheme:dark]'
-                              : 'bg-white border-slate-300 text-slate-700'
-                          }`}
-                        >
-                          <option value="today_plus_1">Sempre Hoje até Hoje+1 (Recomendado)</option>
-                          <option value="custom">
-                            Faixa selecionada ({dateStart} até {dateEnd})
-                          </option>
-                        </select>
-                      </div>
-
-                      {autoSaveMsg && (
-                        <div className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
-                          {autoSaveMsg}
-                        </div>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={handleSaveAutoConfig}
-                        disabled={savingAutoCfg}
-                        className="w-full py-1.5 rounded-lg bg-[#1e4e79] hover:bg-[#163a5c] disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        {savingAutoCfg ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
-                        Gravar configuração
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => loadAllSources(true)}
-                  disabled={refreshing}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#1e4e79] hover:bg-[#163a5c] disabled:opacity-60 text-white text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer"
-                  title="Recarregar base, Cronograma e Controle de Carga"
-                >
-                  <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
-                  Recarregar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setHideExtraCols(v => !v)}
-                  className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
-                    hideExtraCols
-                      ? isDark
-                        ? 'bg-sky-500/20 border-sky-400/50 text-sky-300 hover:bg-sky-500/30'
-                        : 'bg-sky-50 border-sky-300 text-sky-800 hover:bg-sky-100'
-                      : isDark
-                        ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200'
-                        : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
-                  }`}
-                  title={
-                    hideExtraCols
-                      ? 'Mostrar colunas QNT Cancelado, PÇS Faturada, QNT M³, Cubagem S, PÇS_Alto_Baixo e %'
-                      : 'Ocultar as 6 colunas finais (QNT Cancelado até %) para ganhar espaço'
-                  }
-                >
-                  {hideExtraCols ? <Eye size={12} /> : <EyeOff size={12} />}
-                  {hideExtraCols ? 'Mostrar Extras' : 'Ocultar Extras'}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportExcel}
-                  disabled={filteredRows.length === 0}
-                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer"
-                >
-                  <Download size={12} />
-                  Excel
-                </button>
-                {isFullscreen && onToggleDarkMode && (
-                  <button
-                    type="button"
-                    onClick={onToggleDarkMode}
-                    className={`px-2 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
-                      isDark
-                        ? 'bg-amber-400/15 border-amber-400/40 text-amber-300 hover:bg-amber-400/25'
-                        : 'bg-slate-900 border-slate-800 text-white hover:bg-slate-800'
-                    }`}
-                    title={isDark ? 'Alternar para tema claro' : 'Alternar para tema escuro'}
-                  >
-                    {isDark ? <Sun size={12} /> : <Moon size={12} />}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setIsFullscreen(v => !v)}
-                  className={`px-2 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
-                    isDark
-                      ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200'
-                      : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
-                  }`}
-                  title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
-                >
-                  {isFullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-                </button>
-              </div>
+              {(isFullscreen || !wisSlotEl) && (
+                <div className="flex items-center gap-1.5 flex-wrap">{wisControlsNode}</div>
+              )}
             </div>
-
-            {/* Faixa de Datas + Botão Atualizar do WIS (exibida inline apenas em Tela Cheia ou se o slot superior não estiver montado) */}
-            {(isFullscreen || !wisSlotEl) && (
-              <div
-                className={`flex items-center justify-between gap-2 flex-wrap border rounded-xl px-2.5 py-1.5 ${
-                  isDark ? 'bg-[#111c30] border-slate-700/80' : 'bg-slate-50/90 border-slate-200'
-                }`}
-              >
-                {wisControlsNode}
-              </div>
-            )}
 
             {/* Segmentação dividida em 2 colunas: Esquerda = Escala Embarque | Direita = Status (Grade & Comanda) */}
             <div

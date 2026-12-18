@@ -189,13 +189,15 @@ export const CheckInExpedicaoTab: React.FC = () => {
               {darkMode ? 'Tema Claro' : 'Tema Escuro'}
             </button>
           )}
-          <span
-            className={`text-[11px] font-medium hidden sm:inline ${
-              isDarkActive ? 'text-slate-400' : 'text-slate-400'
-            }`}
-          >
-            Check in Expedição • {current.title}
-          </span>
+          {current.id !== '1' && (
+            <span
+              className={`text-[11px] font-medium hidden sm:inline ${
+                isDarkActive ? 'text-slate-400' : 'text-slate-400'
+              }`}
+            >
+              Check in Expedição • {current.title}
+            </span>
+          )}
         </div>
       </div>
 
