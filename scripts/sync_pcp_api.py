@@ -400,7 +400,7 @@ class PcpApiClient:
             })
         return plans, modes
 
-    def authenticate(self) -> str:
+    def authenticate(self, force: bool = False) -> str:
         if not self.username or not self.password:
             # Recarrega .env caso tenha sido criado após o import
             load_dotenv_file()
@@ -2460,7 +2460,8 @@ def sync_expedicao_comandas(days: int = 15, shared_client: PcpApiClient = None) 
             try:
                 resp = client.http.get(COMANDAS_API_URL, params=params, headers=hdrs, timeout=45, verify=False)
                 if resp.status_code in (401, 403):
-                    client.authenticate(force=True)
+                    client.jwt = ""
+                    client.authenticate()
                     continue
                 if resp.status_code == 200:
                     try:
@@ -2476,7 +2477,16 @@ def sync_expedicao_comandas(days: int = 15, shared_client: PcpApiClient = None) 
         raise RuntimeError(f"Falha ao consultar Comandas ({start_d}..{end_d}): {last_err}")
 
     try:
-        raw_records = _fetch_window(dt_from, dt_to)
+        # Divide em janelas de até 7 dias para nunca estourar o limite de 1000 registros por chamada da Sonohara
+        raw_records = []
+        cursor_dt = datetime.strptime(dt_from, "%Y-%m-%d")
+        end_dt = datetime.strptime(dt_to, "%Y-%m-%d")
+        while cursor_dt <= end_dt:
+            chunk_end = min(end_dt, cursor_dt + timedelta(days=6))
+            raw_records.extend(
+                _fetch_window(cursor_dt.strftime("%Y-%m-%d"), chunk_end.strftime("%Y-%m-%d"))
+            )
+            cursor_dt = chunk_end + timedelta(days=1)
     except Exception as e:
         print(f"[COMANDAS ERRO] {e}", flush=True)
         _upsert_metric("pcp_comandas_sync_command", {"status": "error", "message": str(e), "updated_at": now_iso()})
