@@ -219,7 +219,8 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
   const [selectedTurno, setSelectedTurno] = useState<string>('ALL')
   const [selectedEmbarque, setSelectedEmbarque] = useState<string>('ALL')
   const [selectedTransportador, setSelectedTransportador] = useState<string>('ALL')
-  const [selectedOrigem, setSelectedOrigem] = useState<'ALL' | CheckInOrigemStatus>('ALL')
+  const [selectedOrigens, setSelectedOrigens] = useState<CheckInOrigemStatus[]>([])
+  const [selectedComandaStatuses, setSelectedComandaStatuses] = useState<string[]>([])
   const [searchTerm, setSearchTerm] = useState<string>('')
   const [sortCol, setSortCol] = useState<keyof CheckInGroupRow>('embarque')
   const [sortAsc, setSortAsc] = useState<boolean>(true)
@@ -866,12 +867,22 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'))
   }, [groupedRows])
 
-  // Contagens por origem (WIS+Grade, Aguard. WIS, Sem Grade) respeitando data/embarque/transportador
-  const origemCounts = useMemo(() => {
+  const toggleOrigem = (o: CheckInOrigemStatus) => {
+    setSelectedOrigens(prev => (prev.includes(o) ? prev.filter(x => x !== o) : [...prev, o]))
+  }
+
+  const toggleComandaStatus = (st: string) => {
+    setSelectedComandaStatuses(prev => (prev.includes(st) ? prev.filter(x => x !== st) : [...prev, st]))
+  }
+
+  // Contagens por origem (WIS+Grade, Aguard. WIS, Sem Grade) e por Status da Comanda (todos os motivos)
+  const { origemCounts, comandaStatusList } = useMemo(() => {
     let all = 0
     let ambos = 0
     let soCrono = 0
     let semGrade = 0
+    const statusMap = new Map<string, number>()
+
     for (const r of groupedRows) {
       if (selectedDate !== 'ALL' && r.dataCheckin !== selectedDate) continue
       if (selectedTurno !== 'ALL' && r.turno !== selectedTurno) continue
@@ -881,8 +892,28 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       if (r.origemStatus === 'AMBOS') ambos++
       else if (r.origemStatus === 'SO_CRONOGRAMA') soCrono++
       else if (r.origemStatus === 'SEM_GRADE') semGrade++
+
+      const stKey = r.statusComanda && r.statusComanda !== '-' ? r.statusComanda : 'Sem Comanda'
+      statusMap.set(stKey, (statusMap.get(stKey) || 0) + 1)
     }
-    return { all, ambos, soCrono, semGrade }
+
+    const orderPriority = (st: string) => {
+      const up = st.toUpperCase()
+      if (up.includes('LIBERADO')) return 1
+      if (up === 'AG.LIBERAÇÃO' || up === 'AG.LIBERACAO') return 2
+      if (up.includes('PEND')) return 3
+      if (up === 'SEM COMANDA') return 99
+      return 50
+    }
+
+    const list = Array.from(statusMap.entries())
+      .map(([status, count]) => ({ status, count }))
+      .sort((a, b) => orderPriority(a.status) - orderPriority(b.status) || a.status.localeCompare(b.status, 'pt-BR'))
+
+    return {
+      origemCounts: { all, ambos, soCrono, semGrade },
+      comandaStatusList: list,
+    }
   }, [groupedRows, selectedDate, selectedTurno, selectedEmbarque, selectedTransportador])
 
   // Linhas filtradas e ordenadas
@@ -893,7 +924,11 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       if (selectedTurno !== 'ALL' && r.turno !== selectedTurno) return false
       if (selectedEmbarque !== 'ALL' && r.embarque !== selectedEmbarque) return false
       if (selectedTransportador !== 'ALL' && r.transportador !== selectedTransportador) return false
-      if (selectedOrigem !== 'ALL' && r.origemStatus !== selectedOrigem) return false
+      if (selectedOrigens.length > 0 && !selectedOrigens.includes(r.origemStatus)) return false
+      if (selectedComandaStatuses.length > 0) {
+        const stKey = r.statusComanda && r.statusComanda !== '-' ? r.statusComanda : 'Sem Comanda'
+        if (!selectedComandaStatuses.includes(stKey)) return false
+      }
       if (terms.length === 0) return true
       const hay = `${r.destino} ${r.transportador} ${r.idCargaPcp} ${r.cdPorta} ${r.dataCheckin} ${r.turno} ${r.embarque} ${r.dataComanda} ${r.liberacaoSaida} ${r.statusComanda}`.toLowerCase()
       return terms.some(t => hay.includes(t))
@@ -917,7 +952,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
     })
 
     return list
-  }, [groupedRows, selectedDate, selectedTurno, selectedEmbarque, selectedTransportador, selectedOrigem, searchTerm, sortCol, sortAsc])
+  }, [groupedRows, selectedDate, selectedTurno, selectedEmbarque, selectedTransportador, selectedOrigens, selectedComandaStatuses, searchTerm, sortCol, sortAsc])
 
   // Totais Gerais (para Cards KPI + Rodapé)
   const totals = useMemo(() => {
@@ -1460,9 +1495,12 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                 <div className="flex items-center gap-1 flex-wrap">
                   <button
                     type="button"
-                    onClick={() => setSelectedOrigem('ALL')}
+                    onClick={() => {
+                      setSelectedOrigens([])
+                      setSelectedComandaStatuses([])
+                    }}
                     className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
-                      selectedOrigem === 'ALL'
+                      selectedOrigens.length === 0 && selectedComandaStatuses.length === 0
                         ? isDark
                           ? 'bg-sky-500 text-slate-950'
                           : 'bg-slate-800 text-white'
@@ -1475,10 +1513,10 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                   </button>
                   <button
                     type="button"
-                    onClick={() => setSelectedOrigem(prev => (prev === 'AMBOS' ? 'ALL' : 'AMBOS'))}
+                    onClick={() => toggleOrigem('AMBOS')}
                     className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
-                      selectedOrigem === 'AMBOS'
-                        ? 'bg-emerald-600 text-white'
+                      selectedOrigens.includes('AMBOS')
+                        ? 'bg-emerald-600 text-white ring-1 ring-emerald-300'
                         : isDark
                           ? 'bg-emerald-950/70 border border-emerald-700/70 text-emerald-300 hover:bg-emerald-900/70'
                           : 'bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100'
@@ -1488,12 +1526,10 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
-                      setSelectedOrigem(prev => (prev === 'SO_CRONOGRAMA' ? 'ALL' : 'SO_CRONOGRAMA'))
-                    }
+                    onClick={() => toggleOrigem('SO_CRONOGRAMA')}
                     className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
-                      selectedOrigem === 'SO_CRONOGRAMA'
-                        ? 'bg-indigo-600 text-white'
+                      selectedOrigens.includes('SO_CRONOGRAMA')
+                        ? 'bg-indigo-600 text-white ring-1 ring-indigo-300'
                         : isDark
                           ? 'bg-indigo-950/70 border border-indigo-700/70 text-indigo-300 hover:bg-indigo-900/70'
                           : 'bg-indigo-50 border border-indigo-200 text-indigo-800 hover:bg-indigo-100'
@@ -1504,12 +1540,10 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
-                      setSelectedOrigem(prev => (prev === 'SEM_GRADE' ? 'ALL' : 'SEM_GRADE'))
-                    }
+                    onClick={() => toggleOrigem('SEM_GRADE')}
                     className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
-                      selectedOrigem === 'SEM_GRADE'
-                        ? 'bg-amber-500 text-slate-950'
+                      selectedOrigens.includes('SEM_GRADE')
+                        ? 'bg-amber-500 text-slate-950 ring-1 ring-amber-200'
                         : isDark
                           ? 'bg-amber-950/70 border border-amber-700/70 text-amber-300 hover:bg-amber-900/70'
                           : 'bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100'
@@ -1520,6 +1554,60 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                   </button>
                 </div>
               </div>
+
+              {/* Multi-seleção de todos os Status da Comanda (motivos) */}
+              {comandaStatusList.length > 0 && (
+                <div className="flex items-center justify-end gap-1 flex-wrap pt-0.5">
+                  <span
+                    className={`text-[9px] font-bold uppercase tracking-wider mr-0.5 ${
+                      isDark ? 'text-slate-400' : 'text-slate-400'
+                    }`}
+                  >
+                    Comanda:
+                  </span>
+                  {comandaStatusList.map(({ status, count }) => {
+                    const active = selectedComandaStatuses.includes(status)
+                    const up = status.toUpperCase()
+                    const isLib = up.includes('LIBERADO')
+                    const isCancel = up.includes('CANCEL')
+                    const isSem = up === 'SEM COMANDA'
+                    const styleClass = active
+                      ? isLib
+                        ? 'bg-emerald-600 text-white ring-1 ring-emerald-300'
+                        : isCancel
+                          ? 'bg-rose-600 text-white ring-1 ring-rose-300'
+                          : isSem
+                            ? 'bg-slate-600 text-white ring-1 ring-slate-300'
+                            : 'bg-amber-500 text-slate-950 ring-1 ring-amber-200'
+                      : isLib
+                        ? isDark
+                          ? 'bg-emerald-950/60 border border-emerald-700/60 text-emerald-300 hover:bg-emerald-900/60'
+                          : 'bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                        : isCancel
+                          ? isDark
+                            ? 'bg-rose-950/60 border border-rose-700/60 text-rose-300 hover:bg-rose-900/60'
+                            : 'bg-rose-50 border border-rose-200 text-rose-800 hover:bg-rose-100'
+                          : isSem
+                            ? isDark
+                              ? 'bg-slate-800/80 border border-slate-700 text-slate-300 hover:bg-slate-700'
+                              : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                            : isDark
+                              ? 'bg-amber-950/60 border border-amber-700/60 text-amber-300 hover:bg-amber-900/60'
+                              : 'bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100'
+                    return (
+                      <button
+                        key={status}
+                        type="button"
+                        onClick={() => toggleComandaStatus(status)}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${styleClass}`}
+                        title="Clique para marcar/desmarcar (múltipla seleção)"
+                      >
+                        {status} ({count})
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
               <div className="flex items-center gap-1 flex-wrap">
                 <button
                   type="button"
