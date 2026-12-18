@@ -3,6 +3,7 @@ import { ClipboardCheck, Layers, Clock, ShieldAlert, Moon, Sun } from 'lucide-re
 import { useAuth } from '../lib/authContext'
 import { CheckInExpedicaoBaseSubpage } from './CheckInExpedicaoBaseSubpage'
 import { CheckInExpedicaoDashboardSubpage } from './CheckInExpedicaoDashboardSubpage'
+import { CheckInExpedicaoSeparacaoSubpage } from './CheckInExpedicaoSeparacaoSubpage'
 
 type CheckInSubPageId = '1' | '2' | '3' | '4'
 
@@ -124,7 +125,7 @@ export const CheckInExpedicaoTab: React.FC = () => {
 
   const current = allowedSubpages.find(sp => sp.id === subPage) || allowedSubpages[0]
 
-  const isDarkActive = darkMode && current.id === '1'
+  const isDarkActive = darkMode && (current.id === '1' || current.id === '2')
 
   return (
     <div className="space-y-4">
@@ -169,7 +170,7 @@ export const CheckInExpedicaoTab: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2.5">
-          {current.id === '1' && (
+          {(current.id === '1' || current.id === '2') && (
             <button
               type="button"
               onClick={() => setDarkMode(v => !v)}
@@ -197,6 +198,11 @@ export const CheckInExpedicaoTab: React.FC = () => {
       {/* CONTEÚDO DA SUBPÁGINA */}
       {current.id === '1' ? (
         <CheckInExpedicaoDashboardSubpage
+          darkMode={darkMode}
+          onToggleDarkMode={() => setDarkMode(v => !v)}
+        />
+      ) : current.id === '2' ? (
+        <CheckInExpedicaoSeparacaoSubpage
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode(v => !v)}
         />
