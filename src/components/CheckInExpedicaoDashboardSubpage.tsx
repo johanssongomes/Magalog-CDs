@@ -1513,22 +1513,84 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
               </button>
             </div>
 
-            {/* Segmentação Escala - Embarque + Filtros de Situação Grade/WIS */}
+            {/* Segmentação dividida em 2 colunas: Esquerda = Escala Embarque | Direita = Status (Grade & Comanda) */}
             <div
-              className={`border rounded-xl px-2.5 py-1.5 space-y-1.5 ${
+              className={`border rounded-xl px-2.5 py-2 grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-start ${
                 isDark ? 'bg-[#111c30] border-slate-700/80' : 'bg-slate-50 border-slate-200'
               }`}
             >
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span
-                  className={`text-[10px] font-bold flex items-center gap-1 uppercase tracking-wider ${
-                    isDark ? 'text-slate-300' : 'text-slate-500'
-                  }`}
-                >
-                  <Clock size={11} />
-                  Escala - Embarque
-                </span>
+              {/* COLUNA ESQUERDA: ESCALA - EMBARQUE */}
+              <div className="lg:col-span-6 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`text-[10px] font-bold flex items-center gap-1 uppercase tracking-wider ${
+                      isDark ? 'text-slate-300' : 'text-slate-500'
+                    }`}
+                  >
+                    <Clock size={11} />
+                    Escala - Embarque
+                  </span>
+                  {selectedEmbarque !== 'ALL' && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedEmbarque('ALL')}
+                      className="text-[10px] font-bold text-sky-400 hover:underline cursor-pointer"
+                    >
+                      Limpar
+                    </button>
+                  )}
+                </div>
                 <div className="flex items-center gap-1 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEmbarque('ALL')}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
+                      selectedEmbarque === 'ALL'
+                        ? isDark
+                          ? 'bg-sky-500 text-slate-950 shadow-2xs'
+                          : 'bg-[#1e4e79] text-white shadow-2xs'
+                        : isDark
+                          ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                          : 'bg-slate-200/80 text-slate-700 hover:bg-slate-300/80'
+                    }`}
+                  >
+                    Todos
+                  </button>
+                  {availableEmbarques.map(emb => (
+                    <button
+                      key={emb}
+                      type="button"
+                      onClick={() => setSelectedEmbarque(prev => (prev === emb ? 'ALL' : emb))}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold font-mono transition-all cursor-pointer ${
+                        selectedEmbarque === emb
+                          ? isDark
+                            ? 'bg-sky-500 text-slate-950 shadow-2xs'
+                            : 'bg-[#1e4e79] text-white shadow-2xs'
+                          : isDark
+                            ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                            : 'bg-slate-200/80 text-slate-700 hover:bg-slate-300/80'
+                      }`}
+                    >
+                      {emb}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* COLUNA DIREITA: STATUS (GRADE + COMANDA MULTI-SELEÇÃO) */}
+              <div
+                className={`lg:col-span-6 space-y-1.5 pt-2 lg:pt-0 border-t lg:border-t-0 lg:border-l lg:pl-3 ${
+                  isDark ? 'border-slate-700/80' : 'border-slate-200'
+                }`}
+              >
+                <div className="flex items-center gap-1 flex-wrap">
+                  <span
+                    className={`text-[9px] font-bold uppercase tracking-wider mr-0.5 ${
+                      isDark ? 'text-slate-400' : 'text-slate-500'
+                    }`}
+                  >
+                    Grade:
+                  </span>
                   <button
                     type="button"
                     onClick={() => {
@@ -1589,95 +1651,60 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                     Sem Grade ({origemCounts.semGrade})
                   </button>
                 </div>
-              </div>
 
-              {/* Multi-seleção de todos os Status da Comanda (motivos) */}
-              {comandaStatusList.length > 0 && (
-                <div className="flex items-center justify-end gap-1 flex-wrap pt-0.5">
-                  <span
-                    className={`text-[9px] font-bold uppercase tracking-wider mr-0.5 ${
-                      isDark ? 'text-slate-400' : 'text-slate-400'
-                    }`}
-                  >
-                    Comanda:
-                  </span>
-                  {comandaStatusList.map(({ status, count }) => {
-                    const active = selectedComandaStatuses.includes(status)
-                    const up = status.toUpperCase()
-                    const isLib = up.includes('LIBERADO')
-                    const isCancel = up.includes('CANCEL')
-                    const isSem = up === 'SEM COMANDA'
-                    const styleClass = active
-                      ? isLib
-                        ? 'bg-emerald-600 text-white ring-1 ring-emerald-300'
-                        : isCancel
-                          ? 'bg-rose-600 text-white ring-1 ring-rose-300'
-                          : isSem
-                            ? 'bg-slate-600 text-white ring-1 ring-slate-300'
-                            : 'bg-amber-500 text-slate-950 ring-1 ring-amber-200'
-                      : isLib
-                        ? isDark
-                          ? 'bg-emerald-950/60 border border-emerald-700/60 text-emerald-300 hover:bg-emerald-900/60'
-                          : 'bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100'
-                        : isCancel
+                {/* Multi-seleção de todos os Status da Comanda (motivos) */}
+                {comandaStatusList.length > 0 && (
+                  <div className="flex items-center gap-1 flex-wrap">
+                    <span
+                      className={`text-[9px] font-bold uppercase tracking-wider mr-0.5 ${
+                        isDark ? 'text-slate-400' : 'text-slate-500'
+                      }`}
+                    >
+                      Comanda:
+                    </span>
+                    {comandaStatusList.map(({ status, count }) => {
+                      const active = selectedComandaStatuses.includes(status)
+                      const up = status.toUpperCase()
+                      const isLib = up.includes('LIBERADO')
+                      const isCancel = up.includes('CANCEL')
+                      const isSem = up === 'SEM COMANDA'
+                      const styleClass = active
+                        ? isLib
+                          ? 'bg-emerald-600 text-white ring-1 ring-emerald-300'
+                          : isCancel
+                            ? 'bg-rose-600 text-white ring-1 ring-rose-300'
+                            : isSem
+                              ? 'bg-slate-600 text-white ring-1 ring-slate-300'
+                              : 'bg-amber-500 text-slate-950 ring-1 ring-amber-200'
+                        : isLib
                           ? isDark
-                            ? 'bg-rose-950/60 border border-rose-700/60 text-rose-300 hover:bg-rose-900/60'
-                            : 'bg-rose-50 border border-rose-200 text-rose-800 hover:bg-rose-100'
-                          : isSem
+                            ? 'bg-emerald-950/60 border border-emerald-700/60 text-emerald-300 hover:bg-emerald-900/60'
+                            : 'bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                          : isCancel
                             ? isDark
-                              ? 'bg-slate-800/80 border border-slate-700 text-slate-300 hover:bg-slate-700'
-                              : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
-                            : isDark
-                              ? 'bg-amber-950/60 border border-amber-700/60 text-amber-300 hover:bg-amber-900/60'
-                              : 'bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100'
-                    return (
-                      <button
-                        key={status}
-                        type="button"
-                        onClick={() => toggleComandaStatus(status)}
-                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${styleClass}`}
-                        title="Clique para marcar/desmarcar (múltipla seleção)"
-                      >
-                        {status} ({count})
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-              <div className="flex items-center gap-1 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => setSelectedEmbarque('ALL')}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
-                    selectedEmbarque === 'ALL'
-                      ? isDark
-                        ? 'bg-sky-500 text-slate-950 shadow-2xs'
-                        : 'bg-[#1e4e79] text-white shadow-2xs'
-                      : isDark
-                        ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-                        : 'bg-slate-200/80 text-slate-700 hover:bg-slate-300/80'
-                  }`}
-                >
-                  Todos
-                </button>
-                {availableEmbarques.map(emb => (
-                  <button
-                    key={emb}
-                    type="button"
-                    onClick={() => setSelectedEmbarque(prev => (prev === emb ? 'ALL' : emb))}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold font-mono transition-all cursor-pointer ${
-                      selectedEmbarque === emb
-                        ? isDark
-                          ? 'bg-sky-500 text-slate-950 shadow-2xs'
-                          : 'bg-[#1e4e79] text-white shadow-2xs'
-                        : isDark
-                          ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-                          : 'bg-slate-200/80 text-slate-700 hover:bg-slate-300/80'
-                    }`}
-                  >
-                    {emb}
-                  </button>
-                ))}
+                              ? 'bg-rose-950/60 border border-rose-700/60 text-rose-300 hover:bg-rose-900/60'
+                              : 'bg-rose-50 border border-rose-200 text-rose-800 hover:bg-rose-100'
+                            : isSem
+                              ? isDark
+                                ? 'bg-slate-800/80 border border-slate-700 text-slate-300 hover:bg-slate-700'
+                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                              : isDark
+                                ? 'bg-amber-950/60 border border-amber-700/60 text-amber-300 hover:bg-amber-900/60'
+                                : 'bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100'
+                      return (
+                        <button
+                          key={status}
+                          type="button"
+                          onClick={() => toggleComandaStatus(status)}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${styleClass}`}
+                          title="Clique para marcar/desmarcar (múltipla seleção)"
+                        >
+                          {status} ({count})
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           </div>
