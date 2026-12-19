@@ -2434,8 +2434,6 @@ def sync_expedicao_comandas(days: int = 15, shared_client: PcpApiClient = None) 
     dt_to = (now_local + timedelta(days=1)).strftime("%Y-%m-%d")
 
     client = shared_client or PcpApiClient()
-    if not client.jwt:
-        client.authenticate()
 
     def _fetch_window(start_d: str, end_d: str):
         params = {
@@ -2477,6 +2475,8 @@ def sync_expedicao_comandas(days: int = 15, shared_client: PcpApiClient = None) 
         raise RuntimeError(f"Falha ao consultar Comandas ({start_d}..{end_d}): {last_err}")
 
     try:
+        if not client.jwt:
+            client.authenticate()
         # Divide em janelas de até 7 dias para nunca estourar o limite de 1000 registros por chamada da Sonohara
         raw_records = []
         cursor_dt = datetime.strptime(dt_from, "%Y-%m-%d")
@@ -3308,6 +3308,9 @@ def run_sentinel_forever(shared_client: PcpApiClient = None):
                                 _SYNC_ACTIVE_FLAG["comandas_running"] = True
                                 try:
                                     sync_expedicao_comandas(days=d, shared_client=client)
+                                except Exception as ex_cm:
+                                    print(f"[COMANDAS ERRO THREAD] {ex_cm}", flush=True)
+                                    _upsert_metric("pcp_comandas_sync_command", {"status": "error", "message": str(ex_cm), "updated_at": now_iso()})
                                 finally:
                                     _SYNC_ACTIVE_FLAG["comandas_running"] = False
 
@@ -3321,6 +3324,9 @@ def run_sentinel_forever(shared_client: PcpApiClient = None):
                     _SYNC_ACTIVE_FLAG["comandas_running"] = True
                     try:
                         sync_expedicao_comandas(days=15, shared_client=client)
+                    except Exception as ex_cm:
+                        print(f"[COMANDAS AUTO ERRO THREAD] {ex_cm}", flush=True)
+                        _upsert_metric("pcp_comandas_sync_command", {"status": "error", "message": str(ex_cm), "updated_at": now_iso()})
                     finally:
                         _SYNC_ACTIVE_FLAG["comandas_running"] = False
 
