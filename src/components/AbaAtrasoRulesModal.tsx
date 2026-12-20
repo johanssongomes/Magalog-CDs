@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { X, Plus, Trash2, Save, RotateCcw, AlertTriangle, CheckCircle2, Loader2, ShieldAlert } from 'lucide-react'
 import {
   DEFAULT_ABA_ATRASO_CONFIG,
@@ -124,8 +125,8 @@ export const AbaAtrasoRulesModal: React.FC<AbaAtrasoRulesModalProps> = ({
     }, 650)
   }
 
-  return (
-    <div className="fixed inset-0 z-[90] bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4">
+  return createPortal(
+    <div className="fixed inset-0 z-[9999] bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4">
       <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
         {/* Cabeçalho */}
         <div className="px-5 py-3.5 bg-[#0e3b66] text-white flex items-center justify-between gap-3">
@@ -393,6 +394,7 @@ export const AbaAtrasoRulesModal: React.FC<AbaAtrasoRulesModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }
