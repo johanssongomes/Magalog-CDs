@@ -222,10 +222,28 @@ export async function resetPcpCargaSyncStatus(): Promise<void> {
 }
 
 export const DEFAULT_GRADE_SHEET_URL =
-  'https://docs.google.com/spreadsheets/d/1ZyYr_e4ylQ0w-3daE3Ji8BGm524mXd7VzzW1nJkX0II/edit?usp=sharing'
+  'https://docs.google.com/spreadsheets/d/10EkLaddY38M0kdy6YcSTXkral6AJzZHoTPP0TYT86VY'
+
+export function parseGradeSheetUrls(input: string | string[]): string[] {
+  const rawList = Array.isArray(input) ? input : String(input || '').split(/[\r\n,;]+/)
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const item of rawList) {
+    const clean = String(item || '').trim()
+    if (!clean || !clean.includes('docs.google.com/spreadsheets/d/')) continue
+    const idMatch = clean.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/)
+    const gidMatch = clean.match(/[?#&]gid=(\d+)/)
+    const key = `${idMatch?.[1] || clean}|${gidMatch?.[1] || ''}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(clean)
+  }
+  return result
+}
 
 export interface PcpCargaGradeConfig {
   sheetUrl: string
+  sheetUrls: string[]
   loteColumn: string
   updated_at?: string
 }
@@ -240,41 +258,58 @@ export async function getPcpCargaGradeConfig(): Promise<PcpCargaGradeConfig> {
 
     if (!error && data?.value) {
       const parsed = typeof data.value === 'string' ? JSON.parse(data.value) : data.value
+      const urls = parseGradeSheetUrls(
+        Array.isArray(parsed.sheetUrls) && parsed.sheetUrls.length > 0
+          ? parsed.sheetUrls
+          : parsed.sheetUrl || DEFAULT_GRADE_SHEET_URL
+      )
+      const finalUrls = urls.length > 0 ? urls : [DEFAULT_GRADE_SHEET_URL]
       return {
-        sheetUrl: String(parsed.sheetUrl || DEFAULT_GRADE_SHEET_URL),
+        sheetUrl: finalUrls[finalUrls.length - 1],
+        sheetUrls: finalUrls,
         loteColumn: String(parsed.loteColumn || 'M').toUpperCase(),
         updated_at: parsed.updated_at,
       }
     }
   } catch {}
-  return { sheetUrl: DEFAULT_GRADE_SHEET_URL, loteColumn: 'M' }
+  return {
+    sheetUrl: DEFAULT_GRADE_SHEET_URL,
+    sheetUrls: [DEFAULT_GRADE_SHEET_URL],
+    loteColumn: 'M',
+  }
 }
 
 export async function savePcpCargaGradeConfig(
-  sheetUrl: string,
+  sheetUrlsOrUrl: string | string[],
   loteColumn: string = 'M'
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; sheetUrls?: string[]; error?: string }> {
   const now = new Date().toISOString()
-  const cleanUrl = sheetUrl.trim()
+  const cleanUrls = parseGradeSheetUrls(sheetUrlsOrUrl)
   const cleanCol = (loteColumn.trim().toUpperCase() || 'M')
-  if (!cleanUrl.includes('docs.google.com/spreadsheets/d/')) {
-    return { success: false, error: 'Informe um link válido do Google Sheets.' }
+  if (cleanUrls.length === 0) {
+    return { success: false, error: 'Informe pelo menos um link válido do Google Sheets.' }
   }
+  const primaryUrl = cleanUrls[cleanUrls.length - 1]
   try {
     const { error } = await supabase
       .from('performance_metrics')
       .upsert(
         {
           cell_key: 'pcp_carga_grade_config',
-          value: JSON.stringify({ sheetUrl: cleanUrl, loteColumn: cleanCol, updated_at: now }),
+          value: JSON.stringify({
+            sheetUrl: primaryUrl,
+            sheetUrls: cleanUrls,
+            loteColumn: cleanCol,
+            updated_at: now,
+          }),
           updated_at: now,
         },
         { onConflict: 'cell_key' }
       )
     if (error) return { success: false, error: error.message }
-    return { success: true }
+    return { success: true, sheetUrls: cleanUrls }
   } catch (err: any) {
-    return { success: false, error: err?.message || 'Erro ao salvar link da Grade.' }
+    return { success: false, error: err?.message || 'Erro ao salvar links da Grade.' }
   }
 }
 
@@ -306,7 +341,7 @@ export async function getGradeLotesCache(): Promise<{
 }
 
 export async function fetchGradeLotes(
-  sheetUrl?: string,
+  sheetUrlOrUrls?: string | string[],
   loteColumn?: string,
   gid?: string,
   tabName?: string
@@ -316,21 +351,25 @@ export async function fetchGradeLotes(
   count: number
   gid?: string
   tabName?: string
+  sheetUrls?: string[]
+  sheetCount?: number
   checked_at?: string
   error?: string
 }> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 55000)
+  const parsedUrls = sheetUrlOrUrls ? parseGradeSheetUrls(sheetUrlOrUrls) : []
   try {
     const res = await fetch('/api/pcp-carga/grade-lotes', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
       body: JSON.stringify({
-        sheetUrl: sheetUrl || undefined,
+        sheetUrl: parsedUrls.length === 1 ? parsedUrls[0] : undefined,
+        sheetUrls: parsedUrls.length > 0 ? parsedUrls : undefined,
         loteColumn: loteColumn || undefined,
-        gid: gid || undefined,
-        tabName: tabName || undefined,
+        gid: parsedUrls.length <= 1 ? (gid || undefined) : undefined,
+        tabName: parsedUrls.length <= 1 ? (tabName || undefined) : undefined,
       }),
     })
     const json = await res.json().catch(() => ({}))
@@ -348,6 +387,8 @@ export async function fetchGradeLotes(
       count: Number(json.count || 0),
       gid: json.gid || '',
       tabName: json.tabName,
+      sheetUrls: Array.isArray(json.sheetUrls) ? json.sheetUrls : undefined,
+      sheetCount: typeof json.sheetCount === 'number' ? json.sheetCount : undefined,
       checked_at: json.checked_at,
     }
   } catch (err: any) {
@@ -475,6 +516,7 @@ export interface GradeCronogramaRow {
 export interface GradeCronogramaData {
   spreadsheetId?: string
   sheetUrl?: string
+  sheetUrls?: string[]
   dates: string[]
   rows: GradeCronogramaRow[]
   count: number
@@ -494,6 +536,7 @@ export async function getGradeCronogramaCache(): Promise<GradeCronogramaData | n
         return {
           spreadsheetId: parsed.spreadsheetId,
           sheetUrl: parsed.sheetUrl,
+          sheetUrls: Array.isArray(parsed.sheetUrls) ? parsed.sheetUrls : undefined,
           dates: Array.isArray(parsed.dates) ? parsed.dates : [],
           rows: parsed.rows,
           count: parsed.count ?? parsed.rows.length,
@@ -506,13 +549,18 @@ export async function getGradeCronogramaCache(): Promise<GradeCronogramaData | n
 }
 
 export async function fetchGradeCronograma(
-  sheetUrl?: string
+  sheetUrlOrUrls?: string | string[]
 ): Promise<{ success: boolean; data?: GradeCronogramaData; error?: string }> {
+  const parsedUrls = sheetUrlOrUrls ? parseGradeSheetUrls(sheetUrlOrUrls) : []
   try {
     const res = await fetch('/api/pcp-carga/grade-cronograma', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(sheetUrl ? { sheetUrl } : {}),
+      body: JSON.stringify(
+        parsedUrls.length > 0
+          ? { sheetUrls: parsedUrls, sheetUrl: parsedUrls[parsedUrls.length - 1] }
+          : {}
+      ),
     })
     const json = await res.json().catch(() => ({}))
     if (!res.ok || !json.success) {
@@ -526,6 +574,7 @@ export async function fetchGradeCronograma(
       data: {
         spreadsheetId: json.spreadsheetId,
         sheetUrl: json.sheetUrl,
+        sheetUrls: Array.isArray(json.sheetUrls) ? json.sheetUrls : undefined,
         dates: json.dates || [],
         rows: json.rows || [],
         count: json.count ?? (json.rows?.length || 0),

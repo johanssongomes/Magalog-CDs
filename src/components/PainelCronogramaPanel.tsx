@@ -297,18 +297,24 @@ export const PainelCronogramaPanel: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap">
-          {data?.sheetUrl && (
+          {(data?.sheetUrls && data.sheetUrls.length > 1
+            ? data.sheetUrls
+            : data?.sheetUrl
+              ? [data.sheetUrl]
+              : []
+          ).map((url, idx, arr) => (
             <a
-              href={data.sheetUrl}
+              key={`${url}-${idx}`}
+              href={url}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-sky-100 text-[10.5px] font-bold transition-colors"
-              title="Abrir planilha da Grade no Google Sheets"
+              title={`Abrir planilha da Grade ${idx + 1} no Google Sheets`}
             >
               <ExternalLink size={11} />
-              Planilha
+              {arr.length > 1 ? `Planilha ${idx + 1}` : 'Planilha'}
             </a>
-          )}
+          ))}
           <button
             type="button"
             onClick={handleExportExcel}

@@ -81,6 +81,133 @@ function extractLotesFromText(csvText, targetSet) {
   }
 }
 
+function parseSheetUrlList(input) {
+  const rawItems = Array.isArray(input)
+    ? input
+    : typeof input === 'string'
+      ? input.split(/[\r\n,;]+/)
+      : []
+  const seen = new Set()
+  const list = []
+  for (const raw of rawItems) {
+    const s = String(raw || '').trim()
+    if (!s) continue
+    const { spreadsheetId, gid } = parseSheetUrl(s)
+    if (!spreadsheetId) continue
+    const key = `${spreadsheetId}|${gid || ''}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    list.push({ url: s, spreadsheetId, gid })
+  }
+  return list
+}
+
+async function fetchLotesForSheet(sheet, loteColumn, reqGid, reqTabName, cachedTabsForSheet, prevLotesForSheet) {
+  const { spreadsheetId, gid: urlGid, url: sheetUrl } = sheet
+  const tabs = await discoverSheetTabs(spreadsheetId, cachedTabsForSheet)
+  const gid = reqGid || urlGid || tabs.gradeGid
+  const tabName = reqTabName || tabs.gradeTabName || (gid ? `gid=${gid}` : 'Padrão')
+
+  const colRange = `${loteColumn}1:${loteColumn}${GRADE_EXPORT_MAX_ROW}`
+  const exportGradeUrl = gid
+    ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${gid}&range=${colRange}`
+    : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&range=${colRange}`
+
+  const tq = encodeURIComponent(`select ${loteColumn} where ${loteColumn} is not null`)
+  const gvizUrl = gid
+    ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&gid=${gid}&tq=${tq}`
+    : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&tq=${tq}`
+
+  const lotesSet = new Set()
+  let exportOk = false
+  let lotesTabOk = false
+  let okCount = 0
+  let lastErr = null
+
+  try {
+    const r = await fetchWithTimeout(exportGradeUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 20000)
+    if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })
+    const txt = await r.text()
+    if (!txt || txt.trim().startsWith('<')) throw Object.assign(new Error('HTML retornado'), { status: 403 })
+    extractLotesFromText(txt, lotesSet)
+    exportOk = true
+    okCount++
+  } catch (err1) {
+    lastErr = err1
+    try {
+      const r2 = await fetchWithTimeout(gvizUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 14000)
+      if (!r2.ok) throw Object.assign(new Error(`HTTP ${r2.status}`), { status: r2.status })
+      const txt2 = await r2.text()
+      if (!txt2 || txt2.trim().startsWith('<')) throw Object.assign(new Error('HTML retornado'), { status: 403 })
+      extractLotesFromText(txt2, lotesSet)
+      okCount++
+    } catch (err2) {
+      lastErr = err2
+    }
+  }
+
+  const hasLotesTab = Boolean(tabs.lotesGid && tabs.lotesGid !== gid)
+  if (hasLotesTab && okCount > 0) {
+    try {
+      const lotesUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${tabs.lotesGid}`
+      const r3 = await fetchWithTimeout(lotesUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 9000)
+      if (r3.ok) {
+        const txt3 = await r3.text()
+        if (txt3 && !txt3.trim().startsWith('<')) {
+          extractLotesFromText(txt3, lotesSet)
+          lotesTabOk = true
+          okCount++
+        }
+      }
+    } catch {}
+  }
+
+  if (okCount > 0 && (!exportOk || (hasLotesTab && !lotesTabOk)) && Array.isArray(prevLotesForSheet)) {
+    for (const l of prevLotesForSheet) lotesSet.add(l)
+  }
+
+  if (okCount === 0) {
+    const errStatus = lastErr?.status || 0
+    if (errStatus !== 401 && errStatus !== 403 && errStatus !== 404 && Array.isArray(prevLotesForSheet) && prevLotesForSheet.length > 0) {
+      return {
+        ok: true,
+        stale: true,
+        spreadsheetId,
+        sheetUrl,
+        gid,
+        tabName: `${tabName} (cache)`,
+        tabs,
+        lotes: prevLotesForSheet,
+        includedHiddenRows: true,
+      }
+    }
+    return {
+      ok: false,
+      stale: false,
+      spreadsheetId,
+      sheetUrl,
+      gid,
+      tabName,
+      tabs,
+      lotes: [],
+      error: lastErr,
+      includedHiddenRows: false,
+    }
+  }
+
+  return {
+    ok: true,
+    stale: false,
+    spreadsheetId,
+    sheetUrl,
+    gid,
+    tabName: lotesTabOk ? `${tabName} + LOTES` : tabName,
+    tabs,
+    lotes: Array.from(lotesSet),
+    includedHiddenRows: exportOk,
+  }
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
@@ -102,25 +229,31 @@ export default async function handler(req, res) {
       auth: { persistSession: false }
     })
 
-    let sheetUrl = String(req.body?.sheetUrl || req.query?.sheetUrl || '').trim()
+    let reqUrls = req.body?.sheetUrls ?? req.query?.sheetUrls ?? req.body?.sheetUrl ?? req.query?.sheetUrl ?? ''
+    let configSheetUrls = []
     let loteColumn = String(req.body?.loteColumn || req.query?.loteColumn || '').trim().toUpperCase()
     let reqGid = String(req.body?.gid || req.query?.gid || '').trim()
-    let tabName = String(req.body?.tabName || req.query?.tabName || '').trim()
+    let reqTabName = String(req.body?.tabName || req.query?.tabName || '').trim()
 
-    // Carrega config e cache anterior em 1 única consulta ao Supabase
+    // Carrega config e caches anteriores em 1 única consulta ao Supabase
     let prevCacheLotes = []
     let prevCacheSpreadsheetId = ''
     let prevCacheTabs = null
+    let prevBySheet = {}
     try {
       const { data: rows } = await supabase
         .from('performance_metrics')
         .select('cell_key, value')
-        .in('cell_key', ['pcp_carga_grade_config', 'pcp_carga_grade_cache'])
+        .in('cell_key', ['pcp_carga_grade_config', 'pcp_carga_grade_cache', 'pcp_carga_grade_cache_by_sheet'])
 
       for (const row of rows || []) {
         if (row.cell_key === 'pcp_carga_grade_config' && row.value) {
           const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value
-          if (!sheetUrl && parsed.sheetUrl) sheetUrl = String(parsed.sheetUrl).trim()
+          if (Array.isArray(parsed.sheetUrls) && parsed.sheetUrls.length > 0) {
+            configSheetUrls = parsed.sheetUrls
+          } else if (parsed.sheetUrl) {
+            configSheetUrls = [String(parsed.sheetUrl).trim()]
+          }
           if (!loteColumn && parsed.loteColumn) loteColumn = String(parsed.loteColumn).trim().toUpperCase()
         }
         if (row.cell_key === 'pcp_carga_grade_cache' && row.value) {
@@ -129,144 +262,117 @@ export default async function handler(req, res) {
           if (parsed.spreadsheetId) prevCacheSpreadsheetId = String(parsed.spreadsheetId)
           if (parsed.tabs && parsed.tabs.gradeGid) prevCacheTabs = parsed.tabs
         }
+        if (row.cell_key === 'pcp_carga_grade_cache_by_sheet' && row.value) {
+          const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value
+          if (parsed && typeof parsed === 'object') prevBySheet = parsed
+        }
       }
     } catch {}
 
-    if (!sheetUrl) sheetUrl = DEFAULT_GRADE_URL
     if (!/^[A-Z]{1,2}$/.test(loteColumn)) loteColumn = DEFAULT_LOTE_COL
 
-    const { spreadsheetId, gid: urlGid } = parseSheetUrl(sheetUrl)
-    if (!spreadsheetId) {
+    let parsedSheets = parseSheetUrlList(reqUrls)
+    if (parsedSheets.length === 0) parsedSheets = parseSheetUrlList(configSheetUrls)
+    if (parsedSheets.length === 0) parsedSheets = parseSheetUrlList([DEFAULT_GRADE_URL])
+    if (parsedSheets.length === 0) {
       return res.status(400).json({ success: false, error: 'URL da planilha Google Sheets inválida.' })
     }
 
-    const cachedTabsForSheet = prevCacheSpreadsheetId === spreadsheetId ? prevCacheTabs : null
-    const tabs = await discoverSheetTabs(spreadsheetId, cachedTabsForSheet)
-    const gid = reqGid || urlGid || tabs.gradeGid
-    if (!tabName) tabName = tabs.gradeTabName || (gid ? `gid=${gid}` : 'Padrão')
+    const useSingleGid = parsedSheets.length === 1 ? reqGid : ''
+    const useSingleTab = parsedSheets.length === 1 ? reqTabName : ''
 
-    const colRange = `${loteColumn}1:${loteColumn}${GRADE_EXPORT_MAX_ROW}`
-    // /export?format=csv com range limitado inclui TODAS as linhas ocultas/recolhidas por agrupamento!
-    const exportGradeUrl = gid
-      ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${gid}&range=${colRange}`
-      : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&range=${colRange}`
+    // Consulta todas as planilhas em paralelo (cada planilha internamente faz /export -> /gviz sequencial)
+    const results = await Promise.all(
+      parsedSheets.map(sh => {
+        const cachedTabsForSheet = prevCacheSpreadsheetId === sh.spreadsheetId ? prevCacheTabs : null
+        const prevLotesForSheet =
+          Array.isArray(prevBySheet[sh.spreadsheetId]) && prevBySheet[sh.spreadsheetId].length > 0
+            ? prevBySheet[sh.spreadsheetId]
+            : prevCacheSpreadsheetId === sh.spreadsheetId
+              ? prevCacheLotes
+              : []
+        return fetchLotesForSheet(sh, loteColumn, useSingleGid, useSingleTab, cachedTabsForSheet, prevLotesForSheet)
+      })
+    )
 
-    // gviz/tq como rede de segurança rápida (caso /export falhe pontualmente)
-    const tq = encodeURIComponent(`select ${loteColumn} where ${loteColumn} is not null`)
-    const gvizUrl = gid
-      ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&gid=${gid}&tq=${tq}`
-      : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&tq=${tq}`
+    const okResults = results.filter(r => r.ok)
+    if (okResults.length === 0) {
+      const firstErr = results[0]?.error
+      throw firstErr || new Error('Não foi possível ler a planilha da Grade.')
+    }
 
-    // Estratégia sequencial (sem disputa de lock de recálculo no Google Sheets):
-    // 1) Tenta /export (22s — inclui linhas ocultas/agrupadas)
-    // 2) Se falhar/timeout, tenta /gviz/tq (14s)
-    // 3) Se houver aba LOTES e a etapa 1 ou 2 funcionou, consulta a aba LOTES (10s)
-    const lotesSet = new Set()
-    let exportOk = false
-    let gvizOk = false
-    let lotesTabOk = false
-    let okCount = 0
-    let lastErr = null
-
-    try {
-      const r = await fetchWithTimeout(exportGradeUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 22000)
-      if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })
-      const txt = await r.text()
-      if (!txt || txt.trim().startsWith('<')) throw Object.assign(new Error('HTML retornado'), { status: 403 })
-      extractLotesFromText(txt, lotesSet)
-      exportOk = true
-      okCount++
-    } catch (err1) {
-      lastErr = err1
-      try {
-        const r2 = await fetchWithTimeout(gvizUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 14000)
-        if (!r2.ok) throw Object.assign(new Error(`HTTP ${r2.status}`), { status: r2.status })
-        const txt2 = await r2.text()
-        if (!txt2 || txt2.trim().startsWith('<')) throw Object.assign(new Error('HTML retornado'), { status: 403 })
-        extractLotesFromText(txt2, lotesSet)
-        gvizOk = true
-        okCount++
-      } catch (err2) {
-        lastErr = err2
+    const mergedLotesSet = new Set()
+    const nextBySheet = {}
+    let anyStale = false
+    for (const r of results) {
+      if (r.ok) {
+        if (r.stale) anyStale = true
+        nextBySheet[r.spreadsheetId] = r.lotes
+        for (const l of r.lotes) mergedLotesSet.add(l)
+      } else if (Array.isArray(prevBySheet[r.spreadsheetId])) {
+        nextBySheet[r.spreadsheetId] = prevBySheet[r.spreadsheetId]
       }
     }
 
-    const hasLotesTab = Boolean(tabs.lotesGid && tabs.lotesGid !== gid)
-    if (hasLotesTab && okCount > 0) {
-      try {
-        const lotesUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${tabs.lotesGid}`
-        const r3 = await fetchWithTimeout(lotesUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 10000)
-        if (r3.ok) {
-          const txt3 = await r3.text()
-          if (txt3 && !txt3.trim().startsWith('<')) {
-            extractLotesFromText(txt3, lotesSet)
-            lotesTabOk = true
-            okCount++
-          }
-        }
-      } catch {}
-    }
+    const lotes = Array.from(mergedLotesSet)
+    const sheetUrls = parsedSheets.map(s => s.url)
+    const primary = results[results.length - 1]
+    const spreadsheetId = primary.spreadsheetId
+    const sheetUrl = primary.sheetUrl
+    const gid = primary.gid || ''
+    const tabs = primary.tabs || null
+    const baseLabel = okResults.map(r => r.tabName).filter(Boolean)[0] || 'GRADE_V1'
+    const labelTab =
+      parsedSheets.length > 1
+        ? `${baseLabel} (${okResults.length}/${parsedSheets.length} planilhas${anyStale ? ' • cache' : ''})`
+        : baseLabel
+    const checkedAt =
+      new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) +
+      (anyStale ? ' (cache)' : '')
 
-    // Se /export (linhas ocultas) ou aba LOTES falhou no horário de pico, preserva os lotes históricos do cache da mesma planilha
-    if (okCount > 0 && (!exportOk || (hasLotesTab && !lotesTabOk)) && prevCacheSpreadsheetId === spreadsheetId) {
-      for (const l of prevCacheLotes) lotesSet.add(l)
-    }
-
-    // Se o Google Sheets estiver travado recalculando fórmulas (timeout), devolve o último cache válido sem zerar a tela!
-    if (okCount === 0) {
-      const errStatus = lastErr?.status || 0
-      if (errStatus !== 401 && errStatus !== 403 && errStatus !== 404 && prevCacheSpreadsheetId === spreadsheetId && prevCacheLotes.length > 0) {
-        return res.json({
-          success: true,
-          stale: true,
-          lotes: prevCacheLotes,
-          count: prevCacheLotes.length,
-          sheetUrl,
-          gid: gid || '',
-          tabName: `${tabName} (cache)`,
-          loteColumn,
-          checked_at: new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) + ' (cache)',
-          includedHiddenRows: true
-        })
-      }
-      throw lastErr || new Error('Não foi possível ler a planilha da Grade.')
-    }
-
-    const lotes = Array.from(lotesSet)
-    const checkedAt = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
-    const labelTab = lotesTabOk ? `${tabName} + LOTES` : tabName
-
-    // Atualiza cache no Supabase (incluindo tabs descobertas para evitar /htmlview em cold start)
+    // Atualiza caches no Supabase
     try {
       await supabase
         .from('performance_metrics')
         .upsert(
-          {
-            cell_key: 'pcp_carga_grade_cache',
-            value: JSON.stringify({
-              spreadsheetId,
-              lotes,
-              count: lotes.length,
-              tabName: labelTab,
-              checked_at: checkedAt,
-              tabs
-            }),
-            updated_at: new Date().toISOString()
-          },
+          [
+            {
+              cell_key: 'pcp_carga_grade_cache',
+              value: JSON.stringify({
+                spreadsheetId,
+                sheetUrl,
+                sheetUrls,
+                lotes,
+                count: lotes.length,
+                tabName: labelTab,
+                checked_at: checkedAt,
+                tabs,
+              }),
+              updated_at: new Date().toISOString(),
+            },
+            {
+              cell_key: 'pcp_carga_grade_cache_by_sheet',
+              value: JSON.stringify(nextBySheet),
+              updated_at: new Date().toISOString(),
+            },
+          ],
           { onConflict: 'cell_key' }
         )
     } catch {}
 
     return res.json({
       success: true,
+      stale: anyStale,
       lotes,
       count: lotes.length,
       sheetUrl,
-      gid: gid || '',
+      sheetUrls,
+      sheetCount: parsedSheets.length,
+      gid,
       tabName: labelTab,
       loteColumn,
       checked_at: checkedAt,
-      includedHiddenRows: exportOk
+      includedHiddenRows: okResults.some(r => r.includedHiddenRows),
     })
   } catch (err) {
     const isAbort = err?.name === 'AbortError'

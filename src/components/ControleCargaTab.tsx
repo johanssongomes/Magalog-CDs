@@ -36,6 +36,9 @@ import {
   Link2,
   Save,
   Lock,
+  Plus,
+  Trash2,
+  ExternalLink,
 } from 'lucide-react'
 import {
   PCP_CARGA_STATUS_MAP,
@@ -52,6 +55,7 @@ import {
   resetPcpCargaSyncStatus,
   runPcpCargaLiveQuery,
   DEFAULT_GRADE_SHEET_URL,
+  parseGradeSheetUrls,
   getPcpCargaGradeConfig,
   savePcpCargaGradeConfig,
   getGradeLotesCache,
@@ -196,7 +200,8 @@ export const ControleCargaTab: React.FC = () => {
   const [gradeLoading, setGradeLoading] = useState(false)
   const [gradeInfo, setGradeInfo] = useState<string | null>(null)
   const [gradeError, setGradeError] = useState<string | null>(null)
-  const [gradeSheetUrl, setGradeSheetUrl] = useState(DEFAULT_GRADE_SHEET_URL)
+  const [gradeSheetUrls, setGradeSheetUrls] = useState<string[]>([DEFAULT_GRADE_SHEET_URL])
+  const [newGradeUrl, setNewGradeUrl] = useState('')
   const [gradeLoteCol, setGradeLoteCol] = useState('M')
   const [gradeGid, setGradeGid] = useState('')
   const [gradeTabName, setGradeTabName] = useState('')
@@ -273,11 +278,11 @@ export const ControleCargaTab: React.FC = () => {
     }
   }, [])
 
-  const handleCheckGrade = useCallback(async (overrideUrl?: string, overrideCol?: string, forceRediscover?: boolean) => {
+  const handleCheckGrade = useCallback(async (overrideUrls?: string | string[], overrideCol?: string, forceRediscover?: boolean) => {
     setGradeLoading(true)
     setGradeError(null)
     const res = await fetchGradeLotes(
-      overrideUrl ?? gradeSheetUrl,
+      overrideUrls ?? gradeSheetUrls,
       overrideCol ?? gradeLoteCol,
       forceRediscover ? '' : gradeGid,
       forceRediscover ? '' : gradeTabName
@@ -301,13 +306,13 @@ export const ControleCargaTab: React.FC = () => {
       }
       return cleaned
     })
-  }, [gradeSheetUrl, gradeLoteCol, gradeGid, gradeTabName])
+  }, [gradeSheetUrls, gradeLoteCol, gradeGid, gradeTabName])
 
   useEffect(() => {
     loadBaseFromStorage()
     getPcpCargaSyncStatus().then(setSyncStatus)
     getPcpCargaGradeConfig().then(cfg => {
-      setGradeSheetUrl(cfg.sheetUrl)
+      setGradeSheetUrls(cfg.sheetUrls && cfg.sheetUrls.length > 0 ? cfg.sheetUrls : [cfg.sheetUrl])
       setGradeLoteCol(cfg.loteColumn)
     })
     // Carrega cache instantâneo da Grade (<0.2s) para já pintar os lotes lançados imediatamente
@@ -327,20 +332,43 @@ export const ControleCargaTab: React.FC = () => {
     }
   }, [viewMode, handleCheckGrade])
 
+  const handleAddGradeUrl = () => {
+    const incoming = parseGradeSheetUrls(newGradeUrl)
+    if (incoming.length === 0) {
+      setGradeError('Cole um link válido do Google Sheets para adicionar.')
+      return
+    }
+    setGradeError(null)
+    setGradeSheetUrls(prev => parseGradeSheetUrls([...prev, ...incoming]))
+    setNewGradeUrl('')
+  }
+
+  const handleRemoveGradeUrl = (urlToRemove: string) => {
+    setGradeSheetUrls(prev => prev.filter(u => u !== urlToRemove))
+  }
+
   const handleSaveGradeConfig = async (e: React.FormEvent) => {
     e.preventDefault()
+    const pendingUrls = newGradeUrl.trim() ? parseGradeSheetUrls(newGradeUrl) : []
+    const finalUrls = parseGradeSheetUrls([...gradeSheetUrls, ...pendingUrls])
+    if (finalUrls.length === 0) {
+      setGradeError('Informe pelo menos um link válido do Google Sheets.')
+      return
+    }
     setSavingGradeCfg(true)
     setGradeError(null)
-    const res = await savePcpCargaGradeConfig(gradeSheetUrl, gradeLoteCol)
+    const res = await savePcpCargaGradeConfig(finalUrls, gradeLoteCol)
     setSavingGradeCfg(false)
     if (!res.success) {
       setGradeError(res.error || 'Erro ao salvar configuração da Grade.')
       return
     }
+    setGradeSheetUrls(finalUrls)
+    setNewGradeUrl('')
     setShowGradeConfig(false)
     setGradeGid('')
     setGradeTabName('')
-    await handleCheckGrade(gradeSheetUrl, gradeLoteCol, true)
+    await handleCheckGrade(finalUrls, gradeLoteCol, true)
   }
 
   // Polling enquanto sincronização estiver em andamento
@@ -1663,9 +1691,9 @@ export const ControleCargaTab: React.FC = () => {
                   type="button"
                   onClick={() => setShowGradeConfig(v => !v)}
                   className="px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                  title="Alterar o link da planilha semanal da Grade"
+                  title="Gerenciar os links das planilhas semanais da Grade"
                 >
-                  <Link2 size={12} /> Link da Grade
+                  <Link2 size={12} /> Links da Grade ({gradeSheetUrls.length})
                 </button>
                 {cronogramaRows.length > 0 && (
                   <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-white border border-slate-200 text-slate-700">
@@ -1713,38 +1741,95 @@ export const ControleCargaTab: React.FC = () => {
             )}
 
             {showGradeConfig && (
-              <form onSubmit={handleSaveGradeConfig} className="flex items-end gap-2 flex-wrap pt-1">
-                <div className="flex-1 min-w-[260px]">
-                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
-                    Link da Planilha da Grade (Google Sheets)
+              <form onSubmit={handleSaveGradeConfig} className="space-y-2 pt-1">
+                <div className="space-y-1.5">
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                    Planilhas da Grade ativas (lidas e unificadas juntas — a última da lista tem prioridade)
                   </label>
-                  <input
-                    type="url"
-                    value={gradeSheetUrl}
-                    onChange={e => setGradeSheetUrl(e.target.value)}
-                    placeholder="https://docs.google.com/spreadsheets/d/..."
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  />
+                  <div className="space-y-1">
+                    {gradeSheetUrls.map((url, idx) => {
+                      const isLast = idx === gradeSheetUrls.length - 1
+                      const idMatch = url.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/)
+                      const shortId = idMatch?.[1] || url
+                      return (
+                        <div
+                          key={`${url}-${idx}`}
+                          className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px]"
+                        >
+                          <span
+                            className={`px-1.5 py-0.5 rounded font-black text-[10px] shrink-0 ${
+                              isLast ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            #{idx + 1}{isLast ? ' • Atual' : ''}
+                          </span>
+                          <span className="flex-1 min-w-0 truncate font-mono text-slate-700" title={url}>
+                            {url}
+                          </span>
+                          <a
+                            href={url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="p-1 rounded hover:bg-slate-100 text-slate-500 hover:text-blue-600 shrink-0"
+                            title={`Abrir planilha ${shortId}`}
+                          >
+                            <ExternalLink size={12} />
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveGradeUrl(url)}
+                            disabled={gradeSheetUrls.length <= 1}
+                            className="p-1 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600 disabled:opacity-30 cursor-pointer shrink-0"
+                            title="Remover planilha"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      )
+                    })}
+                  </div>
                 </div>
-                <div className="w-24">
-                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
-                    Col. Lote
-                  </label>
-                  <input
-                    type="text"
-                    value={gradeLoteCol}
-                    onChange={e => setGradeLoteCol(e.target.value.toUpperCase().slice(0, 2))}
-                    placeholder="M"
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono text-center text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  />
+
+                <div className="flex items-end gap-2 flex-wrap">
+                  <div className="flex-1 min-w-[260px]">
+                    <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
+                      Adicionar novo link do Google Sheets
+                    </label>
+                    <input
+                      type="text"
+                      value={newGradeUrl}
+                      onChange={e => setNewGradeUrl(e.target.value)}
+                      placeholder="https://docs.google.com/spreadsheets/d/..."
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddGradeUrl}
+                    className="px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus size={12} /> Adicionar
+                  </button>
+                  <div className="w-24">
+                    <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
+                      Col. Lote
+                    </label>
+                    <input
+                      type="text"
+                      value={gradeLoteCol}
+                      onChange={e => setGradeLoteCol(e.target.value.toUpperCase().slice(0, 2))}
+                      placeholder="M"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono text-center text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={savingGradeCfg}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Save size={12} /> {savingGradeCfg ? 'Salvando...' : 'Salvar e Verificar'}
+                  </button>
                 </div>
-                <button
-                  type="submit"
-                  disabled={savingGradeCfg}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Save size={12} /> {savingGradeCfg ? 'Salvando...' : 'Salvar e Verificar'}
-                </button>
               </form>
             )}
           </div>

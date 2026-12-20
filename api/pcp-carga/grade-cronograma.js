@@ -259,6 +259,88 @@ function parseCronogramaGvizCsv(csvText, prevRows = []) {
   return rows
 }
 
+function parseSheetUrlList(input) {
+  const rawItems = Array.isArray(input)
+    ? input
+    : typeof input === 'string'
+      ? input.split(/[\r\n,;]+/)
+      : []
+  const seen = new Set()
+  const list = []
+  for (const raw of rawItems) {
+    const s = String(raw || '').trim()
+    if (!s) continue
+    const { spreadsheetId, gid } = parseSheetUrl(s)
+    if (!spreadsheetId) continue
+    const key = `${spreadsheetId}|${gid || ''}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    list.push({ url: s, spreadsheetId, gid })
+  }
+  return list
+}
+
+function normalizeRowMergeKey(item) {
+  const data = String(item?.data || '').trim()
+  const ids = String(item?.idCarga || '')
+    .match(/\d{5,}/g)
+  if (ids && ids.length > 0) {
+    const norm = Array.from(new Set(ids.map(id => id.replace(/^0+(?=\d)/, '')))).sort().join(',')
+    return `${data}|ID|${norm}`
+  }
+  const rota = String(item?.rota || '').trim().toUpperCase()
+  const faixa = String(item?.faixaCarreg || '').trim()
+  return `${data}|ROTA|${rota}|${faixa}`
+}
+
+async function fetchOneCronogramaSheet(sheet, cachedMeta, prevSheetRows) {
+  const { spreadsheetId, gid: urlGid, url: sheetUrl } = sheet
+  const cachedGid = cachedMeta?.spreadsheetId === spreadsheetId ? (cachedMeta?.gradeGid || '') : ''
+  const gid = urlGid || (await discoverGradeGid(spreadsheetId, cachedGid))
+
+  const exportUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${gid}&range=A1:AC${EXPORT_MAX_ROW}`
+  const tq = encodeURIComponent('select A,B,C,D,E,F,H,J,N,O,P,Q,R,U,V,W,X,Y,AB,AC where A is not null')
+  const gvizUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&gid=${gid}&tq=${tq}`
+
+  try {
+    const r = await fetchWithTimeout(exportUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 24000)
+    if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })
+    const txt = await r.text()
+    if (!txt || txt.trim().startsWith('<')) throw Object.assign(new Error('HTML retornado'), { status: 403 })
+    const rows = parseCronogramaExportCsv(txt)
+    return { ok: true, mode: 'export', stale: false, spreadsheetId, sheetUrl, gid, rows }
+  } catch (exportErr) {
+    try {
+      const r2 = await fetchWithTimeout(gvizUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 15000)
+      if (!r2.ok) throw Object.assign(new Error(`HTTP ${r2.status}`), { status: r2.status })
+      const txt2 = await r2.text()
+      if (!txt2 || txt2.trim().startsWith('<')) throw Object.assign(new Error('HTML retornado'), { status: 403 })
+      const rows = parseCronogramaGvizCsv(txt2, prevSheetRows || [])
+      return { ok: true, mode: 'gviz_fallback', stale: false, spreadsheetId, sheetUrl, gid, rows }
+    } catch (gvizErr) {
+      const errStatus = exportErr?.status || gvizErr?.status || 0
+      if (errStatus !== 401 && errStatus !== 403 && errStatus !== 404 && Array.isArray(prevSheetRows) && prevSheetRows.length > 0) {
+        return { ok: true, mode: 'cache_fallback', stale: true, spreadsheetId, sheetUrl, gid, rows: prevSheetRows }
+      }
+      const isAbort = exportErr?.name === 'AbortError' || gvizErr?.name === 'AbortError'
+      return {
+        ok: false,
+        status: errStatus,
+        isAbort,
+        spreadsheetId,
+        sheetUrl,
+        gid,
+        rows: [],
+        error: errStatus === 401 || errStatus === 403 || errStatus === 404
+          ? `HTTP ${errStatus} ao acessar planilha ${spreadsheetId.slice(0, 8)}...`
+          : isAbort
+            ? `Timeout ao ler planilha ${spreadsheetId.slice(0, 8)}...`
+            : (gvizErr?.message || exportErr?.message || 'Erro desconhecido'),
+      }
+    }
+  }
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
@@ -280,22 +362,33 @@ export default async function handler(req, res) {
       auth: { persistSession: false }
     })
 
-    let sheetUrl = String(req.body?.sheetUrl || req.query?.sheetUrl || '').trim()
+    let reqUrls = req.body?.sheetUrls ?? req.query?.sheetUrls ?? req.body?.sheetUrl ?? req.query?.sheetUrl ?? ''
+    let configSheetUrls = []
     let cachedGradeGid = ''
     let cachedSpreadsheetId = ''
     let prevCronogramaRows = []
     let prevCronogramaSheetId = ''
+    let prevBySheet = {}
 
     try {
       const { data: rows } = await supabase
         .from('performance_metrics')
         .select('cell_key, value')
-        .in('cell_key', ['pcp_carga_grade_config', 'pcp_carga_grade_cache', 'pcp_grade_cronograma_cache'])
+        .in('cell_key', [
+          'pcp_carga_grade_config',
+          'pcp_carga_grade_cache',
+          'pcp_grade_cronograma_cache',
+          'pcp_grade_cronograma_cache_by_sheet',
+        ])
 
       for (const row of rows || []) {
         if (row.cell_key === 'pcp_carga_grade_config' && row.value) {
           const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value
-          if (!sheetUrl && parsed?.sheetUrl) sheetUrl = String(parsed.sheetUrl).trim()
+          if (Array.isArray(parsed?.sheetUrls) && parsed.sheetUrls.length > 0) {
+            configSheetUrls = parsed.sheetUrls
+          } else if (parsed?.sheetUrl) {
+            configSheetUrls = [String(parsed.sheetUrl).trim()]
+          }
         }
         if (row.cell_key === 'pcp_carga_grade_cache' && row.value) {
           const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value
@@ -307,89 +400,88 @@ export default async function handler(req, res) {
           if (parsed?.spreadsheetId) prevCronogramaSheetId = String(parsed.spreadsheetId)
           if (Array.isArray(parsed?.rows)) prevCronogramaRows = parsed.rows
         }
+        if (row.cell_key === 'pcp_grade_cronograma_cache_by_sheet' && row.value) {
+          const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value
+          if (parsed && typeof parsed === 'object') prevBySheet = parsed
+        }
       }
     } catch {}
 
-    if (!sheetUrl) sheetUrl = DEFAULT_GRADE_URL
-    const { spreadsheetId, gid: urlGid } = parseSheetUrl(sheetUrl)
-    if (!spreadsheetId) {
+    let parsedSheets = parseSheetUrlList(reqUrls)
+    if (parsedSheets.length === 0) parsedSheets = parseSheetUrlList(configSheetUrls)
+    if (parsedSheets.length === 0) parsedSheets = parseSheetUrlList([DEFAULT_GRADE_URL])
+    if (parsedSheets.length === 0) {
       return res.status(400).json({ success: false, error: 'URL da planilha da Grade inválida.' })
     }
 
-    const gid =
-      urlGid ||
-      (await discoverGradeGid(
-        spreadsheetId,
-        cachedSpreadsheetId === spreadsheetId ? cachedGradeGid : ''
-      ))
+    // Busca todas as planilhas configuradas em paralelo (sem disputa de lock pois são planilhas distintas!)
+    const cachedMeta = { spreadsheetId: cachedSpreadsheetId, gradeGid: cachedGradeGid }
+    const sheetResults = await Promise.all(
+      parsedSheets.map(sh => {
+        const fallbackRows =
+          (Array.isArray(prevBySheet[sh.spreadsheetId]) && prevBySheet[sh.spreadsheetId].length > 0
+            ? prevBySheet[sh.spreadsheetId]
+            : prevCronogramaSheetId === sh.spreadsheetId
+              ? prevCronogramaRows
+              : [])
+        return fetchOneCronogramaSheet(sh, cachedMeta, fallbackRows)
+      })
+    )
 
-    const exportUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${gid}&range=A1:AC${EXPORT_MAX_ROW}`
-    const tq = encodeURIComponent('select A,B,C,D,E,F,H,J,N,O,P,Q,R,U,V,W,X,Y,AB,AC where A is not null')
-    const gvizUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&gid=${gid}&tq=${tq}`
+    const okResults = sheetResults.filter(r => r.ok)
+    if (okResults.length === 0) {
+      const firstErr = sheetResults[0]
+      const errStatus = firstErr?.status || 0
+      const isAbort = Boolean(firstErr?.isAbort)
+      const msg =
+        errStatus === 401 || errStatus === 403 || errStatus === 404
+          ? `Não foi possível acessar a planilha da Grade (HTTP ${errStatus}). Verifique se o link está correto e compartilhado como "Qualquer pessoa com o link → Leitor".`
+          : isAbort
+          ? 'Google Sheets demorou para responder (recalculando fórmulas). Clique em Atualizar novamente em alguns segundos.'
+          : `Falha ao ler o cronograma da Grade (${firstErr?.error || 'erro desconhecido'}).`
+      return res.status(errStatus === 401 || errStatus === 403 ? 403 : isAbort ? 504 : 500).json({
+        success: false,
+        error: msg,
+        sheetUrl: parsedSheets[parsedSheets.length - 1].url,
+        sheetUrls: parsedSheets.map(s => s.url),
+      })
+    }
 
-    // Estratégia sequencial sem disputa de lock no Google Sheets:
-    // 1) Tenta /export bruto (16s — normalmente 4-5s e traz 100% de textos mistos)
-    // 2) Se o Sheets estiver recalculando fórmulas e /export demorar, cai imediatamente no gviz/tq (~1s)
-    //    enriquecido com o cache anterior para não perder nenhuma ROTA/MOTORISTA/PLACA!
-    let rows = []
+    // Mescla linhas na ordem configurada: links mais ao final (mais recentes) sobrescrevem duplicatas (data + IDs)
+    const mergedMap = new Map()
+    const nextBySheet = {}
+    const sheetsMeta = []
+    let anyStale = false
     let mode = 'export'
-    let lastErr = null
 
-    try {
-      const r = await fetchWithTimeout(exportUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 25000)
-      if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })
-      const txt = await r.text()
-      if (!txt || txt.trim().startsWith('<')) throw Object.assign(new Error('HTML retornado'), { status: 403 })
-      rows = parseCronogramaExportCsv(txt)
-      mode = 'export'
-    } catch (exportErr) {
-      lastErr = exportErr
-      try {
-        const r2 = await fetchWithTimeout(gvizUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 15000)
-        if (!r2.ok) throw Object.assign(new Error(`HTTP ${r2.status}`), { status: r2.status })
-        const txt2 = await r2.text()
-        if (!txt2 || txt2.trim().startsWith('<')) throw Object.assign(new Error('HTML retornado'), { status: 403 })
-        const sameSheetPrev = prevCronogramaSheetId === spreadsheetId ? prevCronogramaRows : []
-        rows = parseCronogramaGvizCsv(txt2, sameSheetPrev)
-        mode = 'gviz_fallback'
-      } catch (gvizErr) {
-        lastErr = gvizErr
-        // Se ambos falharem pontualmente por sobrecarga do Sheets, mas temos cache válido da mesma planilha,
-        // devolve o cache sem quebrar a tela do usuário com erro 504!
-        const errStatus = exportErr?.status || gvizErr?.status || 0
-        if (errStatus !== 401 && errStatus !== 403 && errStatus !== 404 && prevCronogramaSheetId === spreadsheetId && prevCronogramaRows.length > 0) {
-          const cachedDates = Array.from(new Set(prevCronogramaRows.map(item => item.data))).sort((a, b) => {
-            const [da, ma, ya] = a.split('/').map(Number)
-            const [db, mb, yb] = b.split('/').map(Number)
-            return new Date(ya, ma - 1, da).getTime() - new Date(yb, mb - 1, db).getTime()
-          })
-          return res.json({
-            success: true,
-            mode: 'cache_fallback',
-            stale: true,
-            spreadsheetId,
-            sheetUrl,
-            dates: cachedDates,
-            rows: prevCronogramaRows,
-            count: prevCronogramaRows.length,
-            updated_at: new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) + ' (cache)',
-          })
+    for (const resItem of sheetResults) {
+      sheetsMeta.push({
+        spreadsheetId: resItem.spreadsheetId,
+        sheetUrl: resItem.sheetUrl,
+        ok: resItem.ok,
+        mode: resItem.mode || 'error',
+        stale: Boolean(resItem.stale),
+        count: resItem.rows.length,
+        error: resItem.error || undefined,
+      })
+      if (resItem.ok) {
+        if (resItem.stale) anyStale = true
+        if (resItem.mode === 'gviz_fallback' && mode === 'export') mode = 'gviz_fallback'
+        if (resItem.mode === 'cache_fallback') mode = 'cache_fallback'
+        nextBySheet[resItem.spreadsheetId] = resItem.rows
+        for (const r of resItem.rows) {
+          mergedMap.set(normalizeRowMergeKey(r), r)
         }
-
-        const isAbort = exportErr?.name === 'AbortError' || gvizErr?.name === 'AbortError'
-        const msg =
-          errStatus === 401 || errStatus === 403 || errStatus === 404
-            ? `Não foi possível acessar a planilha da Grade (HTTP ${errStatus}). Verifique se o link está correto e compartilhado como "Qualquer pessoa com o link → Leitor".`
-            : isAbort
-            ? 'Google Sheets demorou para responder (recalculando fórmulas). Clique em Atualizar novamente em alguns segundos.'
-            : `Falha ao ler o cronograma da Grade (${lastErr?.message || 'erro desconhecido'}).`
-        return res.status(errStatus === 401 || errStatus === 403 ? 403 : isAbort ? 504 : 500).json({
-          success: false,
-          error: msg,
-          sheetUrl,
-        })
+      } else if (Array.isArray(prevBySheet[resItem.spreadsheetId])) {
+        nextBySheet[resItem.spreadsheetId] = prevBySheet[resItem.spreadsheetId]
       }
     }
+
+    const rows = Array.from(mergedMap.values())
+    const sheetUrls = parsedSheets.map(s => s.url)
+    const primarySheet = parsedSheets[parsedSheets.length - 1]
+    const spreadsheetId = primarySheet.spreadsheetId
+    const sheetUrl = primarySheet.url
 
     const dates = Array.from(new Set(rows.map(item => item.data))).sort((a, b) => {
       const [da, ma, ya] = a.split('/').map(Number)
@@ -397,24 +489,35 @@ export default async function handler(req, res) {
       return new Date(ya, ma - 1, da).getTime() - new Date(yb, mb - 1, db).getTime()
     })
 
-    const updatedAt = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
+    const updatedAt =
+      new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) +
+      (anyStale ? ' (parcial/cache)' : '')
 
     try {
       await supabase
         .from('performance_metrics')
         .upsert(
-          {
-            cell_key: 'pcp_grade_cronograma_cache',
-            value: JSON.stringify({
-              spreadsheetId,
-              sheetUrl,
-              dates,
-              rows,
-              count: rows.length,
-              updated_at: updatedAt,
-            }),
-            updated_at: new Date().toISOString(),
-          },
+          [
+            {
+              cell_key: 'pcp_grade_cronograma_cache',
+              value: JSON.stringify({
+                spreadsheetId,
+                sheetUrl,
+                sheetUrls,
+                dates,
+                rows,
+                count: rows.length,
+                sheetsMeta,
+                updated_at: updatedAt,
+              }),
+              updated_at: new Date().toISOString(),
+            },
+            {
+              cell_key: 'pcp_grade_cronograma_cache_by_sheet',
+              value: JSON.stringify(nextBySheet),
+              updated_at: new Date().toISOString(),
+            },
+          ],
           { onConflict: 'cell_key' }
         )
     } catch {}
@@ -422,8 +525,11 @@ export default async function handler(req, res) {
     return res.json({
       success: true,
       mode,
+      stale: anyStale,
       spreadsheetId,
       sheetUrl,
+      sheetUrls,
+      sheetsMeta,
       dates,
       rows,
       count: rows.length,
