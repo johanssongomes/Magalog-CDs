@@ -67,7 +67,8 @@ import {
   Users,
   Box,
   Copy,
-  Send
+  Send,
+  ShieldAlert
 } from 'lucide-react'
 import { toPng } from 'html-to-image'
 import * as XLSX from 'xlsx'
@@ -103,6 +104,13 @@ import { MobileEntregasTab } from './MobileEntregasTab'
 import { RppTab } from './RppTab'
 import { SanTab } from './SanTab'
 import { CheckInExpedicaoTab } from './CheckInExpedicaoTab'
+import { AbaAtrasoRulesModal } from './AbaAtrasoRulesModal'
+import {
+  DEFAULT_ABA_ATRASO_CONFIG,
+  getAbaAtrasoConfig,
+  evaluateAbaAtraso,
+  type AbaAtrasoConfig,
+} from '../lib/abaAtrasoRules'
 import { PainelCronogramaPanel } from './PainelCronogramaPanel'
 import { useAuth } from '../lib/authContext'
 import { getGradeLotesCache, fetchGradeLotes } from '../lib/pcpCargaService'
@@ -1267,6 +1275,13 @@ export const PcpJsMartinsPage: React.FC = () => {
   }, [agingGroupBy])
 
   const [agingSearch, setAgingSearch] = useState<string>('')
+  const [agingOnlyAtraso, setAgingOnlyAtraso] = useState<boolean>(false)
+  const [abaAtrasoConfig, setAbaAtrasoConfig] = useState<AbaAtrasoConfig>(DEFAULT_ABA_ATRASO_CONFIG)
+  const [isAbaAtrasoModalOpen, setIsAbaAtrasoModalOpen] = useState<boolean>(false)
+
+  useEffect(() => {
+    getAbaAtrasoConfig().then(setAbaAtrasoConfig)
+  }, [])
 
   // Estados de Recolher/Expandir da Visão 4 (Aging)
   const [collapsedAgingStatus, setCollapsedAgingStatus] = useState<Set<string>>(new Set())
@@ -5905,12 +5920,15 @@ export const PcpJsMartinsPage: React.FC = () => {
           total: number
           pedsSets: Map<string, Set<string>>
           totalPeds: Set<string>
+          atrasoVal: number
+          atrasoPeds: Set<string>
+          atrasoReasons: Map<string, number>
         }
 
         const agingCarteiraMap = new Map<string, AgingItemAccumulator>()
         const agingProcessoMap = new Map<string, AgingItemAccumulator>()
-        const agingCarteiraDestinoMap = new Map<string, Map<string, { values: Map<string, number>, total: number, pedsSets: Map<string, Set<string>>, totalPeds: Set<string> }>>()
-        const agingProcessoDestinoMap = new Map<string, Map<string, { values: Map<string, number>, total: number, pedsSets: Map<string, Set<string>>, totalPeds: Set<string> }>>()
+        const agingCarteiraDestinoMap = new Map<string, Map<string, { values: Map<string, number>, total: number, pedsSets: Map<string, Set<string>>, totalPeds: Set<string>, atrasoVal: number, atrasoPeds: Set<string>, atrasoReasons: Map<string, number> }>>()
+        const agingProcessoDestinoMap = new Map<string, Map<string, { values: Map<string, number>, total: number, pedsSets: Map<string, Set<string>>, totalPeds: Set<string>, atrasoVal: number, atrasoPeds: Set<string>, atrasoReasons: Map<string, number> }>>()
 
         enrichedForComparative.forEach(r => {
           const codModal = String(r.codmodal || r.CODMODAL || '-').trim()
@@ -5936,6 +5954,17 @@ export const PcpJsMartinsPage: React.FC = () => {
           const metricVal = agingMetric === 'cubagem' ? (Number(r.calc_cub) || 0) : (Number(r.calc_qtd) || 0)
           const pedId = String(r.calc_ped || r.numpedven || r.NUMPEDVEN || r.pedido || r.PEDIDO || '').trim()
 
+          const atrasoEval = evaluateAbaAtraso({
+            dtPedido: r.dtpedido || r.DTPEDIDO,
+            codmodal: codModal,
+            descricaomodal: descModal,
+            modalidade: String(r.calc_modalidade || r.modalidade || ''),
+            isAbaFlag: r.calc_tipo_modal === 'Abastecimento' || String(r.calc_modalidade || '').toUpperCase() === 'ABA',
+            frequencia: Array.isArray(r.calc_frequencia) ? r.calc_frequencia : [],
+            refDate: opRefDate,
+            config: abaAtrasoConfig,
+          })
+
           if (agingGroupBy === 'modalidade') {
             const chavePrincipal = descModal || 'OUTROS'
             const chaveSecundaria = codModal || '-'
@@ -5949,7 +5978,10 @@ export const PcpJsMartinsPage: React.FC = () => {
                 values: new Map<string, number>(),
                 total: 0,
                 pedsSets: new Map<string, Set<string>>(),
-                totalPeds: new Set<string>()
+                totalPeds: new Set<string>(),
+                atrasoVal: 0,
+                atrasoPeds: new Set<string>(),
+                atrasoReasons: new Map<string, number>(),
               })
             }
 
@@ -5960,6 +5992,12 @@ export const PcpJsMartinsPage: React.FC = () => {
               if (!acc.pedsSets.has(colKey)) acc.pedsSets.set(colKey, new Set())
               acc.pedsSets.get(colKey)!.add(pedId)
               acc.totalPeds.add(pedId)
+            }
+            if (atrasoEval.isAtraso) {
+              acc.atrasoVal += metricVal
+              if (pedId) acc.atrasoPeds.add(pedId)
+              const rKey = atrasoEval.reason || atrasoEval.ruleLabel || 'Atraso'
+              acc.atrasoReasons.set(rKey, (acc.atrasoReasons.get(rKey) || 0) + 1)
             }
           } else {
             // Modo Destino: agrupamento hierárquico Região -> Destinos
@@ -5977,7 +6015,10 @@ export const PcpJsMartinsPage: React.FC = () => {
                 values: new Map<string, number>(),
                 total: 0,
                 pedsSets: new Map<string, Set<string>>(),
-                totalPeds: new Set<string>()
+                totalPeds: new Set<string>(),
+                atrasoVal: 0,
+                atrasoPeds: new Set<string>(),
+                atrasoReasons: new Map<string, number>(),
               })
             }
             const destAcc = regMap.get(destino)!
@@ -5988,6 +6029,12 @@ export const PcpJsMartinsPage: React.FC = () => {
               destAcc.pedsSets.get(colKey)!.add(pedId)
               destAcc.totalPeds.add(pedId)
             }
+            if (atrasoEval.isAtraso) {
+              destAcc.atrasoVal += metricVal
+              if (pedId) destAcc.atrasoPeds.add(pedId)
+              const rKey = atrasoEval.reason || atrasoEval.ruleLabel || 'Atraso'
+              destAcc.atrasoReasons.set(rKey, (destAcc.atrasoReasons.get(rKey) || 0) + 1)
+            }
           }
         })
 
@@ -5995,12 +6042,14 @@ export const PcpJsMartinsPage: React.FC = () => {
         if (agingMetric === 'pedidos') {
           agingCarteiraMap.forEach(acc => {
             acc.total = acc.totalPeds.size
+            acc.atrasoVal = acc.atrasoPeds.size
             agingCols.forEach(col => {
               acc.values.set(col, acc.pedsSets.get(col)?.size || 0)
             })
           })
           agingProcessoMap.forEach(acc => {
             acc.total = acc.totalPeds.size
+            acc.atrasoVal = acc.atrasoPeds.size
             agingCols.forEach(col => {
               acc.values.set(col, acc.pedsSets.get(col)?.size || 0)
             })
@@ -6008,6 +6057,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           agingCarteiraDestinoMap.forEach(destMap => {
             destMap.forEach(destAcc => {
               destAcc.total = destAcc.totalPeds.size
+              destAcc.atrasoVal = destAcc.atrasoPeds.size
               agingCols.forEach(col => {
                 destAcc.values.set(col, destAcc.pedsSets.get(col)?.size || 0)
               })
@@ -6016,6 +6066,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           agingProcessoDestinoMap.forEach(destMap => {
             destMap.forEach(destAcc => {
               destAcc.total = destAcc.totalPeds.size
+              destAcc.atrasoVal = destAcc.atrasoPeds.size
               agingCols.forEach(col => {
                 destAcc.values.set(col, destAcc.pedsSets.get(col)?.size || 0)
               })
@@ -6023,9 +6074,10 @@ export const PcpJsMartinsPage: React.FC = () => {
           })
         }
 
-        // Filtro de busca interna
+        // Filtro de busca interna + filtro opcional "Só Atraso"
         const termAging = agingSearch.trim().toLowerCase()
         const filterAgingRow = (item: AgingItemAccumulator) => {
+          if (agingOnlyAtraso && item.atrasoVal <= 0) return false
           if (!termAging) return true
           return item.chavePrincipal.toLowerCase().includes(termAging) || item.chaveSecundaria.toLowerCase().includes(termAging)
         }
@@ -6057,6 +6109,9 @@ export const PcpJsMartinsPage: React.FC = () => {
           total: number
           pedsSets?: Map<string, Set<string>>
           totalPeds?: Set<string>
+          atrasoVal: number
+          atrasoPeds?: Set<string>
+          atrasoReasons?: Map<string, number>
         }
 
         interface AgingRegiaoGroup {
@@ -6064,13 +6119,15 @@ export const PcpJsMartinsPage: React.FC = () => {
           destinos: AgingDestinoItem[]
           subtotals: Map<string, number>
           total: number
+          atrasoTotal: number
         }
 
-        const buildDestinoGroups = (sourceMap: Map<string, Map<string, { values: Map<string, number>, total: number, pedsSets: Map<string, Set<string>>, totalPeds: Set<string> }>>): AgingRegiaoGroup[] => {
+        const buildDestinoGroups = (sourceMap: Map<string, Map<string, { values: Map<string, number>, total: number, pedsSets: Map<string, Set<string>>, totalPeds: Set<string>, atrasoVal: number, atrasoPeds: Set<string>, atrasoReasons: Map<string, number> }>>): AgingRegiaoGroup[] => {
           const groups: AgingRegiaoGroup[] = []
           sourceMap.forEach((destMap, regiao) => {
             const destinos: AgingDestinoItem[] = []
             destMap.forEach((data, destino) => {
+              if (agingOnlyAtraso && data.atrasoVal <= 0) return
               if (
                 !termAging ||
                 destino.toLowerCase().includes(termAging) ||
@@ -6082,7 +6139,10 @@ export const PcpJsMartinsPage: React.FC = () => {
                   values: data.values,
                   total: data.total,
                   pedsSets: data.pedsSets,
-                  totalPeds: data.totalPeds
+                  totalPeds: data.totalPeds,
+                  atrasoVal: data.atrasoVal,
+                  atrasoPeds: data.atrasoPeds,
+                  atrasoReasons: data.atrasoReasons,
                 })
               }
             })
@@ -6104,11 +6164,14 @@ export const PcpJsMartinsPage: React.FC = () => {
 
               const subtotals = new Map<string, number>()
               let groupTotal = 0
+              let groupAtrasoTotal = 0
               if (agingMetric === 'pedidos') {
                 const regColPeds = new Map<string, Set<string>>()
                 const regAllPeds = new Set<string>()
+                const regAtrasoPeds = new Set<string>()
                 destinos.forEach(d => {
                   if (d.totalPeds) d.totalPeds.forEach(p => regAllPeds.add(p))
+                  if (d.atrasoPeds) d.atrasoPeds.forEach(p => regAtrasoPeds.add(p))
                   if (d.pedsSets) {
                     d.pedsSets.forEach((set, col) => {
                       if (!regColPeds.has(col)) regColPeds.set(col, new Set())
@@ -6120,6 +6183,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                   subtotals.set(col, regColPeds.get(col)?.size || 0)
                 })
                 groupTotal = regAllPeds.size
+                groupAtrasoTotal = regAtrasoPeds.size
               } else {
                 destinos.forEach(d => {
                   agingCols.forEach(col => {
@@ -6127,13 +6191,15 @@ export const PcpJsMartinsPage: React.FC = () => {
                     subtotals.set(col, (subtotals.get(col) || 0) + v)
                   })
                   groupTotal += d.total
+                  groupAtrasoTotal += d.atrasoVal
                 })
               }
               groups.push({
                 regiao,
                 destinos,
                 subtotals,
-                total: groupTotal
+                total: groupTotal,
+                atrasoTotal: groupAtrasoTotal,
               })
             }
           })
@@ -6183,12 +6249,15 @@ export const PcpJsMartinsPage: React.FC = () => {
         // Subtotais por aging
         const agingCarteiraSubtotals = new Map<string, number>()
         let agingCarteiraGrandTotal = 0
+        let agingCarteiraAtrasoTotal = 0
         if (agingMetric === 'pedidos') {
           const cartColPeds = new Map<string, Set<string>>()
           const cartAllPeds = new Set<string>()
+          const cartAtrasoPeds = new Set<string>()
           if (agingGroupBy === 'modalidade') {
             agingCarteiraList.forEach(item => {
               item.totalPeds?.forEach(p => cartAllPeds.add(p))
+              item.atrasoPeds?.forEach(p => cartAtrasoPeds.add(p))
               item.pedsSets?.forEach((set, col) => {
                 if (!cartColPeds.has(col)) cartColPeds.set(col, new Set())
                 set.forEach(p => cartColPeds.get(col)!.add(p))
@@ -6198,6 +6267,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             agingCarteiraRegiaoGroups.forEach(g => {
               g.destinos.forEach(d => {
                 d.totalPeds?.forEach(p => cartAllPeds.add(p))
+                d.atrasoPeds?.forEach(p => cartAtrasoPeds.add(p))
                 d.pedsSets?.forEach((set, col) => {
                   if (!cartColPeds.has(col)) cartColPeds.set(col, new Set())
                   set.forEach(p => cartColPeds.get(col)!.add(p))
@@ -6209,6 +6279,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             agingCarteiraSubtotals.set(col, cartColPeds.get(col)?.size || 0)
           })
           agingCarteiraGrandTotal = cartAllPeds.size
+          agingCarteiraAtrasoTotal = cartAtrasoPeds.size
         } else {
           if (agingGroupBy === 'modalidade') {
             agingCarteiraList.forEach(item => {
@@ -6217,6 +6288,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                 agingCarteiraSubtotals.set(col, (agingCarteiraSubtotals.get(col) || 0) + v)
               })
               agingCarteiraGrandTotal += item.total
+              agingCarteiraAtrasoTotal += item.atrasoVal
             })
           } else {
             agingCarteiraRegiaoGroups.forEach(g => {
@@ -6225,18 +6297,22 @@ export const PcpJsMartinsPage: React.FC = () => {
                 agingCarteiraSubtotals.set(col, (agingCarteiraSubtotals.get(col) || 0) + v)
               })
               agingCarteiraGrandTotal += g.total
+              agingCarteiraAtrasoTotal += g.atrasoTotal
             })
           }
         }
 
         const agingProcessoSubtotals = new Map<string, number>()
         let agingProcessoGrandTotal = 0
+        let agingProcessoAtrasoTotal = 0
         if (agingMetric === 'pedidos') {
           const procColPeds = new Map<string, Set<string>>()
           const procAllPeds = new Set<string>()
+          const procAtrasoPeds = new Set<string>()
           if (agingGroupBy === 'modalidade') {
             agingProcessoList.forEach(item => {
               item.totalPeds?.forEach(p => procAllPeds.add(p))
+              item.atrasoPeds?.forEach(p => procAtrasoPeds.add(p))
               item.pedsSets?.forEach((set, col) => {
                 if (!procColPeds.has(col)) procColPeds.set(col, new Set())
                 set.forEach(p => procColPeds.get(col)!.add(p))
@@ -6246,6 +6322,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             agingProcessoRegiaoGroups.forEach(g => {
               g.destinos.forEach(d => {
                 d.totalPeds?.forEach(p => procAllPeds.add(p))
+                d.atrasoPeds?.forEach(p => procAtrasoPeds.add(p))
                 d.pedsSets?.forEach((set, col) => {
                   if (!procColPeds.has(col)) procColPeds.set(col, new Set())
                   set.forEach(p => procColPeds.get(col)!.add(p))
@@ -6257,6 +6334,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             agingProcessoSubtotals.set(col, procColPeds.get(col)?.size || 0)
           })
           agingProcessoGrandTotal = procAllPeds.size
+          agingProcessoAtrasoTotal = procAtrasoPeds.size
         } else {
           if (agingGroupBy === 'modalidade') {
             agingProcessoList.forEach(item => {
@@ -6265,6 +6343,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                 agingProcessoSubtotals.set(col, (agingProcessoSubtotals.get(col) || 0) + v)
               })
               agingProcessoGrandTotal += item.total
+              agingProcessoAtrasoTotal += item.atrasoVal
             })
           } else {
             agingProcessoRegiaoGroups.forEach(g => {
@@ -6273,20 +6352,24 @@ export const PcpJsMartinsPage: React.FC = () => {
                 agingProcessoSubtotals.set(col, (agingProcessoSubtotals.get(col) || 0) + v)
               })
               agingProcessoGrandTotal += g.total
+              agingProcessoAtrasoTotal += g.atrasoTotal
             })
           }
         }
 
         const agingTotalGeralPorCol = new Map<string, number>()
         let agingTotalConsolidadoGeral = 0
+        let agingTotalConsolidadoAtraso = 0
         if (agingMetric === 'pedidos') {
           const allColPeds = new Map<string, Set<string>>()
           const allPeds = new Set<string>()
+          const allAtrasoPeds = new Set<string>()
           const allItems = agingGroupBy === 'modalidade'
             ? [...agingCarteiraList, ...agingProcessoList]
             : [...agingCarteiraRegiaoGroups.flatMap(g => g.destinos), ...agingProcessoRegiaoGroups.flatMap(g => g.destinos)]
           allItems.forEach(item => {
             item.totalPeds?.forEach(p => allPeds.add(p))
+            item.atrasoPeds?.forEach(p => allAtrasoPeds.add(p))
             item.pedsSets?.forEach((set, col) => {
               if (!allColPeds.has(col)) allColPeds.set(col, new Set())
               set.forEach(p => allColPeds.get(col)!.add(p))
@@ -6296,6 +6379,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             agingTotalGeralPorCol.set(col, allColPeds.get(col)?.size || 0)
           })
           agingTotalConsolidadoGeral = allPeds.size
+          agingTotalConsolidadoAtraso = allAtrasoPeds.size
         } else {
           agingCols.forEach(col => {
             const cVal = agingCarteiraSubtotals.get(col) || 0
@@ -6303,6 +6387,23 @@ export const PcpJsMartinsPage: React.FC = () => {
             agingTotalGeralPorCol.set(col, cVal + pVal)
           })
           agingTotalConsolidadoGeral = agingCarteiraGrandTotal + agingProcessoGrandTotal
+          agingTotalConsolidadoAtraso = agingCarteiraAtrasoTotal + agingProcessoAtrasoTotal
+        }
+
+        const formatAgingVal = (v: number | undefined | null) => {
+          if (!v || v <= 0) return ''
+          return agingMetric !== 'cubagem'
+            ? Math.round(v).toLocaleString('pt-BR')
+            : v.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+        }
+
+        const buildAtrasoTooltip = (reasons?: Map<string, number>) => {
+          if (!reasons || reasons.size === 0) return 'Sem atraso pela regra ABA/Transf'
+          return Array.from(reasons.entries())
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 6)
+            .map(([label, cnt]) => `${label} (${cnt}x)`)
+            .join('\n')
         }
 
         // ------------------------------------------------------------
@@ -10634,6 +10735,32 @@ export const PcpJsMartinsPage: React.FC = () => {
                           </button>
                         )}
 
+                        {/* Botão Filtro Rápido Só Atraso (ABA/Transf) */}
+                        <button
+                          type="button"
+                          onClick={() => setAgingOnlyAtraso(v => !v)}
+                          title="Filtrar apenas linhas com atraso pelas regras ABA / Transferência"
+                          className={`px-2.5 py-1 text-[10px] font-black rounded-md border transition-all flex items-center gap-1.5 cursor-pointer shadow-xs ${
+                            agingOnlyAtraso
+                              ? 'bg-rose-600 border-rose-300 text-white ring-1 ring-rose-300/70'
+                              : 'bg-[#072440] hover:bg-rose-700/80 border-rose-400/40 text-rose-200 hover:text-white'
+                          }`}
+                        >
+                          <ShieldAlert size={11} />
+                          <span>Atraso: {agingTotalConsolidadoAtraso > 0 ? (agingMetric !== 'cubagem' ? Math.round(agingTotalConsolidadoAtraso).toLocaleString('pt-BR') : agingTotalConsolidadoAtraso.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })) : '0'}</span>
+                        </button>
+
+                        {/* Botão Configurar Regras de Atraso ABA / Transferência */}
+                        <button
+                          type="button"
+                          onClick={() => setIsAbaAtrasoModalOpen(true)}
+                          title="Cadastrar e editar regras de atraso ABA / Transferência"
+                          className="px-2.5 py-1 text-[10px] font-bold bg-[#072440] hover:bg-sky-600 text-sky-200 hover:text-white rounded-md border border-sky-400/30 transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
+                        >
+                          <Settings2 size={11} className="text-rose-300 shrink-0" />
+                          <span>Regras ABA</span>
+                        </button>
+
                         {/* Botão Exportar Excel */}
                         <button
                           type="button"
@@ -10641,7 +10768,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                             try {
                               const colChave1 = agingGroupBy === 'modalidade' ? 'DESCRICAOMODAL' : 'REGIAO'
                               const colChave2 = agingGroupBy === 'modalidade' ? 'CODMODAL' : 'DESTINO'
-                              const headers = ['STATUS_', colChave1, colChave2, ...agingCols.map(a => `PRAZO ${a}`), 'Total Geral']
+                              const headers = ['STATUS_', colChave1, colChave2, ...agingCols.map(a => `PRAZO ${a}`), 'ATRASO (ABA/TRANSF)', 'Total Geral']
                               const dataRows: any[][] = []
 
                               if (agingGroupBy === 'modalidade') {
@@ -10651,6 +10778,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                     m.chavePrincipal,
                                     m.chaveSecundaria,
                                     ...agingCols.map(a => m.values.get(a) || 0),
+                                    m.atrasoVal || 0,
                                     m.total
                                   ])
                                 })
@@ -10659,6 +10787,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                   '',
                                   '',
                                   ...agingCols.map(a => agingCarteiraSubtotals.get(a) || 0),
+                                  agingCarteiraAtrasoTotal || 0,
                                   agingCarteiraGrandTotal
                                 ])
 
@@ -10668,6 +10797,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                     m.chavePrincipal,
                                     m.chaveSecundaria,
                                     ...agingCols.map(a => m.values.get(a) || 0),
+                                    m.atrasoVal || 0,
                                     m.total
                                   ])
                                 })
@@ -10676,6 +10806,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                   '',
                                   '',
                                   ...agingCols.map(a => agingProcessoSubtotals.get(a) || 0),
+                                  agingProcessoAtrasoTotal || 0,
                                   agingProcessoGrandTotal
                                 ])
                               } else {
@@ -10687,6 +10818,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                       g.regiao,
                                       d.destino,
                                       ...agingCols.map(a => d.values.get(a) || 0),
+                                      d.atrasoVal || 0,
                                       d.total
                                     ])
                                   })
@@ -10695,6 +10827,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                     `${g.regiao} Subtotal`,
                                     '',
                                     ...agingCols.map(a => g.subtotals.get(a) || 0),
+                                    g.atrasoTotal || 0,
                                     g.total
                                   ])
                                 })
@@ -10703,6 +10836,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                   '',
                                   '',
                                   ...agingCols.map(a => agingCarteiraSubtotals.get(a) || 0),
+                                  agingCarteiraAtrasoTotal || 0,
                                   agingCarteiraGrandTotal
                                 ])
 
@@ -10713,6 +10847,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                       g.regiao,
                                       d.destino,
                                       ...agingCols.map(a => d.values.get(a) || 0),
+                                      d.atrasoVal || 0,
                                       d.total
                                     ])
                                   })
@@ -10721,6 +10856,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                     `${g.regiao} Subtotal`,
                                     '',
                                     ...agingCols.map(a => g.subtotals.get(a) || 0),
+                                    g.atrasoTotal || 0,
                                     g.total
                                   ])
                                 })
@@ -10729,6 +10865,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                   '',
                                   '',
                                   ...agingCols.map(a => agingProcessoSubtotals.get(a) || 0),
+                                  agingProcessoAtrasoTotal || 0,
                                   agingProcessoGrandTotal
                                 ])
                               }
@@ -10738,6 +10875,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                 '',
                                 '',
                                 ...agingCols.map(a => agingTotalGeralPorCol.get(a) || 0),
+                                agingTotalConsolidadoAtraso || 0,
                                 agingTotalConsolidadoGeral
                               ])
 
@@ -10778,6 +10916,12 @@ export const PcpJsMartinsPage: React.FC = () => {
                               className="py-1 px-2 text-center bg-[#facc15] text-slate-950 font-black tracking-widest text-[11px] border-r border-amber-600"
                             >
                               AGING / PRAZO
+                            </th>
+                            <th
+                              className="py-1 px-2 text-center bg-rose-700 text-white font-black tracking-wider text-[9.5px] border-r border-rose-900 min-w-[74px]"
+                              title="Pedidos em atraso conforme regras de ABA / Transferência cadastradas"
+                            >
+                              ABA / TRANSF
                             </th>
                             <th className="py-1 px-2 text-center bg-[#0a2c4d] text-white font-black w-[90px] min-w-[90px] text-[10.5px]">
                               Total Geral
@@ -10839,6 +10983,12 @@ export const PcpJsMartinsPage: React.FC = () => {
                               </th>
                             ))}
                             <th
+                              className="py-1.5 px-1.5 text-center font-mono font-black border-r border-white/10 bg-rose-900 text-rose-100 min-w-[74px] text-[10.5px]"
+                              title="Atrasos identificados pelas regras ABA / Transferência (DTPEDIDO × Frequência)"
+                            >
+                              ATRASO
+                            </th>
+                            <th
                               onClick={() => handleAgingSort('total')}
                               title="Clique para classificar por Total"
                               className="py-1.5 px-2 text-center font-black border-l border-white/10 bg-[#0a2c4d] text-sky-100 text-[10.5px] cursor-pointer hover:bg-[#123e6b] transition-colors select-none"
@@ -10863,6 +11013,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                 const groups = isCarteira ? agingCarteiraRegiaoGroups : agingProcessoRegiaoGroups
                                 const subtotals = isCarteira ? agingCarteiraSubtotals : agingProcessoSubtotals
                                 const grandTotal = isCarteira ? agingCarteiraGrandTotal : agingProcessoGrandTotal
+                                const atrasoSubtotal = isCarteira ? agingCarteiraAtrasoTotal : agingProcessoAtrasoTotal
 
                                 const statusTheme = isCarteira
                                   ? {
@@ -10930,6 +11081,13 @@ export const PcpJsMartinsPage: React.FC = () => {
                                           </td>
                                         )
                                       })}
+                                      <td
+                                        className={`px-1.5 py-1.5 text-center font-mono font-black text-[11px] border-l border-rose-300 ${
+                                          atrasoSubtotal > 0 ? 'bg-rose-600/20 text-rose-900' : 'text-slate-400'
+                                        }`}
+                                      >
+                                        {atrasoSubtotal > 0 ? formatAgingVal(atrasoSubtotal) : ''}
+                                      </td>
                                       <td className={`px-2 py-1.5 text-center font-mono font-black text-[12px] text-slate-950 ${statusTheme.grandTotalBg} border-l ${statusTheme.totalBorder}`}>
                                         {agingMetric !== 'cubagem'
                                           ? Math.round(grandTotal).toLocaleString('pt-BR')
@@ -10944,7 +11102,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                   return (
                                     <React.Fragment key={`empty_st_${currentStatus}`}>
                                       <tr>
-                                        <td colSpan={agingCols.length + 4} className={`py-3 px-4 text-center text-slate-400 italic ${statusTheme.emptyBg}`}>
+                                        <td colSpan={agingCols.length + 5} className={`py-3 px-4 text-center text-slate-400 italic ${statusTheme.emptyBg}`}>
                                           Nenhum registro {isCarteira ? 'em carteira' : 'em processo'} encontrado.
                                         </td>
                                       </tr>
@@ -11021,6 +11179,13 @@ export const PcpJsMartinsPage: React.FC = () => {
                                                 </td>
                                               )
                                             })}
+                                            <td
+                                              className={`px-1.5 py-1.5 text-center font-mono font-black text-[11px] border-l border-rose-200 ${
+                                                g.atrasoTotal > 0 ? 'bg-rose-100/80 text-rose-800' : 'text-slate-400'
+                                              }`}
+                                            >
+                                              {g.atrasoTotal > 0 ? formatAgingVal(g.atrasoTotal) : ''}
+                                            </td>
                                             <td className="px-2 py-1.5 text-center font-mono font-bold text-[11px] text-slate-900 bg-slate-200/70 border-l border-slate-300">
                                               {agingMetric !== 'cubagem'
                                                 ? Math.round(g.total).toLocaleString('pt-BR')
@@ -11093,6 +11258,18 @@ export const PcpJsMartinsPage: React.FC = () => {
                                                   </td>
                                                 )
                                               })}
+                                              <td
+                                                className={`px-1.5 py-1 text-center font-mono text-[11px] border-l border-slate-200 ${
+                                                  dest.atrasoVal > 0 ? 'bg-rose-50/90 text-rose-700 font-black' : ''
+                                                }`}
+                                                title={buildAtrasoTooltip(dest.atrasoReasons)}
+                                              >
+                                                {dest.atrasoVal > 0 ? (
+                                                  <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-black leading-none shadow-2xs">
+                                                    {formatAgingVal(dest.atrasoVal)}
+                                                  </span>
+                                                ) : ''}
+                                              </td>
                                               <td className="px-2 py-1.5 text-center font-mono font-bold text-[11.5px] text-slate-950 bg-slate-100/80 border-l border-slate-300">
                                                 {agingMetric !== 'cubagem'
                                                   ? Math.round(dest.total).toLocaleString('pt-BR')
@@ -11124,6 +11301,13 @@ export const PcpJsMartinsPage: React.FC = () => {
                                                 </td>
                                               )
                                             })}
+                                            <td
+                                              className={`px-1.5 py-1 text-center font-mono font-black text-[11px] border-l border-rose-200 ${
+                                                g.atrasoTotal > 0 ? 'bg-rose-100/80 text-rose-800' : 'text-slate-400'
+                                              }`}
+                                            >
+                                              {g.atrasoTotal > 0 ? formatAgingVal(g.atrasoTotal) : ''}
+                                            </td>
                                             <td className="px-2 py-1 text-center font-mono font-bold text-[11px] text-slate-900 bg-slate-200/70 border-l border-slate-300">
                                               {agingMetric !== 'cubagem'
                                                 ? Math.round(g.total).toLocaleString('pt-BR')
@@ -11167,6 +11351,13 @@ export const PcpJsMartinsPage: React.FC = () => {
                                           </td>
                                         )
                                       })}
+                                      <td
+                                        className={`px-1.5 py-1.5 text-center font-mono font-black text-[11.5px] border-l border-rose-300 ${
+                                          atrasoSubtotal > 0 ? 'bg-rose-600/20 text-rose-900' : 'text-slate-400'
+                                        }`}
+                                      >
+                                        {atrasoSubtotal > 0 ? formatAgingVal(atrasoSubtotal) : ''}
+                                      </td>
                                       <td className={`px-2 py-1.5 text-center font-mono font-black text-[12px] text-slate-950 ${statusTheme.grandTotalBg} border-l ${statusTheme.totalBorder}`}>
                                         {agingMetric !== 'cubagem'
                                           ? Math.round(grandTotal).toLocaleString('pt-BR')
@@ -11186,6 +11377,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                 const list = isCarteira ? agingCarteiraList : agingProcessoList
                                 const subtotals = isCarteira ? agingCarteiraSubtotals : agingProcessoSubtotals
                                 const grandTotal = isCarteira ? agingCarteiraGrandTotal : agingProcessoGrandTotal
+                                const atrasoSubtotal = isCarteira ? agingCarteiraAtrasoTotal : agingProcessoAtrasoTotal
 
                                 const statusTheme = isCarteira
                                   ? {
@@ -11247,6 +11439,13 @@ export const PcpJsMartinsPage: React.FC = () => {
                                           </td>
                                         )
                                       })}
+                                      <td
+                                        className={`px-1.5 py-1.5 text-center font-mono font-black text-[11px] border-l border-rose-300 ${
+                                          atrasoSubtotal > 0 ? 'bg-rose-600/20 text-rose-900' : 'text-slate-400'
+                                        }`}
+                                      >
+                                        {atrasoSubtotal > 0 ? formatAgingVal(atrasoSubtotal) : ''}
+                                      </td>
                                       <td className={`px-2 py-1.5 text-center font-mono font-black text-[12px] text-slate-950 ${statusTheme.grandTotalBg} border-l ${statusTheme.totalBorder}`}>
                                         {agingMetric !== 'cubagem'
                                           ? Math.round(grandTotal).toLocaleString('pt-BR')
@@ -11259,7 +11458,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                 if (list.length === 0) {
                                   return (
                                     <tr key={`mod_empty_${currentStatus}`}>
-                                      <td colSpan={agingCols.length + 4} className={`py-3 px-4 text-center text-slate-400 italic ${statusTheme.emptyBg}`}>
+                                      <td colSpan={agingCols.length + 5} className={`py-3 px-4 text-center text-slate-400 italic ${statusTheme.emptyBg}`}>
                                         Nenhum registro {isCarteira ? 'em carteira' : 'em processo'} encontrado.
                                       </td>
                                     </tr>
@@ -11314,6 +11513,18 @@ export const PcpJsMartinsPage: React.FC = () => {
                                             </td>
                                           )
                                         })}
+                                        <td
+                                          className={`px-1.5 py-1 text-center font-mono text-[11px] border-l border-slate-200 ${
+                                            item.atrasoVal > 0 ? 'bg-rose-50/90 text-rose-700 font-black' : ''
+                                          }`}
+                                          title={buildAtrasoTooltip(item.atrasoReasons)}
+                                        >
+                                          {item.atrasoVal > 0 ? (
+                                            <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-black leading-none shadow-2xs">
+                                              {formatAgingVal(item.atrasoVal)}
+                                            </span>
+                                          ) : ''}
+                                        </td>
                                         <td className="px-2 py-1.5 text-center font-mono font-bold text-[11.5px] text-slate-950 bg-slate-100/80 border-l border-slate-300">
                                           {agingMetric !== 'cubagem'
                                             ? Math.round(item.total).toLocaleString('pt-BR')
@@ -11354,6 +11565,13 @@ export const PcpJsMartinsPage: React.FC = () => {
                                           </td>
                                         )
                                       })}
+                                      <td
+                                        className={`px-1.5 py-1.5 text-center font-mono font-black text-[11.5px] border-l border-rose-300 ${
+                                          atrasoSubtotal > 0 ? 'bg-rose-600/20 text-rose-900' : 'text-slate-400'
+                                        }`}
+                                      >
+                                        {atrasoSubtotal > 0 ? formatAgingVal(atrasoSubtotal) : ''}
+                                      </td>
                                       <td className={`px-2 py-1.5 text-center font-mono font-black text-[12px] text-slate-950 ${statusTheme.grandTotalBg} border-l ${statusTheme.totalBorder}`}>
                                         {agingMetric !== 'cubagem'
                                           ? Math.round(grandTotal).toLocaleString('pt-BR')
@@ -11397,6 +11615,13 @@ export const PcpJsMartinsPage: React.FC = () => {
                                 </td>
                               )
                             })}
+                            <td
+                              className={`py-2 px-1.5 text-center font-mono font-black text-[12px] border-l border-rose-700 ${
+                                agingTotalConsolidadoAtraso > 0 ? 'bg-rose-700 text-white' : 'bg-[#3b0713] text-rose-300/70'
+                              }`}
+                            >
+                              {agingTotalConsolidadoAtraso > 0 ? formatAgingVal(agingTotalConsolidadoAtraso) : '0'}
+                            </td>
                             <td className="py-2 px-2.5 text-center font-mono font-black text-amber-300 bg-[#071d37] border-l-2 border-amber-400 text-[12.5px]">
                               {agingMetric !== 'cubagem'
                                 ? Math.round(agingTotalConsolidadoGeral).toLocaleString('pt-BR')
@@ -11406,6 +11631,14 @@ export const PcpJsMartinsPage: React.FC = () => {
                         </tfoot>
                       </table>
                     </div>
+
+                    {/* Modal de Regras de Atraso ABA / Transferência */}
+                    <AbaAtrasoRulesModal
+                      open={isAbaAtrasoModalOpen}
+                      onClose={() => setIsAbaAtrasoModalOpen(false)}
+                      config={abaAtrasoConfig}
+                      onSaved={setAbaAtrasoConfig}
+                    />
 
                     {/* Modal para Definir Ordem de Classificação das Regiões e Destinos */}
                     {isAgingOrderModalOpen && (
