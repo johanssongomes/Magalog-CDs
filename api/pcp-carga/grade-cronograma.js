@@ -303,7 +303,7 @@ async function fetchOneCronogramaSheet(sheet, cachedMeta, prevSheetRows) {
   const gvizUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&gid=${gid}&tq=${tq}`
 
   try {
-    const r = await fetchWithTimeout(exportUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 24000)
+    const r = await fetchWithTimeout(exportUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 32000)
     if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })
     const txt = await r.text()
     if (!txt || txt.trim().startsWith('<')) throw Object.assign(new Error('HTML retornado'), { status: 403 })
@@ -315,8 +315,42 @@ async function fetchOneCronogramaSheet(sheet, cachedMeta, prevSheetRows) {
       if (!r2.ok) throw Object.assign(new Error(`HTTP ${r2.status}`), { status: r2.status })
       const txt2 = await r2.text()
       if (!txt2 || txt2.trim().startsWith('<')) throw Object.assign(new Error('HTML retornado'), { status: 403 })
-      const rows = parseCronogramaGvizCsv(txt2, prevSheetRows || [])
-      return { ok: true, mode: 'gviz_fallback', stale: false, spreadsheetId, sheetUrl, gid, rows }
+      const gvizRows = parseCronogramaGvizCsv(txt2, prevSheetRows || [])
+
+      // Nunca deixa um fallback parcial do gviz apagar linhas válidas do último export completo!
+      let rows = gvizRows
+      let stale = false
+      if (Array.isArray(prevSheetRows) && prevSheetRows.length > 0) {
+        const merged = new Map()
+        for (const pr of prevSheetRows) {
+          merged.set(normalizeRowMergeKey(pr), pr)
+        }
+        for (const gr of gvizRows) {
+          const k = normalizeRowMergeKey(gr)
+          const existing = merged.get(k)
+          if (existing) {
+            merged.set(k, {
+              ...existing,
+              ...gr,
+              idCarga: existing.idCarga && existing.idCarga.includes(',') ? existing.idCarga : (gr.idCarga || existing.idCarga),
+              rota: gr.rota || existing.rota,
+              transportador: gr.transportador || existing.transportador,
+              motorista: gr.motorista || existing.motorista,
+              placa: gr.placa || existing.placa,
+              dataSaida: gr.dataSaida || existing.dataSaida,
+              hsSaida: gr.hsSaida || existing.hsSaida,
+            })
+          } else {
+            merged.set(k, gr)
+          }
+        }
+        if (gvizRows.length < prevSheetRows.length * 0.8) {
+          stale = true
+        }
+        rows = Array.from(merged.values())
+      }
+
+      return { ok: true, mode: 'gviz_fallback', stale, spreadsheetId, sheetUrl, gid, rows }
     } catch (gvizErr) {
       const errStatus = exportErr?.status || gvizErr?.status || 0
       if (errStatus !== 401 && errStatus !== 403 && errStatus !== 404 && Array.isArray(prevSheetRows) && prevSheetRows.length > 0) {
