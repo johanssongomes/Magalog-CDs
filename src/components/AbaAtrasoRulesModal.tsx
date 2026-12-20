@@ -127,7 +127,7 @@ export const AbaAtrasoRulesModal: React.FC<AbaAtrasoRulesModalProps> = ({
 
   return createPortal(
     <div className="fixed inset-0 z-[9999] bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
+      <div className="bg-white text-slate-900 rounded-2xl border border-slate-200 shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
         {/* Cabeçalho */}
         <div className="px-5 py-3.5 bg-[#0e3b66] text-white flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -292,7 +292,7 @@ export const AbaAtrasoRulesModal: React.FC<AbaAtrasoRulesModalProps> = ({
                             onChange={e =>
                               updateRule(rule.id, { freq1Value: Math.max(1, Number(e.target.value) || 1) })
                             }
-                            className="w-12 px-1.5 py-1 rounded border border-slate-200 font-black text-center"
+                            className="w-12 px-1.5 py-1 rounded border border-slate-200 bg-white text-slate-800 font-black text-center focus:outline-none focus:border-sky-500"
                           />
                           <select
                             value={rule.freq1Type}
@@ -301,7 +301,7 @@ export const AbaAtrasoRulesModal: React.FC<AbaAtrasoRulesModalProps> = ({
                                 freq1Type: e.target.value as AbaRuleConditionType,
                               })
                             }
-                            className="flex-1 px-1.5 py-1 rounded border border-slate-200 bg-white font-semibold"
+                            className="flex-1 px-1.5 py-1 rounded border border-slate-200 bg-white text-slate-800 font-semibold focus:outline-none focus:border-sky-500"
                           >
                             <option value="freq">ª freq. n/ atendida</option>
                             <option value="days">dias em carteira</option>
@@ -318,7 +318,7 @@ export const AbaAtrasoRulesModal: React.FC<AbaAtrasoRulesModalProps> = ({
                             onChange={e =>
                               updateRule(rule.id, { freqMultiValue: Math.max(1, Number(e.target.value) || 1) })
                             }
-                            className="w-12 px-1.5 py-1 rounded border border-slate-200 font-black text-center"
+                            className="w-12 px-1.5 py-1 rounded border border-slate-200 bg-white text-slate-800 font-black text-center focus:outline-none focus:border-sky-500"
                           />
                           <select
                             value={rule.freqMultiType}
@@ -327,7 +327,7 @@ export const AbaAtrasoRulesModal: React.FC<AbaAtrasoRulesModalProps> = ({
                                 freqMultiType: e.target.value as AbaRuleConditionType,
                               })
                             }
-                            className="flex-1 px-1.5 py-1 rounded border border-slate-200 bg-white font-semibold"
+                            className="flex-1 px-1.5 py-1 rounded border border-slate-200 bg-white text-slate-800 font-semibold focus:outline-none focus:border-sky-500"
                           >
                             <option value="freq">ª freq. n/ atendida</option>
                             <option value="days">dias em carteira</option>
