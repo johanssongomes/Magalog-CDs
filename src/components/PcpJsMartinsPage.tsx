@@ -106,6 +106,11 @@ import { SanTab } from './SanTab'
 import { CheckInExpedicaoTab } from './CheckInExpedicaoTab'
 import { AbaAtrasoRulesModal } from './AbaAtrasoRulesModal'
 import {
+  AbaAtrasoDetailModal,
+  type AbaAtrasoDetailRow,
+  type AbaAtrasoDetailState,
+} from './AbaAtrasoDetailModal'
+import {
   DEFAULT_ABA_ATRASO_CONFIG,
   getAbaAtrasoConfig,
   evaluateAbaAtraso,
@@ -1278,6 +1283,7 @@ export const PcpJsMartinsPage: React.FC = () => {
   const [agingOnlyAtraso, setAgingOnlyAtraso] = useState<boolean>(false)
   const [abaAtrasoConfig, setAbaAtrasoConfig] = useState<AbaAtrasoConfig>(DEFAULT_ABA_ATRASO_CONFIG)
   const [isAbaAtrasoModalOpen, setIsAbaAtrasoModalOpen] = useState<boolean>(false)
+  const [abaAtrasoDetail, setAbaAtrasoDetail] = useState<AbaAtrasoDetailState | null>(null)
 
   useEffect(() => {
     getAbaAtrasoConfig().then(setAbaAtrasoConfig)
@@ -5922,13 +5928,16 @@ export const PcpJsMartinsPage: React.FC = () => {
           totalPeds: Set<string>
           atrasoVal: number
           atrasoPeds: Set<string>
+          atrasoByCol: Map<string, number>
+          atrasoPedsByCol: Map<string, Set<string>>
           atrasoReasons: Map<string, number>
+          atrasoRows: AbaAtrasoDetailRow[]
         }
 
         const agingCarteiraMap = new Map<string, AgingItemAccumulator>()
         const agingProcessoMap = new Map<string, AgingItemAccumulator>()
-        const agingCarteiraDestinoMap = new Map<string, Map<string, { values: Map<string, number>, total: number, pedsSets: Map<string, Set<string>>, totalPeds: Set<string>, atrasoVal: number, atrasoPeds: Set<string>, atrasoReasons: Map<string, number> }>>()
-        const agingProcessoDestinoMap = new Map<string, Map<string, { values: Map<string, number>, total: number, pedsSets: Map<string, Set<string>>, totalPeds: Set<string>, atrasoVal: number, atrasoPeds: Set<string>, atrasoReasons: Map<string, number> }>>()
+        const agingCarteiraDestinoMap = new Map<string, Map<string, { values: Map<string, number>, total: number, pedsSets: Map<string, Set<string>>, totalPeds: Set<string>, atrasoVal: number, atrasoPeds: Set<string>, atrasoByCol: Map<string, number>, atrasoPedsByCol: Map<string, Set<string>>, atrasoReasons: Map<string, number>, atrasoRows: AbaAtrasoDetailRow[] }>>()
+        const agingProcessoDestinoMap = new Map<string, Map<string, { values: Map<string, number>, total: number, pedsSets: Map<string, Set<string>>, totalPeds: Set<string>, atrasoVal: number, atrasoPeds: Set<string>, atrasoByCol: Map<string, number>, atrasoPedsByCol: Map<string, Set<string>>, atrasoReasons: Map<string, number>, atrasoRows: AbaAtrasoDetailRow[] }>>()
 
         enrichedForComparative.forEach(r => {
           const codModal = String(r.codmodal || r.CODMODAL || '-').trim()
@@ -5965,6 +5974,27 @@ export const PcpJsMartinsPage: React.FC = () => {
             config: abaAtrasoConfig,
           })
 
+          const buildDetailRow = (): AbaAtrasoDetailRow => {
+            const dtRaw = String(r.dtpedido || r.DTPEDIDO || '').trim()
+            const dtMatch = dtRaw.match(/^(\d{4})-(\d{2})-(\d{2})/)
+            const dtFmt = dtMatch ? `${dtMatch[3]}/${dtMatch[2]}/${dtMatch[1]}` : dtRaw
+            return {
+              pedido: pedId,
+              colKey,
+              dtPedido: dtFmt,
+              codmodal: codModal,
+              descModal,
+              destino: String(r.calc_destino || 'OUTROS').trim() || 'OUTROS',
+              regiao: (String(r.calc_regiao || '').trim().toUpperCase()) || 'OUTROS',
+              regra: atrasoEval.ruleLabel || 'ABA',
+              motivo: atrasoEval.reason || atrasoEval.ruleLabel || 'Atraso',
+              qtd: Number(r.calc_qtd) || 0,
+              cub: Number(r.calc_cub) || 0,
+              frequencia: Array.isArray(r.calc_frequencia) ? r.calc_frequencia : [],
+              statusOp: isProcesso ? 'EM PROCESSO' : 'EM CARTEIRA',
+            }
+          }
+
           if (agingGroupBy === 'modalidade') {
             const chavePrincipal = descModal || 'OUTROS'
             const chaveSecundaria = codModal || '-'
@@ -5981,7 +6011,10 @@ export const PcpJsMartinsPage: React.FC = () => {
                 totalPeds: new Set<string>(),
                 atrasoVal: 0,
                 atrasoPeds: new Set<string>(),
+                atrasoByCol: new Map<string, number>(),
+                atrasoPedsByCol: new Map<string, Set<string>>(),
                 atrasoReasons: new Map<string, number>(),
+                atrasoRows: [],
               })
             }
 
@@ -5995,9 +6028,15 @@ export const PcpJsMartinsPage: React.FC = () => {
             }
             if (atrasoEval.isAtraso) {
               acc.atrasoVal += metricVal
-              if (pedId) acc.atrasoPeds.add(pedId)
+              acc.atrasoByCol.set(colKey, (acc.atrasoByCol.get(colKey) || 0) + metricVal)
+              if (pedId) {
+                acc.atrasoPeds.add(pedId)
+                if (!acc.atrasoPedsByCol.has(colKey)) acc.atrasoPedsByCol.set(colKey, new Set())
+                acc.atrasoPedsByCol.get(colKey)!.add(pedId)
+              }
               const rKey = atrasoEval.reason || atrasoEval.ruleLabel || 'Atraso'
               acc.atrasoReasons.set(rKey, (acc.atrasoReasons.get(rKey) || 0) + 1)
+              acc.atrasoRows.push(buildDetailRow())
             }
           } else {
             // Modo Destino: agrupamento hierárquico Região -> Destinos
@@ -6018,7 +6057,10 @@ export const PcpJsMartinsPage: React.FC = () => {
                 totalPeds: new Set<string>(),
                 atrasoVal: 0,
                 atrasoPeds: new Set<string>(),
+                atrasoByCol: new Map<string, number>(),
+                atrasoPedsByCol: new Map<string, Set<string>>(),
                 atrasoReasons: new Map<string, number>(),
+                atrasoRows: [],
               })
             }
             const destAcc = regMap.get(destino)!
@@ -6031,9 +6073,15 @@ export const PcpJsMartinsPage: React.FC = () => {
             }
             if (atrasoEval.isAtraso) {
               destAcc.atrasoVal += metricVal
-              if (pedId) destAcc.atrasoPeds.add(pedId)
+              destAcc.atrasoByCol.set(colKey, (destAcc.atrasoByCol.get(colKey) || 0) + metricVal)
+              if (pedId) {
+                destAcc.atrasoPeds.add(pedId)
+                if (!destAcc.atrasoPedsByCol.has(colKey)) destAcc.atrasoPedsByCol.set(colKey, new Set())
+                destAcc.atrasoPedsByCol.get(colKey)!.add(pedId)
+              }
               const rKey = atrasoEval.reason || atrasoEval.ruleLabel || 'Atraso'
               destAcc.atrasoReasons.set(rKey, (destAcc.atrasoReasons.get(rKey) || 0) + 1)
+              destAcc.atrasoRows.push(buildDetailRow())
             }
           }
         })
@@ -6045,6 +6093,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             acc.atrasoVal = acc.atrasoPeds.size
             agingCols.forEach(col => {
               acc.values.set(col, acc.pedsSets.get(col)?.size || 0)
+              acc.atrasoByCol.set(col, acc.atrasoPedsByCol.get(col)?.size || 0)
             })
           })
           agingProcessoMap.forEach(acc => {
@@ -6052,6 +6101,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             acc.atrasoVal = acc.atrasoPeds.size
             agingCols.forEach(col => {
               acc.values.set(col, acc.pedsSets.get(col)?.size || 0)
+              acc.atrasoByCol.set(col, acc.atrasoPedsByCol.get(col)?.size || 0)
             })
           })
           agingCarteiraDestinoMap.forEach(destMap => {
@@ -6060,6 +6110,7 @@ export const PcpJsMartinsPage: React.FC = () => {
               destAcc.atrasoVal = destAcc.atrasoPeds.size
               agingCols.forEach(col => {
                 destAcc.values.set(col, destAcc.pedsSets.get(col)?.size || 0)
+                destAcc.atrasoByCol.set(col, destAcc.atrasoPedsByCol.get(col)?.size || 0)
               })
             })
           })
@@ -6069,6 +6120,7 @@ export const PcpJsMartinsPage: React.FC = () => {
               destAcc.atrasoVal = destAcc.atrasoPeds.size
               agingCols.forEach(col => {
                 destAcc.values.set(col, destAcc.pedsSets.get(col)?.size || 0)
+                destAcc.atrasoByCol.set(col, destAcc.atrasoPedsByCol.get(col)?.size || 0)
               })
             })
           })
@@ -6111,7 +6163,10 @@ export const PcpJsMartinsPage: React.FC = () => {
           totalPeds?: Set<string>
           atrasoVal: number
           atrasoPeds?: Set<string>
+          atrasoByCol?: Map<string, number>
+          atrasoPedsByCol?: Map<string, Set<string>>
           atrasoReasons?: Map<string, number>
+          atrasoRows?: AbaAtrasoDetailRow[]
         }
 
         interface AgingRegiaoGroup {
@@ -6122,7 +6177,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           atrasoTotal: number
         }
 
-        const buildDestinoGroups = (sourceMap: Map<string, Map<string, { values: Map<string, number>, total: number, pedsSets: Map<string, Set<string>>, totalPeds: Set<string>, atrasoVal: number, atrasoPeds: Set<string>, atrasoReasons: Map<string, number> }>>): AgingRegiaoGroup[] => {
+        const buildDestinoGroups = (sourceMap: Map<string, Map<string, { values: Map<string, number>, total: number, pedsSets: Map<string, Set<string>>, totalPeds: Set<string>, atrasoVal: number, atrasoPeds: Set<string>, atrasoByCol: Map<string, number>, atrasoPedsByCol: Map<string, Set<string>>, atrasoReasons: Map<string, number>, atrasoRows: AbaAtrasoDetailRow[] }>>): AgingRegiaoGroup[] => {
           const groups: AgingRegiaoGroup[] = []
           sourceMap.forEach((destMap, regiao) => {
             const destinos: AgingDestinoItem[] = []
@@ -6142,7 +6197,10 @@ export const PcpJsMartinsPage: React.FC = () => {
                   totalPeds: data.totalPeds,
                   atrasoVal: data.atrasoVal,
                   atrasoPeds: data.atrasoPeds,
+                  atrasoByCol: data.atrasoByCol,
+                  atrasoPedsByCol: data.atrasoPedsByCol,
                   atrasoReasons: data.atrasoReasons,
+                  atrasoRows: data.atrasoRows,
                 })
               }
             })
@@ -6395,6 +6453,33 @@ export const PcpJsMartinsPage: React.FC = () => {
           return agingMetric !== 'cubagem'
             ? Math.round(v).toLocaleString('pt-BR')
             : v.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+        }
+
+        const openAtrasoDetailFor = (
+          title: string,
+          subtitle: string,
+          valuesMap: Map<string, number>,
+          atrasoByColMap: Map<string, number> | undefined,
+          rows: AbaAtrasoDetailRow[] | undefined,
+          initialCol: string | null = null
+        ) => {
+          if (!rows || rows.length === 0) return
+          const totalsByCol: Record<string, number> = {}
+          const atrasoByCol: Record<string, number> = {}
+          agingCols.forEach(c => {
+            totalsByCol[c] = valuesMap.get(c) || 0
+            atrasoByCol[c] = atrasoByColMap?.get(c) || 0
+          })
+          setAbaAtrasoDetail({
+            title,
+            subtitle,
+            initialCol,
+            agingCols,
+            totalsByCol,
+            atrasoByCol,
+            metric: agingMetric,
+            rows,
+          })
         }
 
         const buildAtrasoTooltip = (reasons?: Map<string, number>) => {
@@ -11243,29 +11328,64 @@ export const PcpJsMartinsPage: React.FC = () => {
                                               {agingCols.map(col => {
                                                 const val = dest.values.get(col)
                                                 const isVenc = col === 'Vencido' && val && val > 0
+                                                const colAtr = dest.atrasoByCol?.get(col) || 0
+                                                const hasAtr = colAtr > 0 && val && val > 0
+                                                const isFullAtr = hasAtr && colAtr >= val - 0.01
                                                 return (
                                                   <td
                                                     key={col}
-                                                    className={`px-1.5 py-1.5 text-center font-mono text-[11.5px] border-r border-slate-100 ${
-                                                      isVenc ? 'bg-rose-50/80 text-rose-700 font-bold' : 'text-slate-800 font-semibold'
+                                                    onClick={hasAtr ? () => openAtrasoDetailFor(
+                                                      dest.destino,
+                                                      `${currentStatus} • ${g.regiao} • Coluna ${col}`,
+                                                      dest.values,
+                                                      dest.atrasoByCol,
+                                                      dest.atrasoRows,
+                                                      col
+                                                    ) : undefined}
+                                                    title={hasAtr ? `${formatAgingVal(colAtr)} atrasado(s) de ${formatAgingVal(val)} nesta coluna (${col}) — clique para ver pedidos` : undefined}
+                                                    className={`px-1.5 py-1 text-center font-mono text-[11.5px] border-r border-slate-100 ${
+                                                      isFullAtr
+                                                        ? 'bg-rose-100/90 text-rose-900 font-black ring-1 ring-inset ring-rose-300/80 cursor-pointer hover:bg-rose-200/80'
+                                                        : hasAtr
+                                                          ? 'bg-rose-50/90 text-rose-800 font-bold ring-1 ring-inset ring-rose-200 cursor-pointer hover:bg-rose-100/80'
+                                                          : isVenc
+                                                            ? 'bg-rose-50/80 text-rose-700 font-bold'
+                                                            : 'text-slate-800 font-semibold'
                                                     }`}
                                                   >
                                                     {val && val > 0 ? (
-                                                      agingMetric !== 'cubagem'
-                                                        ? Math.round(val).toLocaleString('pt-BR')
-                                                        : val.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+                                                      <div className="flex flex-col items-center justify-center leading-tight">
+                                                        <span>
+                                                          {agingMetric !== 'cubagem'
+                                                            ? Math.round(val).toLocaleString('pt-BR')
+                                                            : val.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                                                        </span>
+                                                        {hasAtr && !isFullAtr && (
+                                                          <span className="text-[8.5px] font-black text-rose-700 leading-none mt-0.5">
+                                                            {formatAgingVal(colAtr)} atr.
+                                                          </span>
+                                                        )}
+                                                      </div>
                                                     ) : ''}
                                                   </td>
                                                 )
                                               })}
                                               <td
                                                 className={`px-1.5 py-1 text-center font-mono text-[11px] border-l border-slate-200 ${
-                                                  dest.atrasoVal > 0 ? 'bg-rose-50/90 text-rose-700 font-black' : ''
+                                                  dest.atrasoVal > 0 ? 'bg-rose-50/90 text-rose-700 font-black cursor-pointer hover:bg-rose-100' : ''
                                                 }`}
-                                                title={buildAtrasoTooltip(dest.atrasoReasons)}
+                                                onClick={dest.atrasoVal > 0 ? () => openAtrasoDetailFor(
+                                                  dest.destino,
+                                                  `${currentStatus} • ${g.regiao}`,
+                                                  dest.values,
+                                                  dest.atrasoByCol,
+                                                  dest.atrasoRows,
+                                                  null
+                                                ) : undefined}
+                                                title={dest.atrasoVal > 0 ? `${buildAtrasoTooltip(dest.atrasoReasons)}\n\nClique para ver onde estão os atrasos` : buildAtrasoTooltip(dest.atrasoReasons)}
                                               >
                                                 {dest.atrasoVal > 0 ? (
-                                                  <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-black leading-none shadow-2xs">
+                                                  <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-black leading-none shadow-2xs hover:bg-rose-700">
                                                     {formatAgingVal(dest.atrasoVal)}
                                                   </span>
                                                 ) : ''}
@@ -11496,31 +11616,64 @@ export const PcpJsMartinsPage: React.FC = () => {
                                         {agingCols.map(col => {
                                           const val = item.values.get(col)
                                           const isVenc = col === 'Vencido' && val && val > 0
+                                          const colAtr = item.atrasoByCol?.get(col) || 0
+                                          const hasAtr = colAtr > 0 && val && val > 0
+                                          const isFullAtr = hasAtr && colAtr >= val - 0.01
                                           return (
                                             <td
                                               key={col}
-                                              className={`px-1.5 py-1.5 text-center font-mono text-[11.5px] border-r border-slate-100 ${
-                                                isVenc
-                                                  ? 'bg-rose-50/80 text-rose-700 font-bold'
-                                                  : 'text-slate-800 font-semibold'
+                                              onClick={hasAtr ? () => openAtrasoDetailFor(
+                                                `${item.chavePrincipal} (${item.chaveSecundaria})`,
+                                                `${currentStatus} • Coluna ${col}`,
+                                                item.values,
+                                                item.atrasoByCol,
+                                                item.atrasoRows,
+                                                col
+                                              ) : undefined}
+                                              title={hasAtr ? `${formatAgingVal(colAtr)} atrasado(s) de ${formatAgingVal(val)} nesta coluna (${col}) — clique para ver pedidos` : undefined}
+                                              className={`px-1.5 py-1 text-center font-mono text-[11.5px] border-r border-slate-100 ${
+                                                isFullAtr
+                                                  ? 'bg-rose-100/90 text-rose-900 font-black ring-1 ring-inset ring-rose-300/80 cursor-pointer hover:bg-rose-200/80'
+                                                  : hasAtr
+                                                    ? 'bg-rose-50/90 text-rose-800 font-bold ring-1 ring-inset ring-rose-200 cursor-pointer hover:bg-rose-100/80'
+                                                    : isVenc
+                                                      ? 'bg-rose-50/80 text-rose-700 font-bold'
+                                                      : 'text-slate-800 font-semibold'
                                               }`}
                                             >
                                               {val && val > 0 ? (
-                                                agingMetric !== 'cubagem'
-                                                  ? Math.round(val).toLocaleString('pt-BR')
-                                                  : val.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+                                                <div className="flex flex-col items-center justify-center leading-tight">
+                                                  <span>
+                                                    {agingMetric !== 'cubagem'
+                                                      ? Math.round(val).toLocaleString('pt-BR')
+                                                      : val.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                                                  </span>
+                                                  {hasAtr && !isFullAtr && (
+                                                    <span className="text-[8.5px] font-black text-rose-700 leading-none mt-0.5">
+                                                      {formatAgingVal(colAtr)} atr.
+                                                    </span>
+                                                  )}
+                                                </div>
                                               ) : ''}
                                             </td>
                                           )
                                         })}
                                         <td
                                           className={`px-1.5 py-1 text-center font-mono text-[11px] border-l border-slate-200 ${
-                                            item.atrasoVal > 0 ? 'bg-rose-50/90 text-rose-700 font-black' : ''
+                                            item.atrasoVal > 0 ? 'bg-rose-50/90 text-rose-700 font-black cursor-pointer hover:bg-rose-100' : ''
                                           }`}
-                                          title={buildAtrasoTooltip(item.atrasoReasons)}
+                                          onClick={item.atrasoVal > 0 ? () => openAtrasoDetailFor(
+                                            `${item.chavePrincipal} (${item.chaveSecundaria})`,
+                                            currentStatus,
+                                            item.values,
+                                            item.atrasoByCol,
+                                            item.atrasoRows,
+                                            null
+                                          ) : undefined}
+                                          title={item.atrasoVal > 0 ? `${buildAtrasoTooltip(item.atrasoReasons)}\n\nClique para ver onde estão os atrasos` : buildAtrasoTooltip(item.atrasoReasons)}
                                         >
                                           {item.atrasoVal > 0 ? (
-                                            <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-black leading-none shadow-2xs">
+                                            <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-black leading-none shadow-2xs hover:bg-rose-700">
                                               {formatAgingVal(item.atrasoVal)}
                                             </span>
                                           ) : ''}
@@ -11638,6 +11791,12 @@ export const PcpJsMartinsPage: React.FC = () => {
                       onClose={() => setIsAbaAtrasoModalOpen(false)}
                       config={abaAtrasoConfig}
                       onSaved={setAbaAtrasoConfig}
+                    />
+
+                    {/* Modal de Detalhe: Onde estão os atrasos (D0..D+ + Pedidos) */}
+                    <AbaAtrasoDetailModal
+                      detail={abaAtrasoDetail}
+                      onClose={() => setAbaAtrasoDetail(null)}
                     />
 
                     {/* Modal para Definir Ordem de Classificação das Regiões e Destinos */}
