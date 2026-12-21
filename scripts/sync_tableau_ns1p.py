@@ -263,7 +263,34 @@ def sync_tableau_ns1p() -> dict:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Sincronizador NS 1P Tableau -> R2")
-    parser.parse_args()
-    res = sync_tableau_ns1p()
-    if not res.get("success"):
-        sys.exit(1)
+    parser.add_argument("--once", action="store_true", help="Executa uma única vez e encerra (útil para Agendador de Tarefas)")
+    parser.add_argument("--interval", type=int, default=30, help="Intervalo de atualização em minutos no modo contínuo (padrão: 30)")
+    args = parser.parse_args()
+
+    if args.once:
+        try:
+            res = sync_tableau_ns1p()
+            if not res.get("success"):
+                sys.exit(1)
+        except Exception as exc:
+            print(f"[TABLEAU NS1P ERRO CRÍTICO] {exc}", flush=True)
+            sys.exit(1)
+    else:
+        interval_min = max(1, int(args.interval or 30))
+        print("=" * 68, flush=True)
+        print("SINCRONIZADOR NS 1P TABLEAU ATIVO (bi.luizalabs.com -> R2)", flush=True)
+        print(f"  - Atualização automática a cada {interval_min} minuto(s)", flush=True)
+        print("  - Mantenha esta janela minimizada. Ctrl+C para sair.", flush=True)
+        print("=" * 68 + "\n", flush=True)
+        try:
+            while True:
+                try:
+                    sync_tableau_ns1p()
+                except Exception as exc:
+                    print(f"[TABLEAU NS1P ERRO] {exc}", flush=True)
+                next_ts = datetime.now().timestamp() + interval_min * 60
+                next_str = datetime.fromtimestamp(next_ts).strftime("%d/%m/%Y %H:%M:%S")
+                print(f"[TABLEAU NS1P] Próxima atualização automática em {interval_min} min ({next_str})...\n", flush=True)
+                time.sleep(interval_min * 60)
+        except KeyboardInterrupt:
+            print("\n[TABLEAU NS1P] Encerrado pelo usuário.", flush=True)
