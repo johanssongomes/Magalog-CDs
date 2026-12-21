@@ -1,6 +1,13 @@
-import { fetchVersionedStorageJson, buildR2Url } from './storageCache'
+import {
+  fetchStorageManifestJson,
+  fetchVersionedStorageJson,
+  buildR2Url,
+  buildDirectR2Url,
+} from './storageCache'
 
 const STORAGE_PREFIX = 'ns-1p-tableau'
+const SUPABASE_URL =
+  import.meta.env.VITE_SUPABASE_URL || 'https://lihxhfcduoaftsvxhsio.supabase.co'
 
 export interface Ns1pTableauManifest {
   updated_at: string
@@ -51,10 +58,10 @@ export function isStatusNoPrazo(statusRaw: string): boolean {
 export async function fetchNs1pTableauDataset(
   forceRefresh = false
 ): Promise<Ns1pTableauDataset | null> {
-  const manifestUrl = `${buildR2Url(`${STORAGE_PREFIX}/manifest.json`)}?t=${Date.now()}`
-  const res = await fetch(manifestUrl, { cache: 'no-store' })
-  if (!res.ok) return null
-  const manifest = (await res.json()) as Ns1pTableauManifest
+  const manifest = await fetchStorageManifestJson<Ns1pTableauManifest>(
+    STORAGE_PREFIX,
+    SUPABASE_URL
+  )
   if (!manifest || !Array.isArray(manifest.files) || manifest.files.length === 0) {
     return null
   }
@@ -63,9 +70,10 @@ export async function fetchNs1pTableauDataset(
   const parts = await Promise.all(
     manifest.files.map(file =>
       fetchVersionedStorageJson<{ rows: any[][] }>(
-        `${STORAGE_PREFIX}/${file}`,
         `ns1p_tableau_${file}`,
-        version
+        version,
+        buildR2Url(STORAGE_PREFIX, file),
+        buildDirectR2Url(STORAGE_PREFIX, file)
       ).catch(() => ({ rows: [] }))
     )
   )
