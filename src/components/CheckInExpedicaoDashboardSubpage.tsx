@@ -62,6 +62,7 @@ interface CheckInGroupRow {
   transportador: string
   idCargaPcp: string
   cdPorta: string
+  qntPedidos: number
   qntProduto: number
   qntSeparado: number
   qntConferido: number
@@ -576,6 +577,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         transportador: string
         idCargaPcp: string
         cdPortas: Set<string>
+        pedidosSet: Set<string>
         qntProduto: number
         qntSeparado: number
         qntConferido: number
@@ -670,6 +672,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
           transportador,
           idCargaPcp: displayIdCarga,
           cdPortas: new Set<string>(),
+          pedidosSet: new Set<string>(),
           qntProduto: 0,
           qntSeparado: 0,
           qntConferido: 0,
@@ -686,6 +689,10 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       }
       if (cdPortaRaw) {
         g.cdPortas.add(cdPortaRaw)
+      }
+      const pedRaw = String(r.NU_PEDIDO_ORIGEM || r.NU_PEDIDO || '').trim()
+      if (pedRaw) {
+        g.pedidosSet.add(pedRaw)
       }
 
       const qtProd = Number(r.QT_PRODUTO || 0) || 0
@@ -763,6 +770,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         transportador: g.transportador,
         idCargaPcp: g.idCargaPcp,
         cdPorta,
+        qntPedidos: g.pedidosSet.size,
         qntProduto: g.qntProduto,
         qntSeparado: g.qntSeparado,
         qntConferido: g.qntConferido,
@@ -812,6 +820,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         ids.map(cid => cargaById.get(cid)?.destino?.trim()).find(Boolean) || ''
       const firstCargaTransp =
         ids.map(cid => cargaById.get(cid)?.transportador?.trim()).find(Boolean) || ''
+      const qntPedidos = Number(crono.pedidos || 0) || 0
       const qntProd = Number(crono.pecas || 0) || 0
       const qntM3 = Number(crono.cubTotal || 0) || 0
 
@@ -833,6 +842,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
           '-',
         idCargaPcp: groupIdKey,
         cdPorta: '-',
+        qntPedidos,
         qntProduto: qntProd,
         qntSeparado: 0,
         qntConferido: 0,
@@ -976,6 +986,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
 
   // Totais Gerais (para Cards KPI + Rodapé)
   const totals = useMemo(() => {
+    let qntPedidos = 0
     let qntProduto = 0
     let qntSeparado = 0
     let qntConferido = 0
@@ -986,6 +997,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
     let pcsAltoBaixo = 0
 
     for (const r of filteredRows) {
+      qntPedidos += r.qntPedidos
       qntProduto += r.qntProduto
       qntSeparado += r.qntSeparado
       qntConferido += r.qntConferido
@@ -1008,6 +1020,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       qntProduto > 0 ? Math.max(0, ((qntProduto - pcsAltoBaixo) / qntProduto) * 100) : 100
 
     return {
+      qntPedidos,
       qntProduto,
       qntSeparado,
       qntConferido,
@@ -1056,6 +1069,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       Transportador: r.transportador,
       ID_CARGA_PCP: r.idCargaPcp,
       CD_PORTA: r.cdPorta,
+      'QNT Pedidos': r.qntPedidos,
       'QNT Produto': r.qntProduto,
       'QNT Separado': r.qntSeparado,
       'QNT Conferido': r.qntConferido,
@@ -1998,6 +2012,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                       { key: 'transportador', label: 'Transportador', align: 'left' },
                       { key: 'idCargaPcp', label: 'ID_CARGA_PCP', align: 'center' },
                       { key: 'cdPorta', label: 'CD_PORTA', align: 'center' },
+                      { key: 'qntPedidos', label: 'QNT Pedidos', align: 'center' },
                       { key: 'qntProduto', label: 'QNT Produto', align: 'center' },
                       { key: 'qntSeparado', label: 'QNT Separado', align: 'center' },
                       { key: 'qntConferido', label: 'QNT Conferido', align: 'center' },
@@ -2160,6 +2175,9 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                     <td className={`px-2 py-1 text-center font-mono ${txtMuted} border ${cellBorder} whitespace-nowrap`}>
                       {row.cdPorta}
                     </td>
+                    <td className={`px-2 py-1 text-center font-mono font-bold ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
+                      {row.qntPedidos > 0 ? fmtInt(row.qntPedidos) : ''}
+                    </td>
                     <td className={`px-2 py-1 text-center font-mono font-bold ${txtStrong} border ${cellBorder} whitespace-nowrap tabular-nums`}>
                       {fmtInt(row.qntProduto)}
                     </td>
@@ -2216,6 +2234,9 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                   </td>
                   <td colSpan={10} className="px-2.5 py-1.5 text-left uppercase tracking-wider border border-slate-500/60">
                     Total Geral ({filteredRows.length} cargas)
+                  </td>
+                  <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
+                    {fmtInt(totals.qntPedidos)}
                   </td>
                   <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
                     {fmtInt(totals.qntProduto)}
