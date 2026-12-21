@@ -67,6 +67,7 @@ interface CheckInGroupRow {
   prazoVendasCount: number
   prazoVendasTooltip: string
   prazoVendasSort: number
+  prazoBucketPeds: Record<string, string[]>
   qntProduto: number
   qntSeparado: number
   qntConferido: number
@@ -136,6 +137,34 @@ function getTodaySortKey(): number {
   const m = String(now.getMonth() + 1).padStart(2, '0')
   const d = String(now.getDate()).padStart(2, '0')
   return Number(`${y}${m}${d}`)
+}
+
+const PRAZO_VENDAS_BUCKETS = ['Vencido', 'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D+'] as const
+
+function getPrazoVendasBucket(brDate: string): string {
+  const m = brDate.match(/^(\d{2})\/(\d{2})\/(\d{4})$/)
+  if (!m) return 'D+'
+  const target = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]))
+  const now = new Date()
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  if (target.getTime() < today.getTime()) return 'Vencido'
+  if (target.getTime() === today.getTime()) return 'D0'
+  let count = 0
+  const cur = new Date(today.getTime())
+  while (cur.getTime() < target.getTime()) {
+    cur.setDate(cur.getDate() + 1)
+    const dow = cur.getDay()
+    if (dow !== 0 && dow !== 6) count++
+  }
+  if (count <= 0) return 'D0'
+  if (count === 1) return 'D1'
+  if (count === 2) return 'D2'
+  if (count === 3) return 'D3'
+  if (count === 4) return 'D4'
+  if (count === 5) return 'D5'
+  if (count === 6) return 'D6'
+  if (count === 7) return 'D7'
+  return 'D+'
 }
 
 function isNonVendaModal(modalNorm: string): boolean {
@@ -263,7 +292,10 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
   // Filtros
   const [selectedDate, setSelectedDate] = useState<string>('ALL')
   const [selectedTurno, setSelectedTurno] = useState<string>('ALL')
-  const [selectedEmbarque, setSelectedEmbarque] = useState<string>('ALL')
+  const [selectedEmbarques, setSelectedEmbarques] = useState<string[]>([])
+  const [showEmbarqueMenu, setShowEmbarqueMenu] = useState<boolean>(false)
+  const embarquePopoverRef = useRef<HTMLDivElement>(null)
+  const [selectedPrazoBuckets, setSelectedPrazoBuckets] = useState<string[]>([])
   const [selectedTransportador, setSelectedTransportador] = useState<string>('ALL')
   const [selectedOrigens, setSelectedOrigens] = useState<CheckInOrigemStatus[]>([])
   const [selectedComandaStatuses, setSelectedComandaStatuses] = useState<string[]>([])
@@ -355,11 +387,14 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
     }
   }, [loadAllSources])
 
-  // Fechar popover de Auto-Sync ao clicar fora
+  // Fechar popovers (Auto-Sync e Embarque) ao clicar fora
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
       if (autoPopoverRef.current && !autoPopoverRef.current.contains(e.target as Node)) {
         setShowAutoModal(false)
+      }
+      if (embarquePopoverRef.current && !embarquePopoverRef.current.contains(e.target as Node)) {
+        setShowEmbarqueMenu(false)
       }
     }
     document.addEventListener('mousedown', onOutside)
@@ -806,6 +841,21 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         .map(p => `${p.dt} (${p.count} ped)`)
         .join('\n')
 
+      const prazoBucketSets = new Map<string, Set<string>>()
+      for (const [dt, pSet] of g.prazoVendasMap.entries()) {
+        const bkt = getPrazoVendasBucket(dt)
+        let bSet = prazoBucketSets.get(bkt)
+        if (!bSet) {
+          bSet = new Set<string>()
+          prazoBucketSets.set(bkt, bSet)
+        }
+        for (const p of pSet) bSet.add(p)
+      }
+      const prazoBucketPeds: Record<string, string[]> = {}
+      for (const [bkt, bSet] of prazoBucketSets.entries()) {
+        prazoBucketPeds[bkt] = Array.from(bSet)
+      }
+
       result.push({
         key,
         origemStatus: g.origemStatus,
@@ -824,6 +874,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         prazoVendasCount,
         prazoVendasTooltip,
         prazoVendasSort,
+        prazoBucketPeds,
         qntProduto: g.qntProduto,
         qntSeparado: g.qntSeparado,
         qntConferido: g.qntConferido,
@@ -900,6 +951,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         prazoVendasCount: 0,
         prazoVendasTooltip: '',
         prazoVendasSort: 99999999,
+        prazoBucketPeds: {},
         qntProduto: qntProd,
         qntSeparado: 0,
         qntConferido: 0,
@@ -962,18 +1014,28 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
     setSelectedComandaStatuses(prev => (prev.includes(st) ? prev.filter(x => x !== st) : [...prev, st]))
   }
 
-  // Contagens por origem (WIS+Grade, Aguard. WIS, Sem Grade) e por Status da Comanda (todos os motivos)
-  const { origemCounts, comandaStatusList } = useMemo(() => {
+  const toggleEmbarque = (emb: string) => {
+    setSelectedEmbarques(prev => (prev.includes(emb) ? prev.filter(x => x !== emb) : [...prev, emb]))
+  }
+
+  const togglePrazoBucket = (bkt: string) => {
+    setSelectedPrazoBuckets(prev => (prev.includes(bkt) ? prev.filter(x => x !== bkt) : [...prev, bkt]))
+  }
+
+  // Contagens por origem (WIS+Grade, Aguard. WIS, Sem Grade), Status da Comanda e Prazos Vendas (em PEDIDOS)
+  const { origemCounts, comandaStatusList, prazoBucketCounts } = useMemo(() => {
     let all = 0
     let ambos = 0
     let soCrono = 0
     let semGrade = 0
     const statusMap = new Map<string, number>()
+    const bktPedSets = new Map<string, Set<string>>()
+    for (const b of PRAZO_VENDAS_BUCKETS) bktPedSets.set(b, new Set<string>())
 
     for (const r of groupedRows) {
       if (selectedDate !== 'ALL' && r.dataCheckin !== selectedDate) continue
       if (selectedTurno !== 'ALL' && r.turno !== selectedTurno) continue
-      if (selectedEmbarque !== 'ALL' && r.embarque !== selectedEmbarque) continue
+      if (selectedEmbarques.length > 0 && !selectedEmbarques.includes(r.embarque)) continue
       if (selectedTransportador !== 'ALL' && r.transportador !== selectedTransportador) continue
       all++
       if (r.origemStatus === 'AMBOS') ambos++
@@ -982,6 +1044,17 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
 
       const stKey = r.statusComanda && r.statusComanda !== '-' ? r.statusComanda : 'Sem Comanda'
       statusMap.set(stKey, (statusMap.get(stKey) || 0) + 1)
+
+      if (selectedOrigens.length === 0 || selectedOrigens.includes(r.origemStatus)) {
+        if (selectedComandaStatuses.length === 0 || selectedComandaStatuses.includes(stKey)) {
+          for (const [bkt, peds] of Object.entries(r.prazoBucketPeds || {})) {
+            const set = bktPedSets.get(bkt)
+            if (set) {
+              for (const p of peds) set.add(p)
+            }
+          }
+        }
+      }
     }
 
     const orderPriority = (st: string) => {
@@ -997,11 +1070,17 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       .map(([status, count]) => ({ status, count }))
       .sort((a, b) => orderPriority(a.status) - orderPriority(b.status) || a.status.localeCompare(b.status, 'pt-BR'))
 
+    const countsByBucket: Record<string, number> = {}
+    for (const b of PRAZO_VENDAS_BUCKETS) {
+      countsByBucket[b] = bktPedSets.get(b)?.size || 0
+    }
+
     return {
       origemCounts: { all, ambos, soCrono, semGrade },
       comandaStatusList: list,
+      prazoBucketCounts: countsByBucket,
     }
-  }, [groupedRows, selectedDate, selectedTurno, selectedEmbarque, selectedTransportador])
+  }, [groupedRows, selectedDate, selectedTurno, selectedEmbarques, selectedTransportador, selectedOrigens, selectedComandaStatuses])
 
   // Linhas filtradas e ordenadas
   const filteredRows = useMemo(() => {
@@ -1009,12 +1088,18 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
     const list = groupedRows.filter(r => {
       if (selectedDate !== 'ALL' && r.dataCheckin !== selectedDate) return false
       if (selectedTurno !== 'ALL' && r.turno !== selectedTurno) return false
-      if (selectedEmbarque !== 'ALL' && r.embarque !== selectedEmbarque) return false
+      if (selectedEmbarques.length > 0 && !selectedEmbarques.includes(r.embarque)) return false
       if (selectedTransportador !== 'ALL' && r.transportador !== selectedTransportador) return false
       if (selectedOrigens.length > 0 && !selectedOrigens.includes(r.origemStatus)) return false
       if (selectedComandaStatuses.length > 0) {
         const stKey = r.statusComanda && r.statusComanda !== '-' ? r.statusComanda : 'Sem Comanda'
         if (!selectedComandaStatuses.includes(stKey)) return false
+      }
+      if (selectedPrazoBuckets.length > 0) {
+        const hasMatch = selectedPrazoBuckets.some(
+          bkt => Array.isArray(r.prazoBucketPeds?.[bkt]) && r.prazoBucketPeds[bkt].length > 0
+        )
+        if (!hasMatch) return false
       }
       if (terms.length === 0) return true
       const hay = `${r.destino} ${r.transportador} ${r.idCargaPcp} ${r.cdPorta} ${r.dataCheckin} ${r.turno} ${r.embarque} ${r.dataComanda} ${r.liberacaoSaida} ${r.statusComanda}`.toLowerCase()
@@ -1042,7 +1127,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
     })
 
     return list
-  }, [groupedRows, selectedDate, selectedTurno, selectedEmbarque, selectedTransportador, selectedOrigens, selectedComandaStatuses, searchTerm, sortCol, sortAsc])
+  }, [groupedRows, selectedDate, selectedTurno, selectedEmbarques, selectedTransportador, selectedOrigens, selectedComandaStatuses, selectedPrazoBuckets, searchTerm, sortCol, sortAsc])
 
   // Totais Gerais (para Cards KPI + Rodapé)
   const totals = useMemo(() => {
@@ -1679,7 +1764,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
               </div>
 
               <div
-                className={`border rounded-xl px-2.5 py-2 space-y-1.5 flex-1 flex flex-col justify-center ${
+                className={`border rounded-xl px-2 py-1.5 space-y-1 flex-1 flex flex-col justify-center ${
                   isDark ? 'bg-[#111c30] border-slate-700/80' : 'bg-slate-50 border-slate-200'
                 }`}
               >
@@ -1689,53 +1774,75 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                       isDark ? 'text-slate-300' : 'text-slate-500'
                     }`}
                   >
-                    <Clock size={11} />
-                    Escala - Embarque
+                    <CalendarDays size={11} />
+                    Prazos Vendas (Pedidos)
                   </span>
-                  {selectedEmbarque !== 'ALL' && (
+                  {selectedPrazoBuckets.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => setSelectedEmbarque('ALL')}
+                      onClick={() => setSelectedPrazoBuckets([])}
                       className="text-[10px] font-bold text-sky-400 hover:underline cursor-pointer"
                     >
                       Limpar
                     </button>
                   )}
                 </div>
-                <div className="flex items-center gap-1 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedEmbarque('ALL')}
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
-                      selectedEmbarque === 'ALL'
-                        ? isDark
-                          ? 'bg-sky-500 text-slate-950 shadow-2xs'
-                          : 'bg-[#1e4e79] text-white shadow-2xs'
-                        : isDark
-                          ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-                          : 'bg-slate-200/80 text-slate-700 hover:bg-slate-300/80'
-                    }`}
-                  >
-                    Todos
-                  </button>
-                  {availableEmbarques.map(emb => (
-                    <button
-                      key={emb}
-                      type="button"
-                      onClick={() => setSelectedEmbarque(prev => (prev === emb ? 'ALL' : emb))}
-                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold font-mono transition-all cursor-pointer ${
-                        selectedEmbarque === emb
+                <div className="grid grid-cols-5 gap-1">
+                  {PRAZO_VENDAS_BUCKETS.map(bkt => {
+                    const cnt = prazoBucketCounts[bkt] || 0
+                    const active = selectedPrazoBuckets.includes(bkt)
+                    const hasSel = selectedPrazoBuckets.length > 0
+                    const isVenc = bkt === 'Vencido'
+                    const isD0 = bkt === 'D0'
+                    const cardCls = active
+                      ? isVenc
+                        ? 'bg-rose-600 border-rose-300 text-white ring-1 ring-rose-300'
+                        : isD0
+                          ? 'bg-amber-400 border-amber-200 text-slate-950 ring-1 ring-amber-200'
+                          : 'bg-sky-500 border-sky-200 text-slate-950 ring-1 ring-sky-200'
+                      : isVenc
+                        ? cnt > 0
                           ? isDark
-                            ? 'bg-sky-500 text-slate-950 shadow-2xs'
-                            : 'bg-[#1e4e79] text-white shadow-2xs'
+                            ? 'bg-rose-950/75 border-rose-700/80 text-rose-200 hover:bg-rose-900/70'
+                            : 'bg-rose-50 border-rose-300 text-rose-800 hover:bg-rose-100'
                           : isDark
-                            ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-                            : 'bg-slate-200/80 text-slate-700 hover:bg-slate-300/80'
-                      }`}
-                    >
-                      {emb}
-                    </button>
-                  ))}
+                            ? 'bg-slate-900/60 border-slate-800 text-slate-500'
+                            : 'bg-white border-slate-200 text-slate-400'
+                        : isD0
+                          ? cnt > 0
+                            ? isDark
+                              ? 'bg-amber-950/70 border-amber-700/80 text-amber-200 hover:bg-amber-900/70'
+                              : 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                            : isDark
+                              ? 'bg-slate-900/60 border-slate-800 text-slate-500'
+                              : 'bg-white border-slate-200 text-slate-400'
+                          : cnt > 0
+                            ? isDark
+                              ? 'bg-slate-800/90 border-slate-700 text-slate-100 hover:bg-slate-700'
+                              : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+                            : isDark
+                              ? 'bg-slate-900/60 border-slate-800 text-slate-500'
+                              : 'bg-white border-slate-200 text-slate-400'
+
+                    return (
+                      <button
+                        key={bkt}
+                        type="button"
+                        onClick={() => togglePrazoBucket(bkt)}
+                        className={`px-1 py-1 rounded-lg border flex flex-col items-center justify-center transition-all cursor-pointer leading-tight ${cardCls} ${
+                          hasSel && !active ? 'opacity-45 hover:opacity-90' : ''
+                        }`}
+                        title={`${bkt}: ${cnt} pedido(s) de Vendas — clique para filtrar (múltipla seleção)`}
+                      >
+                        <span className="text-[9px] font-black uppercase tracking-tight leading-none">
+                          {bkt === 'Vencido' ? 'Venc.' : bkt}
+                        </span>
+                        <span className="text-[12px] font-black font-mono tabular-nums leading-tight mt-0.5">
+                          {cnt}
+                        </span>
+                      </button>
+                    )
+                  })}
                 </div>
               </div>
             </div>
@@ -1833,7 +1940,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                 onChange={e => {
                   setSelectedDate(e.target.value)
                   setSelectedTurno('ALL')
-                  setSelectedEmbarque('ALL')
+                  setSelectedEmbarques([])
                 }}
                 className={`flex-1 min-w-0 px-2 py-1 rounded-lg border text-xs font-bold outline-none cursor-pointer ${
                   isDark
@@ -1851,7 +1958,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                 value={selectedTurno}
                 onChange={e => {
                   setSelectedTurno(e.target.value)
-                  setSelectedEmbarque('ALL')
+                  setSelectedEmbarques([])
                 }}
                 className={`w-28 shrink-0 px-2 py-1 rounded-lg border text-xs font-bold outline-none cursor-pointer ${
                   isDark
@@ -1883,6 +1990,101 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                   <option key={t} value={t}>{t}</option>
                 ))}
               </select>
+            </div>
+
+            {/* Multi-seleção de Escala - Embarque */}
+            <div className="relative flex items-center gap-1.5" ref={embarquePopoverRef}>
+              <Clock size={13} className={isDark ? 'text-slate-400 shrink-0' : 'text-slate-500 shrink-0'} />
+              <button
+                type="button"
+                onClick={() => setShowEmbarqueMenu(v => !v)}
+                className={`flex-1 min-w-0 px-2 py-1 rounded-lg border text-xs font-semibold flex items-center justify-between gap-2 outline-none cursor-pointer ${
+                  selectedEmbarques.length > 0
+                    ? isDark
+                      ? 'border-sky-500/70 bg-sky-950/60 text-sky-200'
+                      : 'border-sky-400 bg-sky-50 text-sky-900'
+                    : isDark
+                      ? 'border-slate-600 bg-[#0b1220] text-slate-100'
+                      : 'border-slate-300 bg-white text-slate-700'
+                }`}
+                title="Filtrar por um ou mais horários de embarque"
+              >
+                <span className="truncate">
+                  {selectedEmbarques.length === 0
+                    ? `Embarque: Todos (${availableEmbarques.length})`
+                    : selectedEmbarques.length <= 2
+                      ? `Embarque: ${selectedEmbarques.map(h => h.slice(0, 5)).join(', ')}`
+                      : `Embarque: ${selectedEmbarques.length} selecionados`}
+                </span>
+                {selectedEmbarques.length > 0 && (
+                  <span
+                    onClick={e => {
+                      e.stopPropagation()
+                      setSelectedEmbarques([])
+                    }}
+                    className="text-[10px] font-bold text-rose-400 hover:underline shrink-0"
+                  >
+                    Limpar
+                  </span>
+                )}
+              </button>
+
+              {showEmbarqueMenu && (
+                <div
+                  className={`absolute left-0 right-0 top-full mt-1 border rounded-xl shadow-2xl p-2 z-50 max-h-60 overflow-y-auto space-y-1 ${
+                    isDark
+                      ? 'bg-[#0f172a] border-slate-700 text-slate-100'
+                      : 'bg-white border-slate-200 text-slate-800'
+                  }`}
+                >
+                  <div className="flex items-center justify-between px-1 pb-1 border-b border-slate-500/20 text-[10px] font-bold">
+                    <span className="uppercase tracking-wider opacity-70">Escala - Embarque</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedEmbarques(availableEmbarques)}
+                        className="text-sky-500 hover:underline cursor-pointer"
+                      >
+                        Todos
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedEmbarques([])}
+                        className="text-rose-500 hover:underline cursor-pointer"
+                      >
+                        Limpar
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 pt-0.5">
+                    {availableEmbarques.map(emb => {
+                      const checked = selectedEmbarques.includes(emb)
+                      return (
+                        <label
+                          key={emb}
+                          className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-mono font-bold cursor-pointer transition-colors ${
+                            checked
+                              ? isDark
+                                ? 'bg-sky-600/30 text-sky-200'
+                                : 'bg-sky-100 text-sky-900'
+                              : isDark
+                                ? 'hover:bg-slate-800 text-slate-200'
+                                : 'hover:bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleEmbarque(emb)}
+                            className="w-3.5 h-3.5 rounded accent-sky-500 cursor-pointer"
+                          />
+                          <span>{emb}</span>
+                        </label>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="relative">
