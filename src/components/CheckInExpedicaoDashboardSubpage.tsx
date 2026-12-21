@@ -63,6 +63,10 @@ interface CheckInGroupRow {
   idCargaPcp: string
   cdPorta: string
   qntPedidos: number
+  prazoVendas: string
+  prazoVendasCount: number
+  prazoVendasTooltip: string
+  prazoVendasSort: number
   qntProduto: number
   qntSeparado: number
   qntConferido: number
@@ -124,6 +128,27 @@ function dateSortKey(brDate: string): number {
   const m = brDate.match(/^(\d{2})\/(\d{2})\/(\d{4})$/)
   if (!m) return 0
   return Number(`${m[3]}${m[2]}${m[1]}`)
+}
+
+function getTodaySortKey(): number {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return Number(`${y}${m}${d}`)
+}
+
+function isNonVendaModal(modalNorm: string): boolean {
+  if (!modalNorm) return false
+  return (
+    modalNorm.includes('ABA') ||
+    modalNorm.includes('TRANSF') ||
+    modalNorm.includes('ESTORNO') ||
+    modalNorm.includes('AUDITORIA') ||
+    modalNorm.includes('INVENTARIO') ||
+    modalNorm.includes('REVERSA') ||
+    modalNorm.includes('DEVOLUCAO')
+  )
 }
 
 function getHeatmapClass(pct: number): string {
@@ -578,6 +603,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         idCargaPcp: string
         cdPortas: Set<string>
         pedidosSet: Set<string>
+        prazoVendasMap: Map<string, Set<string>>
         qntProduto: number
         qntSeparado: number
         qntConferido: number
@@ -673,6 +699,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
           idCargaPcp: displayIdCarga,
           cdPortas: new Set<string>(),
           pedidosSet: new Set<string>(),
+          prazoVendasMap: new Map<string, Set<string>>(),
           qntProduto: 0,
           qntSeparado: 0,
           qntConferido: 0,
@@ -693,6 +720,18 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       const pedRaw = String(r.NU_PEDIDO_ORIGEM || r.NU_PEDIDO || '').trim()
       if (pedRaw) {
         g.pedidosSet.add(pedRaw)
+      }
+      // Prazo de entrega (DT_ENTREGA) somente para pedidos de Vendas
+      if (destino !== 'Reversa DQS' && !isNonVendaModal(modalNorm)) {
+        const dtEntRaw = formatDateFromRaw(r.DT_ENTREGA)
+        if (/^\d{2}\/\d{2}\/\d{4}$/.test(dtEntRaw)) {
+          let pSet = g.prazoVendasMap.get(dtEntRaw)
+          if (!pSet) {
+            pSet = new Set<string>()
+            g.prazoVendasMap.set(dtEntRaw, pSet)
+          }
+          pSet.add(pedRaw || `__row_${g.qntProduto}_${g.qntSeparado}`)
+        }
       }
 
       const qtProd = Number(r.QT_PRODUTO || 0) || 0
@@ -757,6 +796,16 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       const rowIds = extractCargaIds(g.idCargaPcp)
       const cmdInfo = resolveComandaForIds(rowIds)
 
+      const sortedPrazos = Array.from(g.prazoVendasMap.entries())
+        .map(([dt, pSet]) => ({ dt, key: dateSortKey(dt), count: pSet.size }))
+        .sort((a, b) => a.key - b.key)
+      const prazoVendas = sortedPrazos.length > 0 ? sortedPrazos[0].dt : '-'
+      const prazoVendasCount = sortedPrazos.length
+      const prazoVendasSort = sortedPrazos.length > 0 ? sortedPrazos[0].key : 99999999
+      const prazoVendasTooltip = sortedPrazos
+        .map(p => `${p.dt} (${p.count} ped)`)
+        .join('\n')
+
       result.push({
         key,
         origemStatus: g.origemStatus,
@@ -771,6 +820,10 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         idCargaPcp: g.idCargaPcp,
         cdPorta,
         qntPedidos: g.pedidosSet.size,
+        prazoVendas,
+        prazoVendasCount,
+        prazoVendasTooltip,
+        prazoVendasSort,
         qntProduto: g.qntProduto,
         qntSeparado: g.qntSeparado,
         qntConferido: g.qntConferido,
@@ -843,6 +896,10 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         idCargaPcp: groupIdKey,
         cdPorta: '-',
         qntPedidos,
+        prazoVendas: '-',
+        prazoVendasCount: 0,
+        prazoVendasTooltip: '',
+        prazoVendasSort: 99999999,
         qntProduto: qntProd,
         qntSeparado: 0,
         qntConferido: 0,
@@ -973,6 +1030,9 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         if (eDiff !== 0) return eDiff * mult
         return a.destino.localeCompare(b.destino, 'pt-BR') * mult
       }
+      if (sortCol === 'prazoVendas') {
+        return (a.prazoVendasSort - b.prazoVendasSort) * mult
+      }
       const va = a[sortCol]
       const vb = b[sortCol]
       if (typeof va === 'number' && typeof vb === 'number') {
@@ -1070,6 +1130,8 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       ID_CARGA_PCP: r.idCargaPcp,
       CD_PORTA: r.cdPorta,
       'QNT Pedidos': r.qntPedidos,
+      'Prazo Vendas': r.prazoVendas,
+      'Todos Prazos Vendas': r.prazoVendasTooltip.replace(/\n/g, ' | '),
       'QNT Produto': r.qntProduto,
       'QNT Separado': r.qntSeparado,
       'QNT Conferido': r.qntConferido,
@@ -2013,6 +2075,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                       { key: 'idCargaPcp', label: 'ID_CARGA_PCP', align: 'center' },
                       { key: 'cdPorta', label: 'CD_PORTA', align: 'center' },
                       { key: 'qntPedidos', label: 'QNT Pedidos', align: 'center' },
+                      { key: 'prazoVendas', label: 'Prazo Vendas', align: 'center' },
                       { key: 'qntProduto', label: 'QNT Produto', align: 'center' },
                       { key: 'qntSeparado', label: 'QNT Separado', align: 'center' },
                       { key: 'qntConferido', label: 'QNT Conferido', align: 'center' },
@@ -2178,6 +2241,47 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                     <td className={`px-2 py-1 text-center font-mono font-bold ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
                       {row.qntPedidos > 0 ? fmtInt(row.qntPedidos) : ''}
                     </td>
+                    <td
+                      className={`px-2 py-1 text-center font-mono text-[10.5px] border ${cellBorder} whitespace-nowrap`}
+                      title={row.prazoVendasTooltip || undefined}
+                    >
+                      {row.prazoVendas === '-' ? (
+                        <span className={txtMuted}>-</span>
+                      ) : (() => {
+                        const todayKey = getTodaySortKey()
+                        const isOverdue = row.prazoVendasSort < todayKey
+                        const isToday = row.prazoVendasSort === todayKey
+                        const shortDt = row.prazoVendas.slice(0, 5)
+                        return (
+                          <span className="inline-flex items-center gap-1">
+                            <span
+                              className={`px-1.5 py-0.5 rounded font-bold leading-none ${
+                                isOverdue
+                                  ? 'bg-rose-600 text-white'
+                                  : isToday
+                                    ? 'bg-amber-400 text-slate-950'
+                                    : isDark
+                                      ? 'text-sky-200'
+                                      : 'text-slate-800'
+                              }`}
+                            >
+                              {shortDt}
+                            </span>
+                            {row.prazoVendasCount > 1 && (
+                              <span
+                                className={`text-[9px] font-black px-1 py-0.5 rounded leading-none ${
+                                  isDark
+                                    ? 'bg-slate-700 text-slate-200'
+                                    : 'bg-slate-200 text-slate-700'
+                                }`}
+                              >
+                                +{row.prazoVendasCount - 1}
+                              </span>
+                            )}
+                          </span>
+                        )
+                      })()}
+                    </td>
                     <td className={`px-2 py-1 text-center font-mono font-bold ${txtStrong} border ${cellBorder} whitespace-nowrap tabular-nums`}>
                       {fmtInt(row.qntProduto)}
                     </td>
@@ -2237,6 +2341,9 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                   </td>
                   <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
                     {fmtInt(totals.qntPedidos)}
+                  </td>
+                  <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60">
+                    -
                   </td>
                   <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
                     {fmtInt(totals.qntProduto)}
