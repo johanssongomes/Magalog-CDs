@@ -1659,7 +1659,7 @@ app.post('/api/pcp-entregas/sync', (req, res) => {
 // Proxy local de leitura do Cloudflare R2 (espelho do Edge Function api/r2-read.js)
 app.get('/api/r2-read', async (req, res) => {
   const rawKey = String(req.query?.key || '').trim().replace(/^\/+/, '')
-  const allowed = ['ns-eclusa-base/', 'ns-base/', 'pcp-api-orders/', 'pcp-controle-carga/', 'pcp-mobile-entregas/', 'pcp-estoque/', 'pcp-checkin-expedicao/', 'pcp-comandas/', 'rpp-estoque/']
+  const allowed = ['ns-eclusa-base/', 'ns-1p-tableau/', 'ns-base/', 'pcp-api-orders/', 'pcp-controle-carga/', 'pcp-mobile-entregas/', 'pcp-estoque/', 'pcp-checkin-expedicao/', 'pcp-comandas/', 'rpp-estoque/']
   if (!rawKey || rawKey.includes('..') || !allowed.some(p => rawKey.startsWith(p))) {
     return res.status(400).json({ error: 'Invalid key' })
   }

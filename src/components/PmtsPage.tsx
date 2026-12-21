@@ -65,6 +65,7 @@ import { PmtRecebimentoPage } from './PmtRecebimentoPage'
 import { NsPage, type NsSubPage } from './NsPage'
 import { PreventivoEclusaDashboard } from './PreventivoEclusaDashboard'
 import { NsEclusaBaseTab } from './NsEclusaBaseTab'
+import { Ns1pTableauPage } from './Ns1pTableauPage'
 
 type NsEclusaSubPage = 'preventivo_eclusa' | 'ns_eclusa_base'
 import { supabase } from '../lib/supabase'
@@ -154,6 +155,15 @@ const PMT_PAGES_CONFIG: PmtPageItem[] = [
     badge: 'Módulo 08',
     slug: 'ns-eclusa',
     icon: <Activity size={18} />
+  },
+  {
+    id: 9,
+    label: 'NS 1P Tableau',
+    title: 'NS 1P Tableau • Saída CD Entrega a Domicílio',
+    description: 'Integração automática com o Tableau Server (bi.luizalabs.com) — todos os CDs com filtro padrão em 994.',
+    badge: 'Módulo 09',
+    slug: 'ns-1p-tableau',
+    icon: <BarChart3 size={18} />
   }
 ]
 
@@ -308,6 +318,7 @@ export const PmtsPage: React.FC = () => {
           hasPermission('pmts', 'sub-ns-eclusa-base')
         )
       }
+      if (page.id === 9) return hasPermission('pmts', 'sub-pmt-ns-1p-tableau')
       return false
     })
   }, [hasPermission])
@@ -3521,6 +3532,9 @@ export const PmtsPage: React.FC = () => {
         ) : (
           <NsEclusaBaseTab />
         )
+      ) : activePageId === 9 ? (
+        /* PÁGINA 9: NS 1P TABLEAU (BI.LUIZALABS.COM) */
+        <Ns1pTableauPage />
       ) : (isExpedicao && expedicaoSubPage === 'pg2') ? (
         /* PÁGINA 2 DO PMT EXPEDIÇÃO: GRÁFICO DE BARRAS DE PROJEÇÕES (PMT, LIBERADO, FATURADO E CAPACIDADE) */
         <PmtProjectionsChartPage
