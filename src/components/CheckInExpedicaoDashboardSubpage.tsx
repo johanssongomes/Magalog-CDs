@@ -46,6 +46,11 @@ import {
   type GradeCronogramaRow,
   type PcpCarga,
 } from '../lib/pcpCargaService'
+import {
+  fetchPcpApiManifest,
+  fetchPcpApiChunk,
+  type PcpApiOrder,
+} from '../lib/pcpApiService'
 
 type CheckInOrigemStatus = 'AMBOS' | 'SO_CRONOGRAMA' | 'SEM_GRADE'
 
@@ -199,6 +204,23 @@ function isVendaModal(modalNorm: string): boolean {
   return true
 }
 
+const NON_VENDA_API_MODS = new Set([
+  'ABA', 'SPO', 'ABR', 'SOA', 'PRM', 'DIP', 'REG', 'DIN', 'EAL', 'PRF', 'POF',
+  'RPA', 'TEL', 'TEP', 'SFS', 'MUL', 'DIF', 'RTY', 'RYR', 'BAL', 'TRF', 'TRANSF', 'EST',
+])
+
+function isVendaApiOrder(o: PcpApiOrder): boolean {
+  const mod = String(o.modalidade || '').trim().toUpperCase()
+  if (mod && NON_VENDA_API_MODS.has(mod)) return false
+  if (Array.isArray(o.planos) && o.planos.length > 0) {
+    const joined = o.planos.join(' ').toUpperCase()
+    if (joined.includes('TRANSF') || joined.includes('ESTORNO') || joined.includes('AUDITORIA')) {
+      return false
+    }
+  }
+  return Boolean(o.data_entrega)
+}
+
 function getHeatmapClass(pct: number): string {
   if (pct >= 90) return 'bg-emerald-500/85 text-slate-950 font-bold'
   if (pct >= 70) return 'bg-lime-300/90 text-slate-900 font-bold'
@@ -276,6 +298,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
   const [cronogramaRows, setCronogramaRows] = useState<GradeCronogramaRow[]>([])
   const [cargaList, setCargaList] = useState<PcpCarga[]>([])
   const [comandasList, setComandasList] = useState<ExpedicaoComandaRecord[]>([])
+  const [apiOrdersList, setApiOrdersList] = useState<PcpApiOrder[]>([])
   const [loading, setLoading] = useState<boolean>(true)
   const [refreshing, setRefreshing] = useState<boolean>(false)
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false)
@@ -371,11 +394,26 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         .then(r => r.records || [])
         .catch(() => [] as ExpedicaoComandaRecord[])
 
-      const [baseData, cronoData, cargaData, comandasData] = await Promise.all([
+      // 5) API PCP Pedidos (últimos 2 meses em R2/IndexedDB) — fallback de prazos para cargas AGUARD. WIS
+      const apiOrdersPromise = (async () => {
+        const manifest = await fetchPcpApiManifest().catch(() => null)
+        if (!manifest || !Array.isArray(manifest.chunks) || manifest.chunks.length === 0) return []
+        const sortedChunks = [...manifest.chunks].sort((a, b) => b.month.localeCompare(a.month))
+        const recent = sortedChunks.slice(0, 2)
+        const parts = await Promise.all(
+          recent.map(ch =>
+            fetchPcpApiChunk(ch.file, `${manifest.updated_at}_${ch.month}`).catch(() => [])
+          )
+        )
+        return parts.flat()
+      })()
+
+      const [baseData, cronoData, cargaData, comandasData, apiOrdersData] = await Promise.all([
         basePromise,
         cronoPromise,
         cargaPromise,
         comandasPromise,
+        apiOrdersPromise,
       ])
 
       setDataset(baseData)
@@ -385,6 +423,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       setCronogramaRows(cronoData)
       setCargaList(cargaData)
       setComandasList(comandasData)
+      setApiOrdersList(apiOrdersData)
     } finally {
       setLoading(false)
       setRefreshing(false)
@@ -638,6 +677,21 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
     },
     [comandaByCarga]
   )
+
+  const apiOrdersByCarga = useMemo(() => {
+    const map = new Map<string, PcpApiOrder[]>()
+    for (const o of apiOrdersList) {
+      const cid = normalizeId(o.id_carga)
+      if (!cid) continue
+      let list = map.get(cid)
+      if (!list) {
+        list = []
+        map.set(cid, list)
+      }
+      list.push(o)
+    }
+    return map
+  }, [apiOrdersList])
 
   // Agregação principal por carga (replicando exatamente as fórmulas do Excel Check-in 994)
   // + Opção C: inclui cargas que estão só no Cronograma ("Aguard. WIS") e marca cargas do WIS sem Cronograma ("Sem Grade")
@@ -943,9 +997,56 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         ids.map(cid => cargaById.get(cid)?.destino?.trim()).find(Boolean) || ''
       const firstCargaTransp =
         ids.map(cid => cargaById.get(cid)?.transportador?.trim()).find(Boolean) || ''
-      const qntPedidos = Number(crono.pedidos || 0) || 0
+      let qntPedidos = Number(crono.pedidos || 0) || 0
       const qntProd = Number(crono.pecas || 0) || 0
       const qntM3 = Number(crono.cubTotal || 0) || 0
+
+      // Fallback de prazos e pedidos de Vendas via API PCP para cargas AGUARD. WIS
+      const apiPrazoMap = new Map<string, Set<string>>()
+      const apiAllPeds = new Set<string>()
+      for (const cid of ids) {
+        const orders = apiOrdersByCarga.get(cid)
+        if (!orders) continue
+        for (const o of orders) {
+          const ped = String(o.pedido || '').trim()
+          if (ped) apiAllPeds.add(ped)
+          if (!isVendaApiOrder(o)) continue
+          const dtBr = formatDateFromRaw(o.data_entrega)
+          if (!/^\d{2}\/\d{2}\/\d{4}$/.test(dtBr)) continue
+          let pSet = apiPrazoMap.get(dtBr)
+          if (!pSet) {
+            pSet = new Set<string>()
+            apiPrazoMap.set(dtBr, pSet)
+          }
+          pSet.add(ped || `${cid}_${dtBr}`)
+        }
+      }
+      if (qntPedidos === 0 && apiAllPeds.size > 0) {
+        qntPedidos = apiAllPeds.size
+      }
+      const sortedApiPrazos = Array.from(apiPrazoMap.entries())
+        .map(([dt, pSet]) => ({ dt, key: dateSortKey(dt), count: pSet.size }))
+        .sort((a, b) => a.key - b.key)
+      const prazoVendas = sortedApiPrazos.length > 0 ? sortedApiPrazos[0].dt : '-'
+      const prazoVendasCount = sortedApiPrazos.length
+      const prazoVendasSort = sortedApiPrazos.length > 0 ? sortedApiPrazos[0].key : 99999999
+      const prazoVendasTooltip = sortedApiPrazos
+        .map(p => `${p.dt} (${p.count} ped • API PCP)`)
+        .join('\n')
+      const prazoBucketSets = new Map<string, Set<string>>()
+      for (const [dt, pSet] of apiPrazoMap.entries()) {
+        const bkt = getPrazoVendasBucket(dt)
+        let bSet = prazoBucketSets.get(bkt)
+        if (!bSet) {
+          bSet = new Set<string>()
+          prazoBucketSets.set(bkt, bSet)
+        }
+        for (const p of pSet) bSet.add(p)
+      }
+      const prazoBucketPeds: Record<string, string[]> = {}
+      for (const [bkt, bSet] of prazoBucketSets.entries()) {
+        prazoBucketPeds[bkt] = Array.from(bSet)
+      }
 
       const cmdInfo = resolveComandaForIds(ids)
 
@@ -966,11 +1067,11 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         idCargaPcp: groupIdKey,
         cdPorta: '-',
         qntPedidos,
-        prazoVendas: '-',
-        prazoVendasCount: 0,
-        prazoVendasTooltip: '',
-        prazoVendasSort: 99999999,
-        prazoBucketPeds: {},
+        prazoVendas,
+        prazoVendasCount,
+        prazoVendasTooltip,
+        prazoVendasSort,
+        prazoBucketPeds,
         qntProduto: qntProd,
         qntSeparado: 0,
         qntConferido: 0,
@@ -987,7 +1088,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
     }
 
     return result
-  }, [dataset, cronogramaRows, cronoByCarga, cargaById, selectedDate, resolveComandaForIds])
+  }, [dataset, cronogramaRows, cronoByCarga, cargaById, apiOrdersByCarga, selectedDate, resolveComandaForIds])
 
   // Opções de filtros dinâmicas
   const availableDates = useMemo(() => {
