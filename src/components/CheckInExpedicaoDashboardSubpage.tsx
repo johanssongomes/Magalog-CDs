@@ -167,17 +167,36 @@ function getPrazoVendasBucket(brDate: string): string {
   return 'D+'
 }
 
-function isNonVendaModal(modalNorm: string): boolean {
+/**
+ * Identifica se o DS_MODAL_FRETE (já normalizado sem acentos e em MAIÚSCULAS) é de Vendas.
+ * Exclui todos os modais de ABA, Transferência, Reversa, Estorno, Auditoria, Telefonia e SFS.
+ */
+function isVendaModal(modalNorm: string): boolean {
   if (!modalNorm) return false
-  return (
+  // Bloqueio explícito de ABA, Transferência, Reversa e Internos
+  if (
     modalNorm.includes('ABA') ||
+    modalNorm.includes('PRE-FANTASTICA') ||
+    modalNorm.includes('PRE FANTASTICA') ||
+    modalNorm.includes('FANTASTICA') ||
+    modalNorm.includes('SHIP FROM STORE') ||
+    modalNorm.includes('TELEFONIA') ||
+    modalNorm.includes('SO AMANHA') ||
+    modalNorm.includes('PROMOCIONAL') ||
+    modalNorm.includes('RESP PORTAL') ||
+    modalNorm.includes('PORTAL AUTOMAT') ||
+    modalNorm.includes('MULTICD') ||
+    modalNorm.includes('REMANEJAMENTO') ||
     modalNorm.includes('TRANSF') ||
     modalNorm.includes('ESTORNO') ||
     modalNorm.includes('AUDITORIA') ||
     modalNorm.includes('INVENTARIO') ||
     modalNorm.includes('REVERSA') ||
     modalNorm.includes('DEVOLUCAO')
-  )
+  ) {
+    return false
+  }
+  return true
 }
 
 function getHeatmapClass(pct: number): string {
@@ -757,7 +776,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         g.pedidosSet.add(pedRaw)
       }
       // Prazo de entrega (DT_ENTREGA) somente para pedidos de Vendas
-      if (destino !== 'Reversa DQS' && !isNonVendaModal(modalNorm)) {
+      if (destino !== 'Reversa DQS' && isVendaModal(modalNorm)) {
         const dtEntRaw = formatDateFromRaw(r.DT_ENTREGA)
         if (/^\d{2}\/\d{2}\/\d{4}$/.test(dtEntRaw)) {
           let pSet = g.prazoVendasMap.get(dtEntRaw)
