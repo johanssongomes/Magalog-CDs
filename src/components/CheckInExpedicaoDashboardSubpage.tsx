@@ -2277,7 +2277,6 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                       { key: 'idCargaPcp', label: 'ID_CARGA_PCP', align: 'center' },
                       { key: 'cdPorta', label: 'CD_PORTA', align: 'center' },
                       { key: 'qntPedidos', label: 'QNT Pedidos', align: 'center' },
-                      { key: 'prazoVendas', label: 'Prazo Vendas', align: 'center' },
                       { key: 'qntProduto', label: 'QNT Produto', align: 'center' },
                       { key: 'qntSeparado', label: 'QNT Separado', align: 'center' },
                       { key: 'qntConferido', label: 'QNT Conferido', align: 'center' },
@@ -2443,47 +2442,6 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                     <td className={`px-2 py-1 text-center font-mono font-bold ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
                       {row.qntPedidos > 0 ? fmtInt(row.qntPedidos) : ''}
                     </td>
-                    <td
-                      className={`px-2 py-1 text-center font-mono text-[10.5px] border ${cellBorder} whitespace-nowrap`}
-                      title={row.prazoVendasTooltip || undefined}
-                    >
-                      {row.prazoVendas === '-' ? (
-                        <span className={txtMuted}>-</span>
-                      ) : (() => {
-                        const todayKey = getTodaySortKey()
-                        const isOverdue = row.prazoVendasSort < todayKey
-                        const isToday = row.prazoVendasSort === todayKey
-                        const shortDt = row.prazoVendas.slice(0, 5)
-                        return (
-                          <span className="inline-flex items-center gap-1">
-                            <span
-                              className={`px-1.5 py-0.5 rounded font-bold leading-none ${
-                                isOverdue
-                                  ? 'bg-rose-600 text-white'
-                                  : isToday
-                                    ? 'bg-amber-400 text-slate-950'
-                                    : isDark
-                                      ? 'text-sky-200'
-                                      : 'text-slate-800'
-                              }`}
-                            >
-                              {shortDt}
-                            </span>
-                            {row.prazoVendasCount > 1 && (
-                              <span
-                                className={`text-[9px] font-black px-1 py-0.5 rounded leading-none ${
-                                  isDark
-                                    ? 'bg-slate-700 text-slate-200'
-                                    : 'bg-slate-200 text-slate-700'
-                                }`}
-                              >
-                                +{row.prazoVendasCount - 1}
-                              </span>
-                            )}
-                          </span>
-                        )
-                      })()}
-                    </td>
                     <td className={`px-2 py-1 text-center font-mono font-bold ${txtStrong} border ${cellBorder} whitespace-nowrap tabular-nums`}>
                       {fmtInt(row.qntProduto)}
                     </td>
@@ -2543,9 +2501,6 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                   </td>
                   <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
                     {fmtInt(totals.qntPedidos)}
-                  </td>
-                  <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60">
-                    -
                   </td>
                   <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
                     {fmtInt(totals.qntProduto)}
