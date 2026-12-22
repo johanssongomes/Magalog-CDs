@@ -367,3 +367,106 @@ export async function triggerComandasSync(days = 15): Promise<void> {
       { onConflict: 'cell_key' }
     )
 }
+
+// ========================================================================
+// REGRAS DE SINALIZAÇÃO DE LIBERAÇÃO DE SAÍDA POR TURNO (Check-in 994)
+// ========================================================================
+export type ShiftRuleKey = '1º' | '2º' | '3º'
+
+export interface ShiftReleaseRule {
+  enabled: boolean
+  limitTime: string // HH:MM (ex.: "10:00")
+}
+
+export interface LiberacaoSaidaRulesConfig {
+  shifts: Record<ShiftRuleKey, ShiftReleaseRule>
+  flagMissingAfterLimit: boolean
+  updatedAt?: string
+}
+
+const LIBERACAO_RULES_KEY = 'pcp_checkin_liberacao_rules'
+
+export const DEFAULT_LIBERACAO_SAIDA_RULES: LiberacaoSaidaRulesConfig = {
+  shifts: {
+    '1º': { enabled: false, limitTime: '22:00' },
+    '2º': { enabled: false, limitTime: '23:59' },
+    '3º': { enabled: true, limitTime: '10:00' },
+  },
+  flagMissingAfterLimit: false,
+}
+
+function normalizeLiberacaoRules(raw: any): LiberacaoSaidaRulesConfig {
+  const normShift = (key: ShiftRuleKey): ShiftReleaseRule => {
+    const def = DEFAULT_LIBERACAO_SAIDA_RULES.shifts[key]
+    const src = raw?.shifts?.[key]
+    const timeStr = typeof src?.limitTime === 'string' && /^\d{2}:\d{2}$/.test(src.limitTime)
+      ? src.limitTime
+      : def.limitTime
+    return {
+      enabled: typeof src?.enabled === 'boolean' ? src.enabled : def.enabled,
+      limitTime: timeStr,
+    }
+  }
+  return {
+    shifts: {
+      '1º': normShift('1º'),
+      '2º': normShift('2º'),
+      '3º': normShift('3º'),
+    },
+    flagMissingAfterLimit:
+      typeof raw?.flagMissingAfterLimit === 'boolean'
+        ? raw.flagMissingAfterLimit
+        : DEFAULT_LIBERACAO_SAIDA_RULES.flagMissingAfterLimit,
+    updatedAt: typeof raw?.updatedAt === 'string' ? raw.updatedAt : undefined,
+  }
+}
+
+export async function getLiberacaoSaidaRules(): Promise<LiberacaoSaidaRulesConfig> {
+  try {
+    const { data, error } = await supabase
+      .from('performance_metrics')
+      .select('value')
+      .eq('cell_key', LIBERACAO_RULES_KEY)
+      .maybeSingle()
+
+    if (!error && data?.value) {
+      const parsed = typeof data.value === 'string' ? JSON.parse(data.value) : data.value
+      const normalized = normalizeLiberacaoRules(parsed)
+      try {
+        localStorage.setItem(LIBERACAO_RULES_KEY, JSON.stringify(normalized))
+      } catch {}
+      return normalized
+    }
+  } catch {}
+
+  try {
+    const local = localStorage.getItem(LIBERACAO_RULES_KEY)
+    if (local) return normalizeLiberacaoRules(JSON.parse(local))
+  } catch {}
+
+  return DEFAULT_LIBERACAO_SAIDA_RULES
+}
+
+export async function saveLiberacaoSaidaRules(
+  cfg: LiberacaoSaidaRulesConfig
+): Promise<LiberacaoSaidaRulesConfig> {
+  const nowIso = new Date().toISOString()
+  const normalized: LiberacaoSaidaRulesConfig = {
+    ...normalizeLiberacaoRules(cfg),
+    updatedAt: nowIso,
+  }
+  try {
+    localStorage.setItem(LIBERACAO_RULES_KEY, JSON.stringify(normalized))
+  } catch {}
+  await supabase
+    .from('performance_metrics')
+    .upsert(
+      {
+        cell_key: LIBERACAO_RULES_KEY,
+        value: JSON.stringify(normalized),
+        updated_at: nowIso,
+      },
+      { onConflict: 'cell_key' }
+    )
+  return normalized
+}

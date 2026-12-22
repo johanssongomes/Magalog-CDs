@@ -23,6 +23,7 @@ import {
   Sun,
   Eye,
   EyeOff,
+  AlertTriangle,
 } from 'lucide-react'
 import {
   fetchCheckInExpedicaoDataset,
@@ -33,10 +34,15 @@ import {
   getCheckInAutoSyncConfig,
   saveCheckInAutoSyncConfig,
   DEFAULT_CHECKIN_AUTOSYNC_CONFIG,
+  getLiberacaoSaidaRules,
+  saveLiberacaoSaidaRules,
+  DEFAULT_LIBERACAO_SAIDA_RULES,
   type CheckInExpedicaoDataset,
   type CheckInExpedicaoSyncStatus,
   type CheckInAutoSyncConfig,
   type ExpedicaoComandaRecord,
+  type LiberacaoSaidaRulesConfig,
+  type ShiftRuleKey,
 } from '../lib/checkInExpedicaoService'
 import {
   fetchGradeCronograma,
@@ -284,11 +290,85 @@ function formatUpdatedAtBR(iso?: string): string {
   }
 }
 
+function normalizeShiftRuleKey(raw: string): ShiftRuleKey | null {
+  const s = (raw || '').trim()
+  if (s.startsWith('1')) return '1º'
+  if (s.startsWith('2')) return '2º'
+  if (s.startsWith('3')) return '3º'
+  return null
+}
+
+function parseBrDateKey(raw: string): string | null {
+  const m = (raw || '').trim().match(/^(\d{2})\/(\d{2})\/(\d{2,4})/)
+  if (!m) return null
+  const dd = m[1]
+  const mm = m[2]
+  const yyyy = m[3].length === 2 ? `20${m[3]}` : m[3]
+  return `${yyyy}-${mm}-${dd}`
+}
+
+function parseTimeToSeconds(raw: string): number | null {
+  const m = (raw || '').match(/(\d{2}):(\d{2})(?::(\d{2}))?/)
+  if (!m) return null
+  return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3] || 0)
+}
+
+function evaluateLiberacaoSaidaAlert(
+  row: Pick<CheckInGroupRow, 'turno' | 'dataCheckin' | 'liberacaoSaida'>,
+  rules: LiberacaoSaidaRulesConfig
+): { flagged: boolean; reason: string } {
+  const shiftKey = normalizeShiftRuleKey(row.turno)
+  if (!shiftKey) return { flagged: false, reason: '' }
+  const rule = rules.shifts[shiftKey]
+  if (!rule || !rule.enabled || !/^\d{2}:\d{2}$/.test(rule.limitTime)) {
+    return { flagged: false, reason: '' }
+  }
+  const limitSec = parseTimeToSeconds(rule.limitTime)
+  if (limitSec === null) return { flagged: false, reason: '' }
+
+  const checkinDateKey = parseBrDateKey(row.dataCheckin)
+  const libRaw = (row.liberacaoSaida || '').trim()
+
+  if (!libRaw || libRaw === '-') {
+    if (!rules.flagMissingAfterLimit || !checkinDateKey) {
+      return { flagged: false, reason: '' }
+    }
+    const now = new Date()
+    const nowDateKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    const nowSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds()
+    if (nowDateKey > checkinDateKey || (nowDateKey === checkinDateKey && nowSec > limitSec)) {
+      return {
+        flagged: true,
+        reason: `Sem liberação após ${rule.limitTime} (${shiftKey} turno)`,
+      }
+    }
+    return { flagged: false, reason: '' }
+  }
+
+  const libDateKey = parseBrDateKey(libRaw)
+  const libSec = parseTimeToSeconds(libRaw)
+
+  if (checkinDateKey && libDateKey && libDateKey > checkinDateKey) {
+    return {
+      flagged: true,
+      reason: `Saída em dia posterior ao limite ${rule.limitTime} (${shiftKey} turno)`,
+    }
+  }
+  if (libSec !== null && libSec > limitSec) {
+    return {
+      flagged: true,
+      reason: `Saída após ${rule.limitTime} (${shiftKey} turno)`,
+    }
+  }
+  return { flagged: false, reason: '' }
+}
+
 interface CheckInExpedicaoDashboardSubpageProps {
   darkMode?: boolean
   onToggleDarkMode?: () => void
   gradeSlotEl?: HTMLDivElement | null
   wisSlotEl?: HTMLDivElement | null
+  ruleSlotEl?: HTMLDivElement | null
 }
 
 export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboardSubpageProps> = ({
@@ -296,6 +376,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
   onToggleDarkMode,
   gradeSlotEl,
   wisSlotEl,
+  ruleSlotEl,
 }) => {
   const isDark = Boolean(darkMode)
   const defaultRange = useMemo(() => getDefaultDateRange(), [])
@@ -307,6 +388,10 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
   const [cargaList, setCargaList] = useState<PcpCarga[]>([])
   const [comandasList, setComandasList] = useState<ExpedicaoComandaRecord[]>([])
   const [apiOrdersList, setApiOrdersList] = useState<PcpApiOrder[]>([])
+  const [releaseRules, setReleaseRules] = useState<LiberacaoSaidaRulesConfig>(DEFAULT_LIBERACAO_SAIDA_RULES)
+  const [showReleaseRulesModal, setShowReleaseRulesModal] = useState<boolean>(false)
+  const [draftReleaseRules, setDraftReleaseRules] = useState<LiberacaoSaidaRulesConfig>(DEFAULT_LIBERACAO_SAIDA_RULES)
+  const [savingReleaseRules, setSavingReleaseRules] = useState<boolean>(false)
   const [loading, setLoading] = useState<boolean>(true)
   const [refreshing, setRefreshing] = useState<boolean>(false)
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false)
@@ -447,6 +532,10 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         setDateStart(cfg.dateStart)
         setDateEnd(cfg.dateEnd)
       }
+    })
+    getLiberacaoSaidaRules().then(rules => {
+      setReleaseRules(rules)
+      setDraftReleaseRules(rules)
     })
     return () => {
       if (pollTimerRef.current) window.clearInterval(pollTimerRef.current)
@@ -1337,6 +1426,10 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       'Veículo no Pátio': r.embarque,
       'Data Comanda': r.dataComanda,
       'Liberação de Saída': r.liberacaoSaida,
+      'Alerta Saída': (() => {
+        const al = evaluateLiberacaoSaidaAlert(r, releaseRules)
+        return al.flagged ? al.reason : ''
+      })(),
       'Status da Comanda': r.statusComanda,
       Destino: r.destino,
       Transportador: r.transportador,
@@ -1614,6 +1707,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
           {isDark ? <Sun size={12} /> : <Moon size={12} />}
         </button>
       )}
+      {isFullscreen && releaseRulesButtonNode}
       <button
         type="button"
         onClick={() => setIsFullscreen(v => !v)}
@@ -1744,10 +1838,77 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
     </div>
   )
 
+  const flaggedReleaseCount = useMemo(() => {
+    let count = 0
+    for (const r of filteredRows) {
+      if (evaluateLiberacaoSaidaAlert(r, releaseRules).flagged) count++
+    }
+    return count
+  }, [filteredRows, releaseRules])
+
+  const activeReleaseRuleSummary = useMemo(() => {
+    const parts: string[] = []
+    ;(['1º', '2º', '3º'] as ShiftRuleKey[]).forEach(k => {
+      const rule = releaseRules.shifts[k]
+      if (rule?.enabled) parts.push(`${k}>${rule.limitTime}`)
+    })
+    return parts.join(' • ')
+  }, [releaseRules])
+
+  const handleSaveReleaseRules = async () => {
+    setSavingReleaseRules(true)
+    try {
+      const saved = await saveLiberacaoSaidaRules(draftReleaseRules)
+      setReleaseRules(saved)
+      setDraftReleaseRules(saved)
+      setShowReleaseRulesModal(false)
+    } finally {
+      setSavingReleaseRules(false)
+    }
+  }
+
+  const releaseRulesButtonNode = (
+    <button
+      type="button"
+      onClick={() => {
+        setDraftReleaseRules(releaseRules)
+        setShowReleaseRulesModal(true)
+      }}
+      className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1.5 border transition-all cursor-pointer ${
+        flaggedReleaseCount > 0
+          ? isDark
+            ? 'bg-rose-950/70 border-rose-500/60 text-rose-200 hover:bg-rose-900/70'
+            : 'bg-rose-50 border-rose-300 text-rose-700 hover:bg-rose-100'
+          : isDark
+            ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+      }`}
+      title="Configurar regra de sinalização de Liberação de Saída por turno"
+    >
+      <Clock size={13} className={flaggedReleaseCount > 0 ? 'text-rose-500' : isDark ? 'text-sky-400' : 'text-blue-600'} />
+      <span>Regra Saída</span>
+      {activeReleaseRuleSummary && (
+        <span
+          className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold ${
+            isDark ? 'bg-slate-900/80 text-slate-300' : 'bg-slate-100 text-slate-600'
+          }`}
+        >
+          {activeReleaseRuleSummary}
+        </span>
+      )}
+      {flaggedReleaseCount > 0 && (
+        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-black bg-rose-600 text-white">
+          {flaggedReleaseCount}
+        </span>
+      )}
+    </button>
+  )
+
   return (
     <div className={wrapperClass}>
       {!isFullscreen && gradeSlotEl && createPortal(gradeControlsNode, gradeSlotEl)}
       {!isFullscreen && wisSlotEl && createPortal(wisControlsNode, wisSlotEl)}
+      {!isFullscreen && ruleSlotEl && createPortal(releaseRulesButtonNode, ruleSlotEl)}
       {/* BANNER SUPERIOR CHECK-IN 994 (ESPELHO DO EXCEL MAGALOG) */}
       <div
         className={`rounded-2xl border shadow-2xs overflow-visible transition-colors ${
@@ -2503,8 +2664,32 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                     <td className={`px-2 py-1 text-center font-mono text-[10px] ${txtMuted} border ${cellBorder} whitespace-nowrap`}>
                       {row.dataComanda}
                     </td>
-                    <td className={`px-2 py-1 text-center font-mono text-[10px] ${txtMuted} border ${cellBorder} whitespace-nowrap`}>
-                      {row.liberacaoSaida}
+                    <td
+                      className={`px-2 py-1 text-center font-mono text-[10px] border ${cellBorder} whitespace-nowrap ${(() => {
+                        const al = evaluateLiberacaoSaidaAlert(row, releaseRules)
+                        if (!al.flagged) return txtMuted
+                        return isDark
+                          ? 'bg-rose-950/80 text-rose-300 font-bold'
+                          : 'bg-rose-50 text-rose-700 font-bold'
+                      })()}`}
+                      title={evaluateLiberacaoSaidaAlert(row, releaseRules).reason || undefined}
+                    >
+                      {(() => {
+                        const al = evaluateLiberacaoSaidaAlert(row, releaseRules)
+                        if (!al.flagged) return row.liberacaoSaida
+                        return (
+                          <span
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border ${
+                              isDark
+                                ? 'bg-rose-500/20 border-rose-500/50 text-rose-200'
+                                : 'bg-rose-100 border-rose-300 text-rose-800'
+                            }`}
+                          >
+                            <AlertTriangle size={11} className="shrink-0 text-rose-500" />
+                            {row.liberacaoSaida}
+                          </span>
+                        )
+                      })()}
                     </td>
                     <td className={`px-2 py-1 text-center border ${cellBorder} whitespace-nowrap`}>
                       {row.statusComanda === '-' ? (
@@ -2667,6 +2852,180 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
           </div>
         )}
       </div>
+
+      {/* MODAL DE CONFIGURAÇÃO DA REGRA DE LIBERAÇÃO DE SAÍDA POR TURNO */}
+      {showReleaseRulesModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 backdrop-blur-[2px] p-4"
+            onClick={() => setShowReleaseRulesModal(false)}
+          >
+            <div
+              className={`w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden ${
+                isDark
+                  ? 'bg-[#0f172a] border-slate-700 text-slate-100'
+                  : 'bg-white border-slate-200 text-slate-900'
+              }`}
+              onClick={e => e.stopPropagation()}
+            >
+              <div
+                className={`px-4 py-3 border-b flex items-center justify-between ${
+                  isDark ? 'border-slate-700 bg-slate-900/60' : 'border-slate-200 bg-slate-50'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-500">
+                    <Clock size={16} />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-black leading-tight">Regra de Liberação de Saída</h3>
+                    <p className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                      Sinaliza em vermelho quando a saída ultrapassar o horário limite do turno.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowReleaseRulesModal(false)}
+                  className={`p-1.5 rounded-lg cursor-pointer ${
+                    isDark ? 'hover:bg-slate-800 text-slate-400' : 'hover:bg-slate-200 text-slate-500'
+                  }`}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="p-4 space-y-3">
+                {(['1º', '2º', '3º'] as ShiftRuleKey[]).map(shiftKey => {
+                  const rule = draftReleaseRules.shifts[shiftKey]
+                  return (
+                    <div
+                      key={shiftKey}
+                      className={`flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border ${
+                        rule.enabled
+                          ? isDark
+                            ? 'bg-rose-950/25 border-rose-500/40'
+                            : 'bg-rose-50/70 border-rose-200'
+                          : isDark
+                            ? 'bg-slate-900/40 border-slate-700'
+                            : 'bg-slate-50 border-slate-200'
+                      }`}
+                    >
+                      <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={rule.enabled}
+                          onChange={e =>
+                            setDraftReleaseRules(prev => ({
+                              ...prev,
+                              shifts: {
+                                ...prev.shifts,
+                                [shiftKey]: { ...prev.shifts[shiftKey], enabled: e.target.checked },
+                              },
+                            }))
+                          }
+                          className="w-4 h-4 accent-rose-600 cursor-pointer"
+                        />
+                        <span className="text-xs font-black">{shiftKey} Turno</span>
+                      </label>
+
+                      <div className="flex items-center gap-2">
+                        <span className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                          Saída &gt;
+                        </span>
+                        <input
+                          type="time"
+                          value={rule.limitTime}
+                          disabled={!rule.enabled}
+                          onChange={e =>
+                            setDraftReleaseRules(prev => ({
+                              ...prev,
+                              shifts: {
+                                ...prev.shifts,
+                                [shiftKey]: { ...prev.shifts[shiftKey], limitTime: e.target.value || '10:00' },
+                              },
+                            }))
+                          }
+                          className={`px-2 py-1 rounded-lg border text-xs font-mono font-bold outline-none disabled:opacity-40 ${
+                            isDark
+                              ? 'bg-[#0b1220] border-slate-600 text-slate-100'
+                              : 'bg-white border-slate-300 text-slate-900'
+                          }`}
+                        />
+                      </div>
+                    </div>
+                  )
+                })}
+
+                <label
+                  className={`flex items-start gap-2.5 px-3 py-2.5 rounded-xl border cursor-pointer select-none ${
+                    isDark ? 'bg-slate-900/40 border-slate-700' : 'bg-slate-50 border-slate-200'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={draftReleaseRules.flagMissingAfterLimit}
+                    onChange={e =>
+                      setDraftReleaseRules(prev => ({
+                        ...prev,
+                        flagMissingAfterLimit: e.target.checked,
+                      }))
+                    }
+                    className="w-4 h-4 mt-0.5 accent-rose-600 cursor-pointer"
+                  />
+                  <div>
+                    <div className="text-xs font-bold">Sinalizar também sem liberação (-)</div>
+                    <div className={`text-[10px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                      Se marcado, cargas ainda sem liberação após o horário limite também ficam vermelhas.
+                    </div>
+                  </div>
+                </label>
+              </div>
+
+              <div
+                className={`px-4 py-3 border-t flex items-center justify-between gap-2 ${
+                  isDark ? 'border-slate-700 bg-slate-900/60' : 'border-slate-200 bg-slate-50'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setDraftReleaseRules(DEFAULT_LIBERACAO_SAIDA_RULES)}
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                    isDark
+                      ? 'border-slate-600 text-slate-300 hover:bg-slate-800'
+                      : 'border-slate-300 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  Restaurar padrão
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowReleaseRulesModal(false)}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                      isDark
+                        ? 'border-slate-600 text-slate-300 hover:bg-slate-800'
+                        : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveReleaseRules}
+                    disabled={savingReleaseRules}
+                    className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {savingReleaseRules ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
+                    Salvar regra
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   )
 }

@@ -92,6 +92,7 @@ export const CheckInExpedicaoTab: React.FC = () => {
   })
   const [gradeSlotEl, setGradeSlotEl] = useState<HTMLDivElement | null>(null)
   const [wisSlotEl, setWisSlotEl] = useState<HTMLDivElement | null>(null)
+  const [ruleSlotEl, setRuleSlotEl] = useState<HTMLDivElement | null>(null)
 
   useEffect(() => {
     try {
@@ -194,6 +195,9 @@ export const CheckInExpedicaoTab: React.FC = () => {
               {darkMode ? 'Tema Claro' : 'Tema Escuro'}
             </button>
           )}
+          {current.id === '1' && (
+            <div ref={setRuleSlotEl} className="flex items-center gap-2 flex-wrap" />
+          )}
           {current.id !== '1' && (
             <span
               className={`text-[11px] font-medium hidden sm:inline ${
@@ -213,6 +217,7 @@ export const CheckInExpedicaoTab: React.FC = () => {
           onToggleDarkMode={() => setDarkMode(v => !v)}
           gradeSlotEl={gradeSlotEl}
           wisSlotEl={wisSlotEl}
+          ruleSlotEl={ruleSlotEl}
         />
       ) : current.id === '2' ? (
         <CheckInExpedicaoSeparacaoSubpage
