@@ -1301,11 +1301,17 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
     const bktPedSets = new Map<string, Set<string>>()
     for (const b of PRAZO_VENDAS_BUCKETS) bktPedSets.set(b, new Set<string>())
 
+    const terms = parseMultiSearchTerms(searchTerm)
+
     for (const r of groupedRows) {
       if (selectedDate !== 'ALL' && r.dataCheckin !== selectedDate) continue
       if (selectedTurno !== 'ALL' && r.turno !== selectedTurno) continue
       if (selectedEmbarques.length > 0 && !selectedEmbarques.includes(r.embarque)) continue
       if (selectedTransportador !== 'ALL' && r.transportador !== selectedTransportador) continue
+      if (terms.length > 0) {
+        const hay = `${r.destino} ${r.transportador} ${r.idCargaPcp} ${r.cdPorta} ${r.dataCheckin} ${r.turno} ${r.embarque} ${r.dataComanda} ${r.liberacaoSaida} ${r.statusComanda}`.toLowerCase()
+        if (!terms.some(t => hay.includes(t))) continue
+      }
       all++
       if (r.origemStatus === 'AMBOS') ambos++
       else if (r.origemStatus === 'SO_CRONOGRAMA') soCrono++
@@ -1349,7 +1355,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       comandaStatusList: list,
       prazoBucketCounts: countsByBucket,
     }
-  }, [groupedRows, selectedDate, selectedTurno, selectedEmbarques, selectedTransportador, selectedOrigens, selectedComandaStatuses])
+  }, [groupedRows, selectedDate, selectedTurno, selectedEmbarques, selectedTransportador, selectedOrigens, selectedComandaStatuses, searchTerm])
 
   // Linhas filtradas e ordenadas
   const filteredRows = useMemo(() => {
