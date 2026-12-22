@@ -8,6 +8,11 @@ export const R2_PUBLIC_URL = (
   import.meta.env.VITE_R2_PUBLIC_URL || 'https://pub-53871ee50c0e40e1b7ddb8d3777b792b.r2.dev'
 ).replace(/\/+$/, '')
 
+// Proxy externo opcional (ex.: Cloudflare Worker gratuito) para ZERO tráfego de dados na Vercel
+export const R2_PROXY_BASE_URL = (
+  import.meta.env.VITE_R2_PROXY_URL || ''
+).replace(/\/+$/, '')
+
 interface CachedEntry<T = any> {
   key: string
   version: string
@@ -70,8 +75,13 @@ export async function setCachedBlob<T = any>(key: string, version: string, data:
 }
 
 export function buildR2Url(bucket: string, file: string): string {
-  // Usa proxy Edge na própria Vercel (/api/r2-read) para nunca ser bloqueado por firewall corporativo (*.r2.dev)
-  return `/api/r2-read?key=${encodeURIComponent(`${bucket}/${file}`)}`
+  const key = encodeURIComponent(`${bucket}/${file}`)
+  // Prioriza Cloudflare Worker externo (0 GB na Vercel) se VITE_R2_PROXY_URL estiver configurado
+  if (R2_PROXY_BASE_URL) {
+    return `${R2_PROXY_BASE_URL}?key=${key}`
+  }
+  // Fallback: proxy Edge na própria Vercel (/api/r2-read) com cache agressivo s-maxage
+  return `/api/r2-read?key=${key}`
 }
 
 export function buildDirectR2Url(bucket: string, file: string): string {
@@ -92,7 +102,8 @@ export async function fetchStorageManifestJson<T = any>(
 ): Promise<T | null> {
   const ts = Date.now()
   try {
-    const proxyRes = await fetch(appendCacheBuster(buildR2Url(bucket, 'manifest.json'), ts), { cache: 'no-store' })
+    // Sem ?t= no proxy para permitir compartilhamento de cache na Edge (s-maxage=30) entre todos os usuários
+    const proxyRes = await fetch(buildR2Url(bucket, 'manifest.json'))
     if (proxyRes.ok) {
       return (await proxyRes.json()) as T
     }

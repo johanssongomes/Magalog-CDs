@@ -459,7 +459,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
     return () => document.removeEventListener('mousedown', onOutside)
   }, [])
 
-  // Quando Auto-Sync está ligado, verifica novos snapshots do R2 a cada 15s (custo zero)
+  // Quando Auto-Sync está ligado, verifica novos snapshots do R2 a cada 60s (poupa tráfego na Vercel/R2)
   useEffect(() => {
     if (!autoCfg.enabled) return
     const timer = window.setInterval(async () => {
@@ -484,7 +484,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
             .catch(() => {})
         }
       } catch {}
-    }, 15000)
+    }, 60000)
     return () => window.clearInterval(timer)
   }, [autoCfg.enabled, syncingWis])
 

@@ -48,6 +48,7 @@ export default async function handler(req) {
   }
 
   const isManifest = rawKey.endsWith('manifest.json')
+  const hasVersion = Boolean(url.searchParams.get('v'))
   const targetUrl = `${R2_PUBLIC_URL}/${rawKey}`
 
   try {
@@ -69,10 +70,17 @@ export default async function handler(req) {
     const headers = new Headers()
     headers.set('Content-Type', upstream.headers.get('content-type') || 'application/json; charset=utf-8')
     headers.set('Access-Control-Allow-Origin', '*')
-    headers.set(
-      'Cache-Control',
-      isManifest ? 'no-store, max-age=0' : 'public, max-age=300, stale-while-revalidate=600'
-    )
+    // Cache agressivo na Edge da Vercel para cortar drasticamente Fast Origin Transfer (10 GB grátis)
+    if (isManifest) {
+      headers.set('Cache-Control', 'public, max-age=0, s-maxage=30, stale-while-revalidate=60')
+      headers.set('CDN-Cache-Control', 'public, s-maxage=30, stale-while-revalidate=60')
+    } else if (hasVersion) {
+      headers.set('Cache-Control', 'public, max-age=86400, s-maxage=86400, immutable')
+      headers.set('CDN-Cache-Control', 'public, s-maxage=86400, immutable')
+    } else {
+      headers.set('Cache-Control', 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400')
+      headers.set('CDN-Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400')
+    }
 
     return new Response(upstream.body, {
       status: 200,
