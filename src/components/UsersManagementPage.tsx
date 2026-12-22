@@ -10,7 +10,8 @@ import {
   getDefaultPagesForCargo,
   getDefaultSubpagesForCargo,
   AVAILABLE_SUBPAGES,
-  mapCargoToValidRole
+  mapCargoToValidRole,
+  triggerForceClientRefresh
 } from '../lib/authContext'
 import { OnlineUsersModal } from './OnlineUsersModal'
 import { SelosBadges } from './SelosBadges'
@@ -22,6 +23,8 @@ import {
   ShieldCheck,
   UserPlus,
   Search,
+  RefreshCw,
+  LogOut,
   Check,
   X,
   Edit2,
@@ -1557,6 +1560,46 @@ export const UsersManagementPage: React.FC = () => {
               {Math.max(onlineUsers.length, 1)}
             </span>
           </button>
+
+          {currentUser?.role === 'admin' && (
+            <>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!window.confirm('Forçar atualização (F5) de todos os usuários conectados em até 1 minuto para carregar a versão nova?')) return
+                  const res = await triggerForceClientRefresh('reload', currentUser?.email || currentUser?.name)
+                  setMessage(
+                    res.success
+                      ? { type: 'success', text: 'Comando enviado! Todos os navegadores abertos serão atualizados em até 1 minuto.' }
+                      : { type: 'error', text: res.error || 'Falha ao enviar comando de atualização.' }
+                  )
+                }}
+                title="Força recarregamento (F5) de todos os navegadores abertos para pegar o bundle novo (Cloudflare Worker)"
+                className="flex items-center gap-1.5 px-3 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer shrink-0"
+              >
+                <RefreshCw size={14} className="text-amber-600" />
+                <span>Forçar F5</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!window.confirm('ATENÇÃO: Isso vai DERRUBAR a sessão (logout) e recarregar a página de TODOS os usuários conectados em até 1 minuto (exceto você). Deseja continuar?')) return
+                  const res = await triggerForceClientRefresh('logout', currentUser?.email || currentUser?.name)
+                  setMessage(
+                    res.success
+                      ? { type: 'success', text: 'Sessões encerradas! Todos os demais usuários serão deslogados e recarregados em até 1 minuto.' }
+                      : { type: 'error', text: res.error || 'Falha ao derrubar sessões.' }
+                  )
+                }}
+                title="Desloga todos os outros usuários e força recarregamento do bundle novo"
+                className="flex items-center gap-1.5 px-3 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer shrink-0"
+              >
+                <LogOut size={14} className="text-rose-600" />
+                <span>Derrubar Sessões</span>
+              </button>
+            </>
+          )}
 
           <button
             onClick={handleOpenCreateModal}

@@ -243,6 +243,39 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType>({} as AuthContextType)
 
+export async function triggerForceClientRefresh(
+  mode: 'reload' | 'logout',
+  requestedBy?: string
+): Promise<{ success: boolean; error?: string }> {
+  const version = Date.now()
+  const now = new Date().toISOString()
+  try {
+    // Atualiza a versão local do próprio admin para não se derrubar ao clicar em 'reload'/'logout'
+    try {
+      localStorage.setItem('magalog_seen_force_version', String(version))
+    } catch {}
+    const { error } = await supabase
+      .from('performance_metrics')
+      .upsert(
+        {
+          cell_key: 'app_force_reload_version',
+          value: JSON.stringify({
+            version,
+            mode,
+            by: requestedBy || 'admin',
+            updated_at: now,
+          }),
+          updated_at: now,
+        },
+        { onConflict: 'cell_key' }
+      )
+    if (error) return { success: false, error: error.message }
+    return { success: true }
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Erro ao enviar comando global.' }
+  }
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AppUserProfile | null>(null)
   const [loading, setLoading] = useState(true)
@@ -1065,6 +1098,47 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(null)
     setLoading(false)
   }
+
+  // Listener global de 'Forçar Atualização (F5)' / 'Derrubar Sessões (Logout)' acionado pelo Admin
+  useEffect(() => {
+    let active = true
+    const checkForceVersion = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('performance_metrics')
+          .select('value')
+          .eq('cell_key', 'app_force_reload_version')
+          .maybeSingle()
+        if (!active || error || !data?.value) return
+        const parsed = typeof data.value === 'string' ? JSON.parse(data.value) : data.value
+        const remoteVer = Number(parsed?.version || 0)
+        if (!remoteVer) return
+        const localRaw = localStorage.getItem('magalog_seen_force_version')
+        if (!localRaw) {
+          localStorage.setItem('magalog_seen_force_version', String(remoteVer))
+          return
+        }
+        const localVer = Number(localRaw || 0)
+        if (remoteVer > localVer) {
+          localStorage.setItem('magalog_seen_force_version', String(remoteVer))
+          if (parsed?.mode === 'logout') {
+            localStorage.removeItem('magalog_admin_session')
+            try {
+              await supabase.auth.signOut()
+            } catch {}
+          }
+          window.location.reload()
+        }
+      } catch {}
+    }
+
+    checkForceVersion()
+    const timer = window.setInterval(checkForceVersion, 60000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [])
 
   const hasPermission = (pageId: string, subpageId?: string): boolean => {
     if (!user) return false
