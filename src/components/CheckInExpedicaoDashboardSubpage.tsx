@@ -166,16 +166,34 @@ function getTodaySortKey(): number {
 
 const PRAZO_VENDAS_BUCKETS = ['Vencido', 'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D+'] as const
 
-function getPrazoVendasBucket(brDate: string): string {
+function parseRefDate(raw?: string): Date {
+  const s = String(raw || '').trim()
+  if (s && s !== '-') {
+    const br = s.match(/^(\d{2})\/(\d{2})\/(\d{2,4})/)
+    if (br) {
+      const yyyy = br[3].length === 2 ? 2000 + Number(br[3]) : Number(br[3])
+      const dt = new Date(yyyy, Number(br[2]) - 1, Number(br[1]))
+      if (!Number.isNaN(dt.getTime())) return dt
+    }
+    const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/)
+    if (iso) {
+      const dt = new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]))
+      if (!Number.isNaN(dt.getTime())) return dt
+    }
+  }
+  const now = new Date()
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate())
+}
+
+function getPrazoVendasBucket(brDate: string, refDateRaw?: string): string {
   const m = brDate.match(/^(\d{2})\/(\d{2})\/(\d{4})$/)
   if (!m) return 'D+'
   const target = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]))
-  const now = new Date()
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  if (target.getTime() < today.getTime()) return 'Vencido'
-  if (target.getTime() === today.getTime()) return 'D0'
+  const refDay = parseRefDate(refDateRaw)
+  if (target.getTime() < refDay.getTime()) return 'Vencido'
+  if (target.getTime() === refDay.getTime()) return 'D0'
   let count = 0
-  const cur = new Date(today.getTime())
+  const cur = new Date(refDay.getTime())
   while (cur.getTime() < target.getTime()) {
     cur.setDate(cur.getDate() + 1)
     const dow = cur.getDay()
@@ -982,7 +1000,8 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
           }
           pSet.add(pedRaw || `__row_${g.qntProduto}_${g.qntSeparado}`)
 
-          const bkt = getPrazoVendasBucket(dtEntRaw)
+          const groupCmdInfo = resolveComandaForIds(extractCargaIds(displayIdCarga))
+          const bkt = getPrazoVendasBucket(dtEntRaw, groupCmdInfo.liberacaoSaida)
           let bAgg = g.prazoBucketAggMap.get(bkt)
           if (!bAgg) {
             bAgg = {
@@ -1052,7 +1071,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
 
       const prazoBucketSets = new Map<string, Set<string>>()
       for (const [dt, pSet] of g.prazoVendasMap.entries()) {
-        const bkt = getPrazoVendasBucket(dt)
+        const bkt = getPrazoVendasBucket(dt, cmdInfo.liberacaoSaida)
         let bSet = prazoBucketSets.get(bkt)
         if (!bSet) {
           bSet = new Set<string>()
@@ -1143,6 +1162,8 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       const qntProd = Number(crono.pecas || 0) || 0
       const qntM3 = Number(crono.cubTotal || 0) || 0
 
+      const cmdInfo = resolveComandaForIds(ids)
+
       // Fallback de prazos e pedidos de Vendas via API PCP para cargas AGUARD. WIS
       const apiPrazoMap = new Map<string, Set<string>>()
       const apiBucketAggMap = new Map<string, PrazoBucketAgg>()
@@ -1163,7 +1184,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
           }
           pSet.add(ped || `${cid}_${dtBr}`)
 
-          const bkt = getPrazoVendasBucket(dtBr)
+          const bkt = getPrazoVendasBucket(dtBr, cmdInfo.liberacaoSaida)
           let bAgg = apiBucketAggMap.get(bkt)
           if (!bAgg) {
             bAgg = {
@@ -1196,7 +1217,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         .join('\n')
       const prazoBucketSets = new Map<string, Set<string>>()
       for (const [dt, pSet] of apiPrazoMap.entries()) {
-        const bkt = getPrazoVendasBucket(dt)
+        const bkt = getPrazoVendasBucket(dt, cmdInfo.liberacaoSaida)
         let bSet = prazoBucketSets.get(bkt)
         if (!bSet) {
           bSet = new Set<string>()
@@ -1212,8 +1233,6 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       for (const [bkt, bAgg] of apiBucketAggMap.entries()) {
         prazoBucketAgg[bkt] = bAgg
       }
-
-      const cmdInfo = resolveComandaForIds(ids)
 
       result.push({
         key: `CRONO_ONLY|${groupIdKey}|${cDate}`,
@@ -2011,6 +2030,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       const activePrazos = selectedPrazoBuckets
       const hasPrazoFilter = activePrazos.length > 0
       const targetIdToDestino = new Map<string, string>()
+      const targetIdToLibSaida = new Map<string, string>()
       const cronoOnlyIds = new Set<string>()
       const rawRowIds = new Set<string>()
 
@@ -2019,6 +2039,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         for (const id of ids) {
           rawRowIds.add(id)
           targetIdToDestino.set(id, tr.destino)
+          targetIdToLibSaida.set(id, tr.liberacaoSaida)
           if (tr.origemStatus === 'SO_CRONOGRAMA') {
             cronoOnlyIds.add(id)
           }
@@ -2048,7 +2069,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         const isVenda = destino !== 'Reversa DQS' && isVendaModal(modalNorm)
         const prazoBucket =
           isVenda && /^\d{2}\/\d{2}\/\d{4}$/.test(dtEntRaw)
-            ? getPrazoVendasBucket(dtEntRaw)
+            ? getPrazoVendasBucket(dtEntRaw, targetIdToLibSaida.get(cid))
             : '-'
 
         if (hasPrazoFilter && !activePrazos.includes(prazoBucket)) continue
@@ -2083,7 +2104,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
           const isVenda = isVendaApiOrder(o)
           const prazoBucket =
             isVenda && /^\d{2}\/\d{2}\/\d{4}$/.test(dtBr)
-              ? getPrazoVendasBucket(dtBr)
+              ? getPrazoVendasBucket(dtBr, targetIdToLibSaida.get(cid))
               : '-'
 
           if (hasPrazoFilter && !activePrazos.includes(prazoBucket)) continue

@@ -43,7 +43,7 @@ function bucketBadgeClass(bucket: string, isDark: boolean): string {
   if (!bucket || bucket === '-') {
     return isDark ? 'bg-slate-800 text-slate-400' : 'bg-slate-100 text-slate-500'
   }
-  if (bucket === 'Venc.') {
+  if (bucket === 'Venc.' || bucket === 'Vencido') {
     return isDark
       ? 'bg-rose-500/20 border border-rose-500/50 text-rose-200'
       : 'bg-rose-100 border border-rose-300 text-rose-700'
