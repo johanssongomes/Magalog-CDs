@@ -60,6 +60,17 @@ import {
 
 type CheckInOrigemStatus = 'AMBOS' | 'SO_CRONOGRAMA' | 'SEM_GRADE'
 
+interface PrazoBucketAgg {
+  qntProduto: number
+  qntSeparado: number
+  qntConferido: number
+  qntCancelado: number
+  pcsFaturada: number
+  qntM3: number
+  cubagemS: number
+  pcsAltoBaixo: number
+}
+
 interface CheckInGroupRow {
   key: string
   origemStatus: CheckInOrigemStatus
@@ -79,6 +90,7 @@ interface CheckInGroupRow {
   prazoVendasTooltip: string
   prazoVendasSort: number
   prazoBucketPeds: Record<string, string[]>
+  prazoBucketAgg: Record<string, PrazoBucketAgg>
   qntProduto: number
   qntSeparado: number
   qntConferido: number
@@ -809,6 +821,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         cdPortas: Set<string>
         pedidosSet: Set<string>
         prazoVendasMap: Map<string, Set<string>>
+        prazoBucketAggMap: Map<string, PrazoBucketAgg>
         qntProduto: number
         qntSeparado: number
         qntConferido: number
@@ -905,6 +918,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
           cdPortas: new Set<string>(),
           pedidosSet: new Set<string>(),
           prazoVendasMap: new Map<string, Set<string>>(),
+          prazoBucketAggMap: new Map<string, PrazoBucketAgg>(),
           qntProduto: 0,
           qntSeparado: 0,
           qntConferido: 0,
@@ -926,6 +940,21 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       if (pedRaw) {
         g.pedidosSet.add(pedRaw)
       }
+      const qtProd = Number(r.QT_PRODUTO || 0) || 0
+      const qtSepRaw = r.QT_SEPARADO
+      const qtSepFilled =
+        qtSepRaw !== '' && qtSepRaw !== null && qtSepRaw !== undefined && String(qtSepRaw).trim() !== ''
+      const qtSepNum = qtSepFilled ? Number(qtSepRaw) : NaN
+      const qtConf = Number(r.QT_CONFERIDO || 0) || 0
+      const cub = Number(r.CUBAGEM || 0) || 0
+      const nuNotaFilled = String(r.NU_NOTA ?? '').trim() !== ''
+      const idEndBaixoRaw = String(r.ID_ENDERECO_BAIXO ?? '').trim().toUpperCase()
+      const addQtSep = qtSepFilled && Number.isFinite(qtSepNum) ? qtSepNum : 0
+      const addQtCanc = qtSepFilled && qtSepNum === 0 ? 1 : 0
+      const addPcsFat = nuNotaFilled ? 1 : 0
+      const addCubS = qtSepFilled && Number.isFinite(qtSepNum) && qtSepNum >= 0 ? cub : 0
+      const addAltoBaixo = idEndBaixoRaw !== '' && idEndBaixoRaw !== 'S' ? 1 : 0
+
       // Prazo de entrega (DT_ENTREGA) somente para pedidos de Vendas
       if (destino !== 'Reversa DQS' && isVendaModal(modalNorm)) {
         const dtEntRaw = formatDateFromRaw(r.DT_ENTREGA)
@@ -936,47 +965,41 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
             g.prazoVendasMap.set(dtEntRaw, pSet)
           }
           pSet.add(pedRaw || `__row_${g.qntProduto}_${g.qntSeparado}`)
+
+          const bkt = getPrazoVendasBucket(dtEntRaw)
+          let bAgg = g.prazoBucketAggMap.get(bkt)
+          if (!bAgg) {
+            bAgg = {
+              qntProduto: 0,
+              qntSeparado: 0,
+              qntConferido: 0,
+              qntCancelado: 0,
+              pcsFaturada: 0,
+              qntM3: 0,
+              cubagemS: 0,
+              pcsAltoBaixo: 0,
+            }
+            g.prazoBucketAggMap.set(bkt, bAgg)
+          }
+          bAgg.qntProduto += qtProd
+          bAgg.qntSeparado += addQtSep
+          bAgg.qntConferido += qtConf
+          bAgg.qntCancelado += addQtCanc
+          bAgg.pcsFaturada += addPcsFat
+          bAgg.qntM3 += cub
+          bAgg.cubagemS += addCubS
+          bAgg.pcsAltoBaixo += addAltoBaixo
         }
       }
 
-      const qtProd = Number(r.QT_PRODUTO || 0) || 0
-      const qtSepRaw = r.QT_SEPARADO
-      const qtSepFilled =
-        qtSepRaw !== '' && qtSepRaw !== null && qtSepRaw !== undefined && String(qtSepRaw).trim() !== ''
-      const qtSepNum = qtSepFilled ? Number(qtSepRaw) : NaN
-      const qtConf = Number(r.QT_CONFERIDO || 0) || 0
-      const cub = Number(r.CUBAGEM || 0) || 0
-      const nuNotaFilled = String(r.NU_NOTA ?? '').trim() !== ''
-      const idEndBaixoRaw = String(r.ID_ENDERECO_BAIXO ?? '').trim().toUpperCase()
-
       g.qntProduto += qtProd
-      if (qtSepFilled && Number.isFinite(qtSepNum)) {
-        g.qntSeparado += qtSepNum
-      }
+      g.qntSeparado += addQtSep
       g.qntConferido += qtConf
-
-      // QNT Cancelado: =SE([@[QT_SEPARADO]]="";"";SE([@[QT_SEPARADO]]=0;1;""))
-      if (qtSepFilled && qtSepNum === 0) {
-        g.qntCancelado += 1
-      }
-
-      // PÇS Faturada: contagem do NU_NOTA preenchido
-      if (nuNotaFilled) {
-        g.pcsFaturada += 1
-      }
-
-      // QNT M³: soma da CUBAGEM
+      g.qntCancelado += addQtCanc
+      g.pcsFaturada += addPcsFat
       g.qntM3 += cub
-
-      // Cubagem S: =SE([@[QT_SEPARADO]]=1;[@CUBAGEM];SE([@[QT_SEPARADO]]="";"";SE([@[QT_SEPARADO]]=0;[@CUBAGEM];"")))
-      if (qtSepFilled && Number.isFinite(qtSepNum) && qtSepNum >= 0) {
-        g.cubagemS += cub
-      }
-
-      // PÇS_Alto_Baixo: =SE([@[ID_ENDERECO_BAIXO]]="";"";SE([@[ID_ENDERECO_BAIXO]]="S";0;1))
-      if (idEndBaixoRaw !== '' && idEndBaixoRaw !== 'S') {
-        g.pcsAltoBaixo += 1
-      }
+      g.cubagemS += addCubS
+      g.pcsAltoBaixo += addAltoBaixo
     }
 
     const result: CheckInGroupRow[] = []
@@ -1025,6 +1048,10 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       for (const [bkt, bSet] of prazoBucketSets.entries()) {
         prazoBucketPeds[bkt] = Array.from(bSet)
       }
+      const prazoBucketAgg: Record<string, PrazoBucketAgg> = {}
+      for (const [bkt, bAgg] of g.prazoBucketAggMap.entries()) {
+        prazoBucketAgg[bkt] = bAgg
+      }
 
       result.push({
         key,
@@ -1045,6 +1072,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         prazoVendasTooltip,
         prazoVendasSort,
         prazoBucketPeds,
+        prazoBucketAgg,
         qntProduto: g.qntProduto,
         qntSeparado: g.qntSeparado,
         qntConferido: g.qntConferido,
@@ -1100,6 +1128,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
 
       // Fallback de prazos e pedidos de Vendas via API PCP para cargas AGUARD. WIS
       const apiPrazoMap = new Map<string, Set<string>>()
+      const apiBucketAggMap = new Map<string, PrazoBucketAgg>()
       const apiAllPeds = new Set<string>()
       for (const cid of ids) {
         const orders = apiOrdersByCarga.get(cid)
@@ -1116,6 +1145,24 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
             apiPrazoMap.set(dtBr, pSet)
           }
           pSet.add(ped || `${cid}_${dtBr}`)
+
+          const bkt = getPrazoVendasBucket(dtBr)
+          let bAgg = apiBucketAggMap.get(bkt)
+          if (!bAgg) {
+            bAgg = {
+              qntProduto: 0,
+              qntSeparado: 0,
+              qntConferido: 0,
+              qntCancelado: 0,
+              pcsFaturada: 0,
+              qntM3: 0,
+              cubagemS: 0,
+              pcsAltoBaixo: 0,
+            }
+            apiBucketAggMap.set(bkt, bAgg)
+          }
+          bAgg.qntProduto += Number(o.pecas || 0) || 0
+          bAgg.qntM3 += Number(o.cubagem || 0) || 0
         }
       }
       if (qntPedidos === 0 && apiAllPeds.size > 0) {
@@ -1144,6 +1191,10 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       for (const [bkt, bSet] of prazoBucketSets.entries()) {
         prazoBucketPeds[bkt] = Array.from(bSet)
       }
+      const prazoBucketAgg: Record<string, PrazoBucketAgg> = {}
+      for (const [bkt, bAgg] of apiBucketAggMap.entries()) {
+        prazoBucketAgg[bkt] = bAgg
+      }
 
       const cmdInfo = resolveComandaForIds(ids)
 
@@ -1169,6 +1220,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         prazoVendasTooltip,
         prazoVendasSort,
         prazoBucketPeds,
+        prazoBucketAgg,
         qntProduto: qntProd,
         qntSeparado: 0,
         qntConferido: 0,
@@ -1323,8 +1375,70 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       return terms.some(t => hay.includes(t))
     })
 
+    // Quando segmentado por um ou mais Prazos Vendas, recalcula cada linha para mostrar SOMENTE
+    // as quantidades (pedidos, peças, separado, conferido, m³, %...) referentes aos pedidos selecionados!
+    const projectedList =
+      selectedPrazoBuckets.length === 0
+        ? list
+        : list.map(r => {
+            const pedsSet = new Set<string>()
+            let qntProduto = 0
+            let qntSeparado = 0
+            let qntConferido = 0
+            let qntCancelado = 0
+            let pcsFaturada = 0
+            let qntM3 = 0
+            let cubagemS = 0
+            let pcsAltoBaixo = 0
+
+            for (const bkt of selectedPrazoBuckets) {
+              const peds = r.prazoBucketPeds?.[bkt]
+              if (Array.isArray(peds)) {
+                for (const p of peds) pedsSet.add(p)
+              }
+              const agg = r.prazoBucketAgg?.[bkt]
+              if (agg) {
+                qntProduto += agg.qntProduto
+                qntSeparado += agg.qntSeparado
+                qntConferido += agg.qntConferido
+                qntCancelado += agg.qntCancelado
+                pcsFaturada += agg.pcsFaturada
+                qntM3 += agg.qntM3
+                cubagemS += agg.cubagemS
+                pcsAltoBaixo += agg.pcsAltoBaixo
+              }
+            }
+
+            const denomAtivo = Math.max(0, qntProduto - qntCancelado)
+            const pctSeparado =
+              qntProduto > 0 ? Math.min(100, ((qntSeparado + qntCancelado) / qntProduto) * 100) : 0
+            const pctValidada =
+              denomAtivo > 0 ? Math.min(100, (qntConferido / denomAtivo) * 100) : 0
+            const pctFaturada =
+              denomAtivo > 0 ? Math.min(100, (pcsFaturada / denomAtivo) * 100) : 0
+            const pctAltoBaixo =
+              qntProduto > 0 ? Math.max(0, ((qntProduto - pcsAltoBaixo) / qntProduto) * 100) : 100
+
+            return {
+              ...r,
+              qntPedidos: pedsSet.size,
+              qntProduto,
+              qntSeparado,
+              qntConferido,
+              qntCancelado,
+              pcsFaturada,
+              qntM3,
+              cubagemS,
+              pcsAltoBaixo,
+              pctSeparado,
+              pctValidada,
+              pctFaturada,
+              pctAltoBaixo,
+            }
+          })
+
     const mult = sortAsc ? 1 : -1
-    list.sort((a, b) => {
+    projectedList.sort((a, b) => {
       if (sortCol === 'embarque') {
         const dDiff = dateSortKey(a.dataCheckin) - dateSortKey(b.dataCheckin)
         if (dDiff !== 0) return dDiff * mult
@@ -1343,7 +1457,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       return String(va).localeCompare(String(vb), 'pt-BR', { numeric: true }) * mult
     })
 
-    return list
+    return projectedList
   }, [groupedRows, selectedDate, selectedTurno, selectedEmbarques, selectedTransportador, selectedOrigens, selectedComandaStatuses, selectedPrazoBuckets, searchTerm, sortCol, sortAsc])
 
   // Totais Gerais (para Cards KPI + Rodapé)
