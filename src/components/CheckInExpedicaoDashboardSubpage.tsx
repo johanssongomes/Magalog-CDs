@@ -221,6 +221,14 @@ function isVendaApiOrder(o: PcpApiOrder): boolean {
   return Boolean(o.data_entrega)
 }
 
+function normalizeComandaCardStatus(raw?: string): string {
+  const s = String(raw || '').trim()
+  if (!s || s === '-') return 'Sem Comanda'
+  const up = s.toUpperCase()
+  if (up.includes('AG.LIBERA') || up.includes('AG. LIBERA')) return 'Ag.Liberação'
+  return s
+}
+
 function getHeatmapClass(pct: number): string {
   if (pct >= 90) return 'bg-emerald-500/85 text-slate-950 font-bold'
   if (pct >= 70) return 'bg-lime-300/90 text-slate-900 font-bold'
@@ -1162,7 +1170,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       else if (r.origemStatus === 'SO_CRONOGRAMA') soCrono++
       else if (r.origemStatus === 'SEM_GRADE') semGrade++
 
-      const stKey = r.statusComanda && r.statusComanda !== '-' ? r.statusComanda : 'Sem Comanda'
+      const stKey = normalizeComandaCardStatus(r.statusComanda)
       statusMap.set(stKey, (statusMap.get(stKey) || 0) + 1)
 
       if (selectedOrigens.length === 0 || selectedOrigens.includes(r.origemStatus)) {
@@ -1212,7 +1220,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       if (selectedTransportador !== 'ALL' && r.transportador !== selectedTransportador) return false
       if (selectedOrigens.length > 0 && !selectedOrigens.includes(r.origemStatus)) return false
       if (selectedComandaStatuses.length > 0) {
-        const stKey = r.statusComanda && r.statusComanda !== '-' ? r.statusComanda : 'Sem Comanda'
+        const stKey = normalizeComandaCardStatus(r.statusComanda)
         if (!selectedComandaStatuses.includes(stKey)) return false
       }
       if (selectedPrazoBuckets.length > 0) {
