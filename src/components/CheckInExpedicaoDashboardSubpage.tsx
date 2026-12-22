@@ -57,6 +57,7 @@ import {
   fetchPcpApiChunk,
   type PcpApiOrder,
 } from '../lib/pcpApiService'
+import { CheckInPedidosModal, type PedidoDetailRow } from './CheckInPedidosModal'
 
 type CheckInOrigemStatus = 'AMBOS' | 'SO_CRONOGRAMA' | 'SEM_GRADE'
 
@@ -404,6 +405,12 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
   const [showReleaseRulesModal, setShowReleaseRulesModal] = useState<boolean>(false)
   const [draftReleaseRules, setDraftReleaseRules] = useState<LiberacaoSaidaRulesConfig>(DEFAULT_LIBERACAO_SAIDA_RULES)
   const [savingReleaseRules, setSavingReleaseRules] = useState<boolean>(false)
+  const [pedidosModal, setPedidosModal] = useState<{
+    open: boolean
+    title: string
+    subtitle: string
+    rows: PedidoDetailRow[]
+  }>({ open: false, title: '', subtitle: '', rows: [] })
   const [loading, setLoading] = useState<boolean>(true)
   const [refreshing, setRefreshing] = useState<boolean>(false)
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false)
@@ -1987,6 +1994,124 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
     }
   }
 
+  const openPedidosModalForRows = useCallback(
+    (targetRows: CheckInGroupRow[], title: string, baseSubtitle: string) => {
+      if (targetRows.length === 0) return
+      const activePrazos = selectedPrazoBuckets
+      const hasPrazoFilter = activePrazos.length > 0
+      const targetIdToDestino = new Map<string, string>()
+      const cronoOnlyIds = new Set<string>()
+      const rawRowIds = new Set<string>()
+
+      for (const tr of targetRows) {
+        const ids = extractCargaIds(tr.idCargaPcp)
+        for (const id of ids) {
+          rawRowIds.add(id)
+          targetIdToDestino.set(id, tr.destino)
+          if (tr.origemStatus === 'SO_CRONOGRAMA') {
+            cronoOnlyIds.add(id)
+          }
+        }
+      }
+
+      const detailRows: PedidoDetailRow[] = []
+
+      // 1) Itens do WIS
+      for (const r of dataset?.rows || []) {
+        const cid = normalizeId(r.ID_CARGA_PCP || r.CD_CARGA)
+        if (!cid || !rawRowIds.has(cid)) continue
+
+        const modalRaw = String(r.DS_MODAL_FRETE ?? '').trim()
+        const modalNorm = modalRaw
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toUpperCase()
+        const destino =
+          modalNorm === 'REFAT TRANSFERENCIA' ||
+          modalNorm === 'ESTORNO FILIAL' ||
+          modalNorm === 'AUDITORIA INVENTARIO'
+            ? 'Reversa DQS'
+            : targetIdToDestino.get(cid) || '-'
+
+        const dtEntRaw = formatDateFromRaw(r.DT_ENTREGA)
+        const isVenda = destino !== 'Reversa DQS' && isVendaModal(modalNorm)
+        const prazoBucket =
+          isVenda && /^\d{2}\/\d{2}\/\d{4}$/.test(dtEntRaw)
+            ? getPrazoVendasBucket(dtEntRaw)
+            : '-'
+
+        if (hasPrazoFilter && !activePrazos.includes(prazoBucket)) continue
+
+        detailRows.push({
+          source: 'WIS',
+          idCarga: cid,
+          destino,
+          pedido: String(r.NU_PEDIDO_ORIGEM || r.NU_PEDIDO || '').trim() || '-',
+          modal: modalRaw || '-',
+          prazo: /^\d{2}\/\d{2}\/\d{4}$/.test(dtEntRaw) ? dtEntRaw : '-',
+          prazoBucket,
+          produtoCodigo: String(r.CD_PRODUTO || '').trim(),
+          produtoDesc: String(r.DS_PRODUTO || '').trim(),
+          qntProduto: Number(r.QT_PRODUTO || 0) || 0,
+          qntSeparado: Number(r.QT_SEPARADO || 0) || 0,
+          qntConferido: Number(r.QT_CONFERIDO || 0) || 0,
+          nuNota: String(r.NU_NOTA ?? '').trim(),
+          cubagem: Number(r.CUBAGEM || 0) || 0,
+          cdPorta: String(r.CD_PORTA ?? '').trim(),
+          funcionario: String(r.NM_FUNCIONARIO || '').trim(),
+          situacao: String(r.DS_SITUACAO || '').trim(),
+        })
+      }
+
+      // 2) Fallback da API PCP para cargas AGUARD. WIS
+      for (const cid of cronoOnlyIds) {
+        const orders = apiOrdersByCarga.get(cid)
+        if (!orders) continue
+        for (const o of orders) {
+          const dtBr = formatDateFromRaw(o.data_entrega)
+          const isVenda = isVendaApiOrder(o)
+          const prazoBucket =
+            isVenda && /^\d{2}\/\d{2}\/\d{4}$/.test(dtBr)
+              ? getPrazoVendasBucket(dtBr)
+              : '-'
+
+          if (hasPrazoFilter && !activePrazos.includes(prazoBucket)) continue
+
+          detailRows.push({
+            source: 'API_PCP',
+            idCarga: cid,
+            destino: targetIdToDestino.get(cid) || o.filial_destino || '-',
+            pedido: String(o.pedido || '').trim() || '-',
+            modal: String(o.modalidade || '').trim() || '-',
+            prazo: /^\d{2}\/\d{2}\/\d{4}$/.test(dtBr) ? dtBr : '-',
+            prazoBucket,
+            produtoCodigo: '',
+            produtoDesc: '',
+            qntProduto: Number(o.pecas || 0) || 0,
+            qntSeparado: 0,
+            qntConferido: 0,
+            nuNota: '',
+            cubagem: Number(o.cubagem || 0) || 0,
+            cdPorta: '-',
+            funcionario: '',
+            situacao: 'Aguard. WIS',
+          })
+        }
+      }
+
+      const subtitleParts = [baseSubtitle]
+      if (hasPrazoFilter) subtitleParts.push(`Prazo: ${activePrazos.join(', ')}`)
+
+      setPedidosModal({
+        open: true,
+        title,
+        subtitle: subtitleParts.filter(Boolean).join(' • '),
+        rows: detailRows,
+      })
+    },
+    [dataset, apiOrdersByCarga, selectedPrazoBuckets]
+  )
+
   const releaseRulesButtonNode = (
     <button
       type="button"
@@ -2873,7 +2998,28 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                       {row.cdPorta}
                     </td>
                     <td className={`px-2 py-1 text-center font-mono font-bold ${txtMain} border ${cellBorder} whitespace-nowrap tabular-nums`}>
-                      {row.qntPedidos > 0 ? fmtInt(row.qntPedidos) : ''}
+                      {row.qntPedidos > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openPedidosModalForRows(
+                              [row],
+                              `Pedidos da Carga ${row.idCargaPcp}`,
+                              `${row.destino} • ${row.transportador} • ${row.dataCheckin}`
+                            )
+                          }
+                          className={`underline decoration-dotted underline-offset-2 font-mono font-bold cursor-pointer transition-colors ${
+                            isDark
+                              ? 'text-sky-300 hover:text-sky-200'
+                              : 'text-blue-700 hover:text-blue-900'
+                          }`}
+                          title="Clique para ver os detalhes dos pedidos desta carga"
+                        >
+                          {fmtInt(row.qntPedidos)}
+                        </button>
+                      ) : (
+                        ''
+                      )}
                     </td>
                     <td className={`px-2 py-1 text-center font-mono font-bold ${txtStrong} border ${cellBorder} whitespace-nowrap tabular-nums`}>
                       {fmtInt(row.qntProduto)}
@@ -2933,7 +3079,28 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                     Total Geral ({filteredRows.length} cargas)
                   </td>
                   <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
-                    {fmtInt(totals.qntPedidos)}
+                    {totals.qntPedidos > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openPedidosModalForRows(
+                            filteredRows,
+                            `Todos os Pedidos Filtrados (${filteredRows.length} cargas)`,
+                            searchTerm.trim()
+                              ? `Busca: ${searchTerm.trim()}`
+                              : selectedDate !== 'ALL'
+                                ? `Data: ${selectedDate}`
+                                : 'Todas as datas exibidas'
+                          )
+                        }
+                        className="underline decoration-dotted underline-offset-2 text-sky-300 hover:text-white font-mono font-bold cursor-pointer transition-colors"
+                        title="Clique para ver os detalhes de todos os pedidos filtrados"
+                      >
+                        {fmtInt(totals.qntPedidos)}
+                      </button>
+                    ) : (
+                      fmtInt(totals.qntPedidos)
+                    )}
                   </td>
                   <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
                     {fmtInt(totals.qntProduto)}
@@ -3146,6 +3313,15 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
           </div>,
           document.body
         )}
+
+      <CheckInPedidosModal
+        isOpen={pedidosModal.open}
+        onClose={() => setPedidosModal(prev => ({ ...prev, open: false }))}
+        title={pedidosModal.title}
+        subtitle={pedidosModal.subtitle}
+        rows={pedidosModal.rows}
+        darkMode={isDark}
+      />
     </div>
   )
 }
