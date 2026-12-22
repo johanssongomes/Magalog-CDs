@@ -8,6 +8,12 @@ const R2_PUBLIC_URL = (
   'https://pub-53871ee50c0e40e1b7ddb8d3777b792b.r2.dev'
 ).replace(/\/+$/, '')
 
+const R2_PROXY_URL = (
+  process.env.VITE_R2_PROXY_URL ||
+  process.env.R2_PROXY_URL ||
+  'https://magalog-r2-proxy.johanssonmartinsx.workers.dev'
+).replace(/\/+$/, '')
+
 const ALLOWED_PREFIXES = [
   'ns-eclusa-base/',
   'ns-1p-tableau/',
@@ -49,6 +55,23 @@ export default async function handler(req) {
 
   const isManifest = rawKey.endsWith('manifest.json')
   const hasVersion = Boolean(url.searchParams.get('v'))
+
+  // Redireciona (302) direto para o Cloudflare Worker para ZERO bytes de corpo trafegando pela Vercel,
+  // inclusive para abas antigas que ainda não deram F5!
+  if (R2_PROXY_URL) {
+    const redirectUrl = new URL(R2_PROXY_URL)
+    redirectUrl.searchParams.set('key', rawKey)
+    if (hasVersion) redirectUrl.searchParams.set('v', url.searchParams.get('v'))
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: redirectUrl.toString(),
+        'Access-Control-Allow-Origin': '*',
+        'Cache-Control': isManifest ? 'public, max-age=0, s-maxage=30' : 'public, max-age=3600',
+      },
+    })
+  }
+
   const targetUrl = `${R2_PUBLIC_URL}/${rawKey}`
 
   try {
