@@ -1334,7 +1334,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       'Qnt PÇS FAT %': `${Math.round(r.pctFaturada)}%`,
       'Data Check in': r.dataCheckin,
       Turno: r.turno,
-      Embarque: r.embarque,
+      'Veículo no Pátio': r.embarque,
       'Data Comanda': r.dataComanda,
       'Liberação de Saída': r.liberacaoSaida,
       'Status da Comanda': r.statusComanda,
@@ -2396,7 +2396,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                     [
                       { key: 'dataCheckin', label: 'Data Check in', align: 'center' },
                       { key: 'turno', label: 'Turno', align: 'center' },
-                      { key: 'embarque', label: 'Embarque', align: 'center' },
+                      { key: 'embarque', label: 'Veículo no Pátio', align: 'center' },
                       { key: 'dataComanda', label: 'Data Comanda', align: 'center' },
                       { key: 'liberacaoSaida', label: 'Liberação de Saída', align: 'center' },
                       { key: 'statusComanda', label: 'Status da Comanda', align: 'center' },
