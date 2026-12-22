@@ -8,12 +8,6 @@ const R2_PUBLIC_URL = (
   'https://pub-53871ee50c0e40e1b7ddb8d3777b792b.r2.dev'
 ).replace(/\/+$/, '')
 
-const R2_PROXY_URL = (
-  process.env.VITE_R2_PROXY_URL ||
-  process.env.R2_PROXY_URL ||
-  'https://magalog-r2-proxy.johanssonmartinsx.workers.dev'
-).replace(/\/+$/, '')
-
 const ALLOWED_PREFIXES = [
   'ns-eclusa-base/',
   'ns-1p-tableau/',
@@ -54,25 +48,14 @@ export default async function handler(req) {
   }
 
   const isManifest = rawKey.endsWith('manifest.json')
-  const hasVersion = Boolean(url.searchParams.get('v'))
+  const versionParam = (url.searchParams.get('v') || '').trim()
+  const hasVersion = Boolean(versionParam)
 
-  // Redireciona (302) direto para o Cloudflare Worker para ZERO bytes de corpo trafegando pela Vercel,
-  // inclusive para abas antigas que ainda não deram F5!
-  if (R2_PROXY_URL) {
-    const redirectUrl = new URL(R2_PROXY_URL)
-    redirectUrl.searchParams.set('key', rawKey)
-    if (hasVersion) redirectUrl.searchParams.set('v', url.searchParams.get('v'))
-    return new Response(null, {
-      status: 302,
-      headers: {
-        Location: redirectUrl.toString(),
-        'Access-Control-Allow-Origin': '*',
-        'Cache-Control': isManifest ? 'public, max-age=0, s-maxage=30' : 'public, max-age=3600',
-      },
-    })
-  }
-
-  const targetUrl = `${R2_PUBLIC_URL}/${rawKey}`
+  // Faz proxy server-side na Vercel (NÃO redireciona 302 para *.workers.dev porque a rede corporativa
+  // bloqueia *.workers.dev e *.r2.dev com 403 Web Filter Violation).
+  const targetUrl = hasVersion
+    ? `${R2_PUBLIC_URL}/${rawKey}?v=${encodeURIComponent(versionParam)}`
+    : `${R2_PUBLIC_URL}/${rawKey}`
 
   try {
     const upstream = await fetch(targetUrl, {
@@ -101,8 +84,8 @@ export default async function handler(req) {
       headers.set('Cache-Control', 'public, max-age=86400, s-maxage=86400, immutable')
       headers.set('CDN-Cache-Control', 'public, s-maxage=86400, immutable')
     } else {
-      headers.set('Cache-Control', 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400')
-      headers.set('CDN-Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400')
+      headers.set('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=120')
+      headers.set('CDN-Cache-Control', 'public, s-maxage=60, stale-while-revalidate=120')
     }
 
     return new Response(upstream.body, {

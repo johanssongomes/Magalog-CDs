@@ -13,6 +13,10 @@ export const R2_PROXY_BASE_URL = (
   import.meta.env.VITE_R2_PROXY_URL || ''
 ).replace(/\/+$/, '')
 
+// Detecta automaticamente bloqueio de firewall corporativo (ex.: 403 Web Filter Violation em *.workers.dev)
+// e chaveia instantaneamente para o proxy server-side /api/r2-read da Vercel durante a sessão.
+let externalProxyBlocked = false
+
 interface CachedEntry<T = any> {
   key: string
   version: string
@@ -74,14 +78,24 @@ export async function setCachedBlob<T = any>(key: string, version: string, data:
   } catch {}
 }
 
+export function buildVercelR2ProxyUrl(bucket: string, file: string): string {
+  const key = encodeURIComponent(`${bucket}/${file}`)
+  return `/api/r2-read?key=${key}`
+}
+
 export function buildR2Url(bucket: string, file: string): string {
   const key = encodeURIComponent(`${bucket}/${file}`)
-  // Prioriza Cloudflare Worker externo (0 GB na Vercel) se VITE_R2_PROXY_URL estiver configurado
-  if (R2_PROXY_BASE_URL) {
+  // Prioriza Cloudflare Worker externo (0 GB na Vercel) se configurado e acessível nesta rede
+  if (R2_PROXY_BASE_URL && !externalProxyBlocked) {
     return `${R2_PROXY_BASE_URL}?key=${key}`
   }
-  // Fallback: proxy Edge na própria Vercel (/api/r2-read) com cache agressivo s-maxage
+  // Fallback seguro: proxy Edge na própria Vercel (/api/r2-read) — liberado na rede corporativa
   return `/api/r2-read?key=${key}`
+}
+
+function rewriteExternalProxyToVercel(url: string): string | null {
+  if (!R2_PROXY_BASE_URL || !url.startsWith(R2_PROXY_BASE_URL)) return null
+  return url.replace(R2_PROXY_BASE_URL, '/api/r2-read')
 }
 
 export function buildDirectR2Url(bucket: string, file: string): string {
@@ -101,20 +115,40 @@ export async function fetchStorageManifestJson<T = any>(
   supabaseUrl: string
 ): Promise<T | null> {
   const ts = Date.now()
+  const primaryManifestUrl = buildR2Url(bucket, 'manifest.json')
   try {
     // Sem ?t= no proxy para permitir compartilhamento de cache na Edge (s-maxage=30) entre todos os usuários
-    const proxyRes = await fetch(buildR2Url(bucket, 'manifest.json'))
+    const proxyRes = await fetch(primaryManifestUrl)
     if (proxyRes.ok) {
       return (await proxyRes.json()) as T
     }
-  } catch {}
-
-  try {
-    const r2Res = await fetch(appendCacheBuster(buildDirectR2Url(bucket, 'manifest.json'), ts), { cache: 'no-store' })
-    if (r2Res.ok) {
-      return (await r2Res.json()) as T
+    if (R2_PROXY_BASE_URL && primaryManifestUrl.startsWith(R2_PROXY_BASE_URL)) {
+      externalProxyBlocked = true
     }
-  } catch {}
+  } catch {
+    if (R2_PROXY_BASE_URL && primaryManifestUrl.startsWith(R2_PROXY_BASE_URL)) {
+      externalProxyBlocked = true
+    }
+  }
+
+  // Fallback imediato para proxy server-side da Vercel (evita bloqueio corporativo em *.workers.dev)
+  if (externalProxyBlocked && primaryManifestUrl !== buildVercelR2ProxyUrl(bucket, 'manifest.json')) {
+    try {
+      const vercelRes = await fetch(buildVercelR2ProxyUrl(bucket, 'manifest.json'))
+      if (vercelRes.ok) {
+        return (await vercelRes.json()) as T
+      }
+    } catch {}
+  }
+
+  if (!externalProxyBlocked) {
+    try {
+      const r2Res = await fetch(appendCacheBuster(buildDirectR2Url(bucket, 'manifest.json'), ts), { cache: 'no-store' })
+      if (r2Res.ok) {
+        return (await r2Res.json()) as T
+      }
+    } catch {}
+  }
 
   try {
     const sbRes = await fetch(`${supabaseUrl}/storage/v1/object/public/${bucket}/manifest.json?t=${ts}`, {
@@ -152,12 +186,35 @@ export async function fetchVersionedStorageJson<T = any>(
   }
 
   let json: T | null = null
+  const rewrittenPrimary = externalProxyBlocked
+    ? rewriteExternalProxyToVercel(primaryUrl) || primaryUrl
+    : primaryUrl
+
   try {
-    const res = await fetch(withVersion(primaryUrl))
+    const res = await fetch(withVersion(rewrittenPrimary))
     if (res.ok) {
       json = (await res.json()) as T
+    } else if (R2_PROXY_BASE_URL && rewrittenPrimary.startsWith(R2_PROXY_BASE_URL)) {
+      externalProxyBlocked = true
     }
-  } catch {}
+  } catch {
+    if (R2_PROXY_BASE_URL && rewrittenPrimary.startsWith(R2_PROXY_BASE_URL)) {
+      externalProxyBlocked = true
+    }
+  }
+
+  // Fallback imediato para /api/r2-read na Vercel se o Worker externo estiver bloqueado pelo firewall
+  if (json === null && externalProxyBlocked) {
+    const vercelUrl = rewriteExternalProxyToVercel(primaryUrl)
+    if (vercelUrl && vercelUrl !== rewrittenPrimary) {
+      try {
+        const resV = await fetch(withVersion(vercelUrl))
+        if (resV.ok) {
+          json = (await resV.json()) as T
+        }
+      } catch {}
+    }
+  }
 
   if (json === null && fallbackUrl) {
     try {
