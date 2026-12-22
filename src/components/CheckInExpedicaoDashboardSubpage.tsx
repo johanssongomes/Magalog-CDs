@@ -92,6 +92,7 @@ interface CheckInGroupRow {
   prazoVendasSort: number
   prazoBucketPeds: Record<string, string[]>
   prazoBucketAgg: Record<string, PrazoBucketAgg>
+  searchExtra: string
   qntProduto: number
   qntSeparado: number
   qntConferido: number
@@ -826,6 +827,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         transportador: string
         idCargaPcp: string
         cdPortas: Set<string>
+        cdCargasSet: Set<string>
         pedidosSet: Set<string>
         prazoVendasMap: Map<string, Set<string>>
         prazoBucketAggMap: Map<string, PrazoBucketAgg>
@@ -923,6 +925,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
           transportador,
           idCargaPcp: displayIdCarga,
           cdPortas: new Set<string>(),
+          cdCargasSet: new Set<string>(),
           pedidosSet: new Set<string>(),
           prazoVendasMap: new Map<string, Set<string>>(),
           prazoBucketAggMap: new Map<string, PrazoBucketAgg>(),
@@ -942,6 +945,12 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       }
       if (cdPortaRaw) {
         g.cdPortas.add(cdPortaRaw)
+      }
+      const cdCargaRaw = String(r.CD_CARGA ?? '').trim()
+      if (cdCargaRaw) {
+        g.cdCargasSet.add(cdCargaRaw)
+        const cdCargaNorm = normalizeId(cdCargaRaw)
+        if (cdCargaNorm && cdCargaNorm !== cdCargaRaw) g.cdCargasSet.add(cdCargaNorm)
       }
       const pedRaw = String(r.NU_PEDIDO_ORIGEM || r.NU_PEDIDO || '').trim()
       if (pedRaw) {
@@ -1080,6 +1089,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         prazoVendasSort,
         prazoBucketPeds,
         prazoBucketAgg,
+        searchExtra: `${Array.from(g.cdCargasSet).join(' ')} ${Array.from(g.pedidosSet).join(' ')}`.toLowerCase(),
         qntProduto: g.qntProduto,
         qntSeparado: g.qntSeparado,
         qntConferido: g.qntConferido,
@@ -1228,6 +1238,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         prazoVendasSort,
         prazoBucketPeds,
         prazoBucketAgg,
+        searchExtra: Array.from(apiAllPeds).join(' ').toLowerCase(),
         qntProduto: qntProd,
         qntSeparado: 0,
         qntConferido: 0,
@@ -1316,7 +1327,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       if (selectedEmbarques.length > 0 && !selectedEmbarques.includes(r.embarque)) continue
       if (selectedTransportador !== 'ALL' && r.transportador !== selectedTransportador) continue
       if (terms.length > 0) {
-        const hay = `${r.destino} ${r.transportador} ${r.idCargaPcp} ${r.cdPorta} ${r.dataCheckin} ${r.turno} ${r.embarque} ${r.dataComanda} ${r.liberacaoSaida} ${r.statusComanda}`.toLowerCase()
+        const hay = `${r.destino} ${r.transportador} ${r.idCargaPcp} ${r.cdPorta} ${r.dataCheckin} ${r.turno} ${r.embarque} ${r.dataComanda} ${r.liberacaoSaida} ${r.statusComanda} ${r.searchExtra}`.toLowerCase()
         if (!terms.some(t => hay.includes(t))) continue
       }
       all++
@@ -1384,7 +1395,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         if (!hasMatch) return false
       }
       if (terms.length === 0) return true
-      const hay = `${r.destino} ${r.transportador} ${r.idCargaPcp} ${r.cdPorta} ${r.dataCheckin} ${r.turno} ${r.embarque} ${r.dataComanda} ${r.liberacaoSaida} ${r.statusComanda}`.toLowerCase()
+      const hay = `${r.destino} ${r.transportador} ${r.idCargaPcp} ${r.cdPorta} ${r.dataCheckin} ${r.turno} ${r.embarque} ${r.dataComanda} ${r.liberacaoSaida} ${r.statusComanda} ${r.searchExtra}`.toLowerCase()
       return terms.some(t => hay.includes(t))
     })
 
@@ -2639,7 +2650,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                     setSearchTerm(prev => (prev.trim() ? `${prev.trim()}, ${normalized}` : normalized))
                   }
                 }}
-                placeholder="Buscar 1 ou vários (vírgula, espaço ou colar Excel)..."
+                placeholder="Buscar carga, CD_CARGA, pedido (vírgula, Excel)..."
                 title="Você pode buscar múltiplos IDs, destinos ou portas separados por vírgula, espaço ou colando uma coluna do Excel"
                 className={`w-full pl-7 pr-6 py-1 rounded-lg border text-xs outline-none focus:border-sky-500 ${
                   isDark
