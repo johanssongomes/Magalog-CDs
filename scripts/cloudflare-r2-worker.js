@@ -56,11 +56,16 @@ export default {
     }
 
     const isManifest = rawKey.endsWith('manifest.json')
-    const hasVersion = Boolean(url.searchParams.get('v'))
-    const upstream = await fetch(`${R2_PUBLIC_URL}/${rawKey}`, {
+    const versionParam = (url.searchParams.get('v') || '').trim()
+    const hasVersion = Boolean(versionParam)
+    const upstreamUrl = hasVersion
+      ? `${R2_PUBLIC_URL}/${rawKey}?v=${encodeURIComponent(versionParam)}`
+      : `${R2_PUBLIC_URL}/${rawKey}`
+
+    const upstream = await fetch(upstreamUrl, {
       cf: {
         cacheEverything: true,
-        cacheTtl: isManifest ? 20 : hasVersion ? 86400 : 3600,
+        cacheTtl: isManifest ? 20 : hasVersion ? 86400 : 60,
       },
     })
 
@@ -84,7 +89,7 @@ export default {
         ? 'public, max-age=0, s-maxage=20, stale-while-revalidate=60'
         : hasVersion
           ? 'public, max-age=86400, s-maxage=86400, immutable'
-          : 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400'
+          : 'public, max-age=0, s-maxage=60, stale-while-revalidate=120'
     )
 
     return new Response(upstream.body, {

@@ -294,7 +294,7 @@ export async function saveCheckInAutoSyncConfig(
 // LIBERAÇÃO DE COMANDAS (expedicao.magazineluiza.com.br -> R2 pcp-comandas/)
 // ========================================================================
 const COMANDAS_BUCKET = 'pcp-comandas'
-const COMANDAS_IDB_KEY = 'pcp_comandas_v1'
+const COMANDAS_IDB_KEY = 'pcp_comandas_v2'
 
 export interface ExpedicaoComandaRecord {
   idcarga: string
