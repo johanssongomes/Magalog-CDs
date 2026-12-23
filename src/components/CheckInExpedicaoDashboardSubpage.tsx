@@ -796,11 +796,24 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
 
   const resolveComandaForIds = useCallback(
     (ids: string[]): { dataComanda: string; liberacaoSaida: string; statusComanda: string } => {
+      const isReleased = (c: ExpedicaoComandaRecord) =>
+        Boolean(c.releaseOut && c.releaseOut.trim() && c.releaseOut.trim() !== '-') ||
+        String(c.statusLabel || '').toLowerCase().includes('liberado')
+
       let best: ExpedicaoComandaRecord | undefined
       for (const id of ids) {
         const found = comandaByCarga.get(id)
         if (!found) continue
-        if (!best || Number(found.commandId || 0) > Number(best.commandId || 0)) {
+        if (!best) {
+          best = found
+          continue
+        }
+        const foundRel = isReleased(found)
+        const bestRel = isReleased(best)
+        // Prioriza comanda já liberada sobre comanda ainda em Ag.Liberação (evita que um lote de outra carga pendente sobrescreva a saída do ID principal)
+        if (foundRel && !bestRel) {
+          best = found
+        } else if (foundRel === bestRel && Number(found.commandId || 0) > Number(best.commandId || 0)) {
           best = found
         }
       }
