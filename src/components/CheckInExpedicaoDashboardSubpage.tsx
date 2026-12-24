@@ -462,19 +462,85 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
   const [autoCountdownSec, setAutoCountdownSec] = useState<number | null>(null)
   const autoPopoverRef = useRef<HTMLDivElement>(null)
 
+  // Persistência de filtros no navegador (mantém todos os filtros ao dar F5)
+  const FILTERS_STORAGE_KEY = 'magalog_pcp_checkin_filters_v1'
+  const savedFilters = useMemo(() => {
+    try {
+      const raw = localStorage.getItem(FILTERS_STORAGE_KEY)
+      return raw ? (JSON.parse(raw) as Record<string, any>) : {}
+    } catch {
+      return {}
+    }
+  }, [])
+
   // Filtros
-  const [selectedDate, setSelectedDate] = useState<string>('ALL')
-  const [selectedTurno, setSelectedTurno] = useState<string>('ALL')
-  const [selectedEmbarques, setSelectedEmbarques] = useState<string[]>([])
+  const [selectedDate, setSelectedDate] = useState<string>(
+    typeof savedFilters.selectedDate === 'string' && savedFilters.selectedDate ? savedFilters.selectedDate : 'ALL'
+  )
+  const [selectedTurno, setSelectedTurno] = useState<string>(
+    typeof savedFilters.selectedTurno === 'string' && savedFilters.selectedTurno ? savedFilters.selectedTurno : 'ALL'
+  )
+  const [selectedEmbarques, setSelectedEmbarques] = useState<string[]>(
+    Array.isArray(savedFilters.selectedEmbarques) ? savedFilters.selectedEmbarques : []
+  )
   const [showEmbarqueMenu, setShowEmbarqueMenu] = useState<boolean>(false)
   const embarquePopoverRef = useRef<HTMLDivElement>(null)
-  const [selectedPrazoBuckets, setSelectedPrazoBuckets] = useState<string[]>([])
-  const [selectedTransportador, setSelectedTransportador] = useState<string>('ALL')
-  const [selectedOrigens, setSelectedOrigens] = useState<CheckInOrigemStatus[]>([])
-  const [selectedComandaStatuses, setSelectedComandaStatuses] = useState<string[]>([])
-  const [searchTerm, setSearchTerm] = useState<string>('')
-  const [sortCol, setSortCol] = useState<keyof CheckInGroupRow>('embarque')
-  const [sortAsc, setSortAsc] = useState<boolean>(true)
+  const [selectedPrazoBuckets, setSelectedPrazoBuckets] = useState<string[]>(
+    Array.isArray(savedFilters.selectedPrazoBuckets) ? savedFilters.selectedPrazoBuckets : []
+  )
+  const [selectedTransportador, setSelectedTransportador] = useState<string>(
+    typeof savedFilters.selectedTransportador === 'string' && savedFilters.selectedTransportador
+      ? savedFilters.selectedTransportador
+      : 'ALL'
+  )
+  const [selectedOrigens, setSelectedOrigens] = useState<CheckInOrigemStatus[]>(
+    Array.isArray(savedFilters.selectedOrigens) ? savedFilters.selectedOrigens : []
+  )
+  const [selectedComandaStatuses, setSelectedComandaStatuses] = useState<string[]>(
+    Array.isArray(savedFilters.selectedComandaStatuses) ? savedFilters.selectedComandaStatuses : []
+  )
+  const [searchTerm, setSearchTerm] = useState<string>(
+    typeof savedFilters.searchTerm === 'string' ? savedFilters.searchTerm : ''
+  )
+  const [sortCol, setSortCol] = useState<keyof CheckInGroupRow>(
+    typeof savedFilters.sortCol === 'string' && savedFilters.sortCol
+      ? (savedFilters.sortCol as keyof CheckInGroupRow)
+      : 'embarque'
+  )
+  const [sortAsc, setSortAsc] = useState<boolean>(
+    typeof savedFilters.sortAsc === 'boolean' ? savedFilters.sortAsc : true
+  )
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        FILTERS_STORAGE_KEY,
+        JSON.stringify({
+          selectedDate,
+          selectedTurno,
+          selectedEmbarques,
+          selectedPrazoBuckets,
+          selectedTransportador,
+          selectedOrigens,
+          selectedComandaStatuses,
+          searchTerm,
+          sortCol,
+          sortAsc,
+        })
+      )
+    } catch {}
+  }, [
+    selectedDate,
+    selectedTurno,
+    selectedEmbarques,
+    selectedPrazoBuckets,
+    selectedTransportador,
+    selectedOrigens,
+    selectedComandaStatuses,
+    searchTerm,
+    sortCol,
+    sortAsc,
+  ])
 
   const loadAllSources = useCallback(async (forceRefresh = false) => {
     if (forceRefresh) setRefreshing(true)
