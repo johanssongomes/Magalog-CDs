@@ -9215,7 +9215,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                             <th
                               onClick={() => handleDateSort(isGroupByPrev ? 'prevEntrega' : 'dtPedido')}
                               title={isGroupByPrev ? "Clique para classificar por Previsão de Entrega" : "Clique para classificar por Data do Pedido"}
-                              className={`py-1.5 px-2 font-bold ${isGroupByPrev ? 'w-[115px] min-w-[115px]' : 'w-[80px] min-w-[80px]'} bg-[#0c3359] cursor-pointer hover:bg-[#14487a] transition-colors`}
+                              className={`py-1.5 px-2 font-bold ${isGroupByPrev ? 'w-[145px] min-w-[145px]' : 'w-[112px] min-w-[112px]'} bg-[#0c3359] cursor-pointer hover:bg-[#14487a] transition-colors`}
                             >
                               <div className="flex items-center justify-center gap-0.5">
                                 <span>{isGroupByPrev ? (isAbaFiltered ? 'DTPEDIDO' : 'PREV. ENTREGA') : 'DT. PEDIDO'}</span>
@@ -9381,8 +9381,26 @@ export const PcpJsMartinsPage: React.FC = () => {
                                     }`}
                                   >
                                     {/* Coluna 1 Principal */}
-                                    <td className={`py-1.5 px-2 text-slate-900 text-center font-mono font-bold bg-slate-50/40 ${isGroupByPrev ? 'w-[115px] min-w-[115px]' : 'w-[80px] min-w-[80px]'}`}>
+                                    <td className={`py-1.5 px-2 text-slate-900 text-center font-mono font-bold bg-slate-50/40 ${isGroupByPrev ? 'w-[145px] min-w-[145px]' : 'w-[112px] min-w-[112px]'}`}>
                                       <div className="flex items-center justify-center gap-1">
+                                        {(() => {
+                                          const m = String(group.dateStr || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/)
+                                          if (!m) return null
+                                          const dow = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])).getDay()
+                                          const label = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'][dow]
+                                          const isWeekend = dow === 0 || dow === 6
+                                          return (
+                                            <span
+                                              className={`w-7 text-center text-[8px] font-extrabold px-0.5 py-0.5 rounded border shrink-0 font-sans ${
+                                                isWeekend
+                                                  ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                                  : 'bg-slate-200/70 text-slate-600 border-slate-300/80'
+                                              }`}
+                                            >
+                                              {label}
+                                            </span>
+                                          )
+                                        })()}
                                         {group.itens.length > 1 && (
                                           <span className="w-3.5 h-3.5 rounded flex items-center justify-center bg-white border border-slate-300 text-[9px] font-black text-slate-700 shadow-2xs shrink-0">
                                             {isCollapsed ? '+' : '−'}
