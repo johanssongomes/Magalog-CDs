@@ -119,6 +119,7 @@ import {
 import { PainelCronogramaPanel } from './PainelCronogramaPanel'
 import { useAuth } from '../lib/authContext'
 import { getGradeLotesCache, fetchGradeLotes } from '../lib/pcpCargaService'
+import { fetchPcpApiManifest, fetchPcpApiChunk } from '../lib/pcpApiService'
 
 // Mapeamento oficial da coluna STATUS para a descrição da Operação
 export const STATUS_PEDIDO_MAP: Record<string, string> = {
@@ -1928,6 +1929,46 @@ export const PcpJsMartinsPage: React.FC = () => {
   const [gradeCheckedAt, setGradeCheckedAt] = useState<string>('')
   const [gradeLoading, setGradeLoading] = useState<boolean>(false)
   const [planFilterForaGrade, setPlanFilterForaGrade] = useState<boolean>(false)
+
+  // Promoção em tempo real: pedidos ainda "EM CARTEIRA" no MLPDW que já foram cortados na API PCP (status_id = 4 / em carga)
+  const [apiCutOrdersMap, setApiCutOrdersMap] = useState<Map<string, { id_carga: string; lote: string }>>(() => new Map())
+  const [apiLiveUpdatedAt, setApiLiveUpdatedAt] = useState<string>('')
+  const [apiLiveLoading, setApiLiveLoading] = useState<boolean>(false)
+
+  const loadApiCutOrders = useCallback(async (forceRefresh = false) => {
+    setApiLiveLoading(true)
+    try {
+      const manifest = await fetchPcpApiManifest().catch(() => null)
+      if (!manifest || !Array.isArray(manifest.chunks) || manifest.chunks.length === 0) return
+      const sorted = [...manifest.chunks].sort((a, b) => b.month.localeCompare(a.month))
+      const recent = sorted.slice(0, 2)
+      const versionTag = forceRefresh ? `${manifest.updated_at}_f_${Date.now()}` : manifest.updated_at
+      const parts = await Promise.all(
+        recent.map(ch => fetchPcpApiChunk(ch.file, `${versionTag}_${ch.month}`).catch(() => []))
+      )
+      const nextMap = new Map<string, { id_carga: string; lote: string }>()
+      for (const list of parts) {
+        for (const o of list) {
+          if (Number(o.status_id) !== 4) continue
+          const idCarga = String(o.id_carga || '').trim()
+          if (!idCarga) continue
+          const pedNorm = String(o.pedido || '').replace(/\D/g, '').replace(/^0+(?=\d)/, '')
+          if (!pedNorm) continue
+          nextMap.set(pedNorm, { id_carga: idCarga, lote: String(o.lote || '').trim() })
+        }
+      }
+      setApiCutOrdersMap(nextMap)
+      if (manifest.updated_at) setApiLiveUpdatedAt(manifest.updated_at)
+    } finally {
+      setApiLiveLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadApiCutOrders(false)
+    const timer = window.setInterval(() => loadApiCutOrders(false), 120000)
+    return () => window.clearInterval(timer)
+  }, [loadApiCutOrders])
 
   useEffect(() => {
     let active = true
@@ -4484,7 +4525,13 @@ export const PcpJsMartinsPage: React.FC = () => {
           const frequencia = (rotaInfo as any).frequencia && (rotaInfo as any).frequencia.length > 0
             ? (rotaInfo as any).frequencia
             : extractFrequenciaFromDestino(destino)
-          const statusOperacao = String(r.status_operacao || r.STATUS_OPERACAO || '')
+          const rawStatusOperacao = String(r.status_operacao || r.STATUS_OPERACAO || '')
+          const numPedNorm = numPed.replace(/\D/g, '').replace(/^0+(?=\d)/, '')
+          const apiCut =
+            rawStatusOperacao.toUpperCase().includes('CARTEIRA') && numPedNorm
+              ? apiCutOrdersMap.get(numPedNorm)
+              : undefined
+          const statusOperacao = apiCut ? 'EM PROCESSO' : rawStatusOperacao
           const statusPedido = getStatusPedidoDesc(r.status !== undefined ? r.status : (r.STATUS !== undefined ? r.STATUS : ''))
           const linha = String(r.linha || r.LINHA || '')
           const fllibfat = String(r.fllibfat || r.FLLIBFAT || 'S').trim().toUpperCase()
@@ -4493,6 +4540,12 @@ export const PcpJsMartinsPage: React.FC = () => {
 
           return {
             ...r,
+            status_operacao: statusOperacao,
+            STATUS_OPERACAO: statusOperacao,
+            lote: r.lote || r.LOTE || apiCut?.lote || '',
+            LOTE: r.LOTE || r.lote || apiCut?.lote || '',
+            calc_promoted_by_api: Boolean(apiCut),
+            calc_id_carga_api: apiCut?.id_carga || '',
             calc_codmodal: cod,
             descricaorota: resolvedRota,
             calc_regiao: regiao,
@@ -4577,6 +4630,14 @@ export const PcpJsMartinsPage: React.FC = () => {
         })
         const availableLinhas = Array.from(new Set(baseForLinhas.map(r => r.calc_linha))).filter(Boolean)
         const uniqueLinhasList = Array.from(new Set([...availableLinhas, ...planFilterLinhas])).sort()
+
+        const promotedByApiSet = new Set<string>()
+        for (const r of enrichedBase) {
+          if (r.calc_promoted_by_api && r.calc_ped) {
+            const pNorm = String(r.calc_ped).replace(/\D/g, '').replace(/^0+(?=\d)/, '')
+            if (pNorm) promotedByApiSet.add(pNorm)
+          }
+        }
 
         // 4.1 Status Pedido disponíveis (filtrados por Tipo Modal, Modalidades, Regiões, Canal, Destinos, Linhas e Frequência ativos)
         const baseForStatusPedido = enrichedBase.filter(r => {
@@ -7722,11 +7783,30 @@ export const PcpJsMartinsPage: React.FC = () => {
                 /* CANTO ESQUERDO ABERTO (TABELA COM O TEMA MODERNO BLUE/SLATE CLEAN - ESPAÇO AMPLIADO) */
                 <div className="w-full xl:w-auto xl:min-w-[860px] xl:max-w-[1120px] 2xl:min-w-[940px] 2xl:max-w-[1260px] bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden flex flex-col shrink-0">
                   <div className="px-3.5 py-2.5 bg-[#0e3b66] text-white flex items-center justify-between border-b border-[#0a2c4d] gap-2 flex-wrap sm:flex-nowrap">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <FileSpreadsheet size={15} className="text-sky-300 shrink-0" />
                       <span className="text-[11px] font-black tracking-wide uppercase">
                         {planViewMode === 'regiao' ? 'Quadro Consolidado por Destino & Região' : 'Visão Comparativa por Destino'}
                       </span>
+                      {(promotedByApiSet.size > 0 || apiLiveLoading) && (
+                        <button
+                          type="button"
+                          onClick={() => loadApiCutOrders(true)}
+                          title={
+                            apiLiveUpdatedAt
+                              ? `Pedidos cortados na API PCP (status Em carga) promovidos automaticamente de Carteira → Processo antes do MLPDW atualizar.\nÚltima leitura API: ${new Date(apiLiveUpdatedAt).toLocaleString('pt-BR')}\nClique para atualizar agora.`
+                              : 'Clique para atualizar o cruzamento em tempo real com a API PCP.'
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-extrabold bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 border border-emerald-400/40 cursor-pointer transition-all"
+                        >
+                          <Zap size={10} className={apiLiveLoading ? 'animate-pulse text-amber-300' : 'text-emerald-300'} />
+                          <span>
+                            {apiLiveLoading && promotedByApiSet.size === 0
+                              ? 'API ao vivo...'
+                              : `API ao vivo: ${promotedByApiSet.size.toLocaleString('pt-BR')} ped. → Processo`}
+                          </span>
+                        </button>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -12108,7 +12188,13 @@ export const PcpJsMartinsPage: React.FC = () => {
           const frequencia = (rotaInfo as any).frequencia && (rotaInfo as any).frequencia.length > 0
             ? (rotaInfo as any).frequencia
             : extractFrequenciaFromDestino(destino)
-          const statusOperacao = String(r.status_operacao || r.STATUS_OPERACAO || '')
+          const rawStatusOperacao = String(r.status_operacao || r.STATUS_OPERACAO || '')
+          const numPedNorm = numPed.replace(/\D/g, '').replace(/^0+(?=\d)/, '')
+          const apiCut =
+            rawStatusOperacao.toUpperCase().includes('CARTEIRA') && numPedNorm
+              ? apiCutOrdersMap.get(numPedNorm)
+              : undefined
+          const statusOperacao = apiCut ? 'EM PROCESSO' : rawStatusOperacao
           const statusPedido = getStatusPedidoDesc(r.status !== undefined ? r.status : (r.STATUS !== undefined ? r.STATUS : ''))
           const linha = String(r.linha || r.LINHA || '')
           const fllibfat = String(r.fllibfat || r.FLLIBFAT || 'S').trim().toUpperCase()
@@ -12117,6 +12203,12 @@ export const PcpJsMartinsPage: React.FC = () => {
 
           return {
             ...r,
+            status_operacao: statusOperacao,
+            STATUS_OPERACAO: statusOperacao,
+            lote: r.lote || r.LOTE || apiCut?.lote || '',
+            LOTE: r.LOTE || r.lote || apiCut?.lote || '',
+            calc_promoted_by_api: Boolean(apiCut),
+            calc_id_carga_api: apiCut?.id_carga || '',
             calc_codmodal: cod,
             descricaorota: resolvedRota,
             calc_regiao: regiao,
