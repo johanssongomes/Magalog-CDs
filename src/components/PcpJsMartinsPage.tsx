@@ -1931,7 +1931,8 @@ export const PcpJsMartinsPage: React.FC = () => {
   const [planFilterForaGrade, setPlanFilterForaGrade] = useState<boolean>(false)
 
   // Promoção em tempo real: pedidos ainda "EM CARTEIRA" no MLPDW que já foram cortados na API PCP (status_id = 4 / em carga)
-  const [apiCutOrdersMap, setApiCutOrdersMap] = useState<Map<string, { id_carga: string; lote: string }>>(() => new Map())
+  // + identificação do plano SEDEX (ex.: 6921 - SEDEX) para agrupar corretamente no Destino "SEDEX" mesmo quando modal != CSE
+  const [apiCutOrdersMap, setApiCutOrdersMap] = useState<Map<string, { id_carga: string; lote: string; isSedex: boolean }>>(() => new Map())
   const [apiLiveUpdatedAt, setApiLiveUpdatedAt] = useState<string>('')
   const [apiLiveLoading, setApiLiveLoading] = useState<boolean>(false)
 
@@ -1946,7 +1947,7 @@ export const PcpJsMartinsPage: React.FC = () => {
       const parts = await Promise.all(
         recent.map(ch => fetchPcpApiChunk(ch.file, `${versionTag}_${ch.month}`).catch(() => []))
       )
-      const nextMap = new Map<string, { id_carga: string; lote: string }>()
+      const nextMap = new Map<string, { id_carga: string; lote: string; isSedex: boolean }>()
       for (const list of parts) {
         for (const o of list) {
           if (Number(o.status_id) !== 4) continue
@@ -1954,7 +1955,10 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (!idCarga) continue
           const pedNorm = String(o.pedido || '').replace(/\D/g, '').replace(/^0+(?=\d)/, '')
           if (!pedNorm) continue
-          nextMap.set(pedNorm, { id_carga: idCarga, lote: String(o.lote || '').trim() })
+          const isSedex =
+            Array.isArray(o.planos) &&
+            o.planos.some(p => String(p || '').toUpperCase().includes('SEDEX'))
+          nextMap.set(pedNorm, { id_carga: idCarga, lote: String(o.lote || '').trim(), isSedex })
         }
       }
       setApiCutOrdersMap(nextMap)
@@ -2658,7 +2662,11 @@ export const PcpJsMartinsPage: React.FC = () => {
           const rawRota = String(r.descricaorota || r.DESCRICAOROTA || '').trim()
           const rawCep = r.cep_entrega || r.CEP_ENTREGA
           const numPed = String(r.numpedven || r.NUMPEDVEN || '').trim()
-          const resolvedRota = resolveRouteByCep(rawRota, rawCep, r.codmodal || r.CODMODAL, r.descricaomodal || r.DESCRICAOMODAL, numPed)
+          const numPedNorm = numPed.replace(/\D/g, '').replace(/^0+(?=\d)/, '')
+          const apiOrderInfo = numPedNorm ? apiCutOrdersMap.get(numPedNorm) : undefined
+          const resolvedRota = apiOrderInfo?.isSedex
+            ? 'SEDEX'
+            : resolveRouteByCep(rawRota, rawCep, r.codmodal || r.CODMODAL, r.descricaomodal || r.DESCRICAOMODAL, numPed)
 
           let rotaInfo = { destino: '-', regiao: '-' }
           const filEntregaKey = String(r.filentrega || r.FILENTREGA || '').trim().toUpperCase()
@@ -4503,7 +4511,11 @@ export const PcpJsMartinsPage: React.FC = () => {
           const rawRota = String(r.descricaorota || r.DESCRICAOROTA || '').trim()
           const rawCep = r.cep_entrega || r.CEP_ENTREGA
           const numPed = String(r.numpedven || r.NUMPEDVEN || '').trim()
-          const resolvedRota = resolveRouteByCep(rawRota, rawCep, r.codmodal || r.CODMODAL, r.descricaomodal || r.DESCRICAOMODAL, numPed)
+          const numPedNorm = numPed.replace(/\D/g, '').replace(/^0+(?=\d)/, '')
+          const apiOrderInfo = numPedNorm ? apiCutOrdersMap.get(numPedNorm) : undefined
+          const resolvedRota = apiOrderInfo?.isSedex
+            ? 'SEDEX'
+            : resolveRouteByCep(rawRota, rawCep, r.codmodal || r.CODMODAL, r.descricaomodal || r.DESCRICAOMODAL, numPed)
 
           let rotaInfo = { destino: '-', regiao: '-' }
           const filEntregaKey = String(r.filentrega || r.FILENTREGA || '').trim().toUpperCase()
@@ -4526,11 +4538,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             ? (rotaInfo as any).frequencia
             : extractFrequenciaFromDestino(destino)
           const rawStatusOperacao = String(r.status_operacao || r.STATUS_OPERACAO || '')
-          const numPedNorm = numPed.replace(/\D/g, '').replace(/^0+(?=\d)/, '')
-          const apiCut =
-            rawStatusOperacao.toUpperCase().includes('CARTEIRA') && numPedNorm
-              ? apiCutOrdersMap.get(numPedNorm)
-              : undefined
+          const apiCut = rawStatusOperacao.toUpperCase().includes('CARTEIRA') ? apiOrderInfo : undefined
           const statusOperacao = apiCut ? 'EM PROCESSO' : rawStatusOperacao
           const statusPedido = getStatusPedidoDesc(r.status !== undefined ? r.status : (r.STATUS !== undefined ? r.STATUS : ''))
           const linha = String(r.linha || r.LINHA || '')
@@ -12169,7 +12177,11 @@ export const PcpJsMartinsPage: React.FC = () => {
           const rawRota = String(r.descricaorota || r.DESCRICAOROTA || '').trim()
           const rawCep = r.cep_entrega || r.CEP_ENTREGA
           const numPed = String(r.numpedven || r.NUMPEDVEN || '').trim()
-          const resolvedRota = resolveRouteByCep(rawRota, rawCep, r.codmodal || r.CODMODAL, r.descricaomodal || r.DESCRICAOMODAL, numPed)
+          const numPedNorm = numPed.replace(/\D/g, '').replace(/^0+(?=\d)/, '')
+          const apiOrderInfo = numPedNorm ? apiCutOrdersMap.get(numPedNorm) : undefined
+          const resolvedRota = apiOrderInfo?.isSedex
+            ? 'SEDEX'
+            : resolveRouteByCep(rawRota, rawCep, r.codmodal || r.CODMODAL, r.descricaomodal || r.DESCRICAOMODAL, numPed)
 
           let rotaInfo = { destino: '-', regiao: '-' }
           const filEntregaKey = String(r.filentrega || r.FILENTREGA || '').trim().toUpperCase()
@@ -12189,11 +12201,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             ? (rotaInfo as any).frequencia
             : extractFrequenciaFromDestino(destino)
           const rawStatusOperacao = String(r.status_operacao || r.STATUS_OPERACAO || '')
-          const numPedNorm = numPed.replace(/\D/g, '').replace(/^0+(?=\d)/, '')
-          const apiCut =
-            rawStatusOperacao.toUpperCase().includes('CARTEIRA') && numPedNorm
-              ? apiCutOrdersMap.get(numPedNorm)
-              : undefined
+          const apiCut = rawStatusOperacao.toUpperCase().includes('CARTEIRA') ? apiOrderInfo : undefined
           const statusOperacao = apiCut ? 'EM PROCESSO' : rawStatusOperacao
           const statusPedido = getStatusPedidoDesc(r.status !== undefined ? r.status : (r.STATUS !== undefined ? r.STATUS : ''))
           const linha = String(r.linha || r.LINHA || '')
