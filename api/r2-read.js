@@ -19,6 +19,7 @@ const ALLOWED_PREFIXES = [
   'pcp-checkin-expedicao/',
   'pcp-comandas/',
   'pcp-grade-cache/',
+  'pcp-js-martins/',
   'rpp-estoque/',
 ]
 

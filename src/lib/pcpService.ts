@@ -282,7 +282,29 @@ async function fetchSummaryFromSupabase(knownSyncVersion?: string): Promise<PcpI
     } catch { }
   }
 
-  // 1. Obter total de registros para disparar requisições em paralelo
+  // 0. Tenta ler do snapshot espelhado no Cloudflare R2 (/api/pcp-js-martins/summary) — 0 egress no Supabase!
+  try {
+    const qs = new URLSearchParams()
+    if (latestSyncVersion) qs.set('v', latestSyncVersion)
+    const r2Url = qs.toString()
+      ? `/api/pcp-js-martins/summary?${qs.toString()}`
+      : '/api/pcp-js-martins/summary'
+    const r2Res = await fetch(r2Url)
+    if (r2Res.ok) {
+      const json = await r2Res.json()
+      const rows = Array.isArray(json?.rows) ? (json.rows as PcpItem[]) : []
+      if (rows.length > 0) {
+        const ver = latestSyncVersion || (typeof json?.version === 'string' ? json.version : undefined)
+        cachedPlanningData = rows
+        cacheTimestamp = Date.now()
+        if (ver) cachedSyncVersion = ver
+        await setPcpPlanningCache(rows, ver)
+        return rows
+      }
+    }
+  } catch {}
+
+  // 1. Fallback: obter total de registros no Supabase para disparar requisições em paralelo
   const { count, error: countErr } = await supabase
     .from('pcp_js_martins')
     .select('*', { count: 'exact', head: true })
@@ -341,30 +363,16 @@ export async function getAllPcpSummaryItems(
     forceRefresh = true
   }
 
-  // 1. Memória imediata (< 1ms)
+  // 1. Memória imediata (< 1ms) — NÃO rebaixa 10 MB do Supabase se a versão de sync for idêntica!
   if (!forceRefresh && cachedPlanningData && cachedPlanningData.length > 0) {
-    // Se a versão em memória for consistente com a versão esperada da nuvem
     if (!expectedSyncVersion || cachedSyncVersion === expectedSyncVersion) {
-      if (now - cacheTimestamp >= CACHE_TTL_MS && !isFetchingFromSupabase) {
-        isFetchingFromSupabase = true
-        fetchSummaryFromSupabase(expectedSyncVersion)
-          .then(fresh => {
-            if (fresh.length > 0 && onBackgroundUpdate) {
-              onBackgroundUpdate(fresh)
-            }
-          })
-          .finally(() => {
-            isFetchingFromSupabase = false
-          })
-      }
       return cachedPlanningData
     }
   }
 
-  // 2. IndexedDB persistente no navegador
+  // 2. IndexedDB persistente no navegador — só revalida se a versão remota mudou (elimina egress repetido!)
   if (!forceRefresh) {
     const cached = await getPcpPlanningCache()
-    // O cache só é considerado válido se possuir syncVersion E ela for compatível com o Supabase!
     const isCacheValid = !!(
       cached &&
       cached.data &&
@@ -377,21 +385,6 @@ export async function getAllPcpSummaryItems(
       cachedPlanningData = cached.data
       cacheTimestamp = cached.timestamp || Date.now()
       cachedSyncVersion = cached.syncVersion || null
-
-      // Revalidação em segundo plano se tiver mais de 1 minuto
-      if (now - cacheTimestamp >= CACHE_TTL_MS && !isFetchingFromSupabase) {
-        isFetchingFromSupabase = true
-        fetchSummaryFromSupabase(expectedSyncVersion)
-          .then(fresh => {
-            if (fresh.length > 0 && onBackgroundUpdate) {
-              onBackgroundUpdate(fresh)
-            }
-          })
-          .finally(() => {
-            isFetchingFromSupabase = false
-          })
-      }
-
       return cached.data
     }
   }
