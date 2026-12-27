@@ -8793,7 +8793,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             )}
 
               {/* LADO DIREITO: ÁREA RESERVADA PARA TABELAS/VISÕES DO PAINEL LATERAL */}
-              <div className={`space-y-3 w-full min-w-0 ${planRightTab === 'visao3' || planRightTab === 'agingModal' || planRightTab === 'cronograma' || isLeftPanelCollapsed ? 'flex-1' : 'flex-1 xl:max-w-[700px] 2xl:max-w-[740px]'}`}>
+              <div className={`space-y-3 w-full min-w-0 ${planRightTab === 'visao2' || planRightTab === 'visao3' || planRightTab === 'agingModal' || planRightTab === 'cronograma' || isLeftPanelCollapsed ? 'flex-1' : 'flex-1 xl:max-w-[700px] 2xl:max-w-[740px]'}`}>
                 {/* BOTÃO EXPANDIR MOBILE SE ESTIVER RECOLHIDO */}
                 {isLeftPanelCollapsed && (
                   <div className="xl:hidden flex items-center justify-between p-2.5 bg-[#0e3b66] text-white rounded-xl shadow-xs">
@@ -9295,7 +9295,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                             <th
                               onClick={() => handleDateSort(isGroupByPrev ? 'prevEntrega' : 'dtPedido')}
                               title={isGroupByPrev ? "Clique para classificar por Previsão de Entrega" : "Clique para classificar por Data do Pedido"}
-                              className={`py-1.5 px-2 font-bold ${isGroupByPrev ? 'w-[145px] min-w-[145px]' : 'w-[112px] min-w-[112px]'} bg-[#0c3359] cursor-pointer hover:bg-[#14487a] transition-colors`}
+                              className={`py-1.5 px-1.5 font-bold ${isGroupByPrev ? 'min-w-[136px]' : 'min-w-[106px]'} bg-[#0c3359] cursor-pointer hover:bg-[#14487a] transition-colors whitespace-nowrap`}
                             >
                               <div className="flex items-center justify-center gap-0.5">
                                 <span>{isGroupByPrev ? (isAbaFiltered ? 'DTPEDIDO' : 'PREV. ENTREGA') : 'DT. PEDIDO'}</span>
@@ -9309,7 +9309,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                             <th
                               onClick={() => handleDateSort(isGroupByPrev ? 'dtPedido' : 'prevEntrega')}
                               title={isGroupByPrev ? "Clique para classificar por Data do Pedido" : (isAbaFiltered ? "Clique para classificar por Data do Pedido" : "Clique para classificar por Previsão de Entrega")}
-                              className={`py-1.5 px-2 font-bold ${isGroupByPrev ? 'w-[85px] min-w-[85px]' : 'w-[115px] min-w-[115px]'} bg-[#0c3359] cursor-pointer hover:bg-[#14487a] transition-colors`}
+                              className={`py-1.5 px-1.5 font-bold ${isGroupByPrev ? 'min-w-[78px]' : 'min-w-[104px]'} bg-[#0c3359] cursor-pointer hover:bg-[#14487a] transition-colors whitespace-nowrap`}
                             >
                               <div className="flex items-center justify-center gap-0.5">
                                 <span>{isGroupByPrev ? 'DT. PEDIDO' : (isAbaFiltered ? 'DTPedido' : 'PREV. ENTREGA')}</span>
@@ -9324,7 +9324,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                 <th
                                   onClick={() => handleDateSort('carteiraPedidos')}
                                   title="Clique para classificar por Pedidos em Carteira"
-                                  className="py-1.5 px-1.5 font-bold w-[55px] min-w-[55px] bg-[#123e6b] text-sky-100 cursor-pointer hover:bg-[#1c548e] transition-colors"
+                                  className="py-1.5 px-1 font-bold min-w-[46px] bg-[#123e6b] text-sky-100 cursor-pointer hover:bg-[#1c548e] transition-colors whitespace-nowrap"
                                 >
                                   <div className="flex items-center justify-center gap-0.5">
                                     <span>PEDIDOS</span>
@@ -9336,7 +9336,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                 <th
                                   onClick={() => handleDateSort('carteiraQtd')}
                                   title="Clique para classificar por Peças em Carteira"
-                                  className="py-1.5 px-1.5 font-bold w-[60px] min-w-[60px] bg-[#123e6b] text-sky-100 cursor-pointer hover:bg-[#1c548e] transition-colors"
+                                  className="py-1.5 px-1 font-bold min-w-[46px] bg-[#123e6b] text-sky-100 cursor-pointer hover:bg-[#1c548e] transition-colors whitespace-nowrap"
                                 >
                                   <div className="flex items-center justify-center gap-0.5">
                                     <span>PEÇAS</span>
@@ -9348,7 +9348,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                 <th
                                   onClick={() => handleDateSort('carteiraCub')}
                                   title="Clique para classificar por Cubagem em Carteira"
-                                  className="py-1.5 px-1.5 font-bold w-[60px] min-w-[60px] bg-[#123e6b] text-sky-100 cursor-pointer hover:bg-[#1c548e] transition-colors"
+                                  className="py-1.5 px-1 font-bold min-w-[48px] bg-[#123e6b] text-sky-100 cursor-pointer hover:bg-[#1c548e] transition-colors whitespace-nowrap"
                                 >
                                   <div className="flex items-center justify-center gap-0.5">
                                     <span>CUBAGEM</span>
@@ -9365,7 +9365,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                 <th
                                   onClick={() => handleDateSort('processoPedidos')}
                                   title="Clique para classificar por Pedidos em Processo"
-                                  className="py-1.5 px-1.5 font-bold w-[55px] min-w-[55px] bg-[#184880] text-blue-100 cursor-pointer hover:bg-[#205b9e] transition-colors"
+                                  className="py-1.5 px-1 font-bold min-w-[46px] bg-[#184880] text-blue-100 cursor-pointer hover:bg-[#205b9e] transition-colors whitespace-nowrap"
                                 >
                                   <div className="flex items-center justify-center gap-0.5">
                                     <span>PEDIDOS</span>
@@ -9377,7 +9377,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                 <th
                                   onClick={() => handleDateSort('processoQtd')}
                                   title="Clique para classificar por Peças em Processo"
-                                  className="py-1.5 px-1.5 font-bold w-[60px] min-w-[60px] bg-[#184880] text-blue-100 cursor-pointer hover:bg-[#205b9e] transition-colors"
+                                  className="py-1.5 px-1 font-bold min-w-[46px] bg-[#184880] text-blue-100 cursor-pointer hover:bg-[#205b9e] transition-colors whitespace-nowrap"
                                 >
                                   <div className="flex items-center justify-center gap-0.5">
                                     <span>PEÇAS</span>
@@ -9389,7 +9389,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                 <th
                                   onClick={() => handleDateSort('processoCub')}
                                   title="Clique para classificar por Cubagem em Processo"
-                                  className="py-1.5 px-1.5 font-bold w-[60px] min-w-[60px] bg-[#184880] text-blue-100 cursor-pointer hover:bg-[#205b9e] transition-colors"
+                                  className="py-1.5 px-1 font-bold min-w-[48px] bg-[#184880] text-blue-100 cursor-pointer hover:bg-[#205b9e] transition-colors whitespace-nowrap"
                                 >
                                   <div className="flex items-center justify-center gap-0.5">
                                     <span>CUBAGEM</span>
@@ -9404,7 +9404,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                             <th
                               onClick={() => handleDateSort('totalPedidos')}
                               title="Clique para classificar por Total de Pedidos"
-                              className="py-1.5 px-1.5 font-bold w-[55px] min-w-[55px] bg-[#0a2c4d] text-white cursor-pointer hover:bg-[#124270] transition-colors"
+                              className="py-1.5 px-1 font-bold min-w-[46px] bg-[#0a2c4d] text-white cursor-pointer hover:bg-[#124270] transition-colors whitespace-nowrap"
                             >
                               <div className="flex items-center justify-center gap-0.5">
                                 <span>TOTAL PED</span>
@@ -9416,7 +9416,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                             <th
                               onClick={() => handleDateSort('totalQtd')}
                               title="Clique para classificar por Total de Peças"
-                              className="py-1.5 px-1.5 font-bold w-[60px] min-w-[60px] bg-[#0a2c4d] text-white cursor-pointer hover:bg-[#124270] transition-colors"
+                              className="py-1.5 px-1 font-bold min-w-[46px] bg-[#0a2c4d] text-white cursor-pointer hover:bg-[#124270] transition-colors whitespace-nowrap"
                             >
                               <div className="flex items-center justify-center gap-0.5">
                                 <span>TOTAL PÇS</span>
@@ -9428,7 +9428,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                             <th
                               onClick={() => handleDateSort('totalCub')}
                               title="Clique para classificar por Total de Cubagem"
-                              className="py-1.5 px-1.5 font-bold w-[60px] min-w-[60px] bg-[#0a2c4d] text-white cursor-pointer hover:bg-[#124270] transition-colors"
+                              className="py-1.5 px-1 font-bold min-w-[48px] bg-[#0a2c4d] text-white cursor-pointer hover:bg-[#124270] transition-colors whitespace-nowrap"
                             >
                               <div className="flex items-center justify-center gap-0.5">
                                 <span>TOTAL CUB</span>
@@ -9461,7 +9461,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                     }`}
                                   >
                                     {/* Coluna 1 Principal */}
-                                    <td className={`py-1.5 px-2 text-slate-900 text-center font-mono font-bold bg-slate-50/40 ${isGroupByPrev ? 'w-[145px] min-w-[145px]' : 'w-[112px] min-w-[112px]'}`}>
+                                    <td className={`py-1.5 px-1.5 text-slate-900 text-center font-mono font-bold bg-slate-50/40 ${isGroupByPrev ? 'min-w-[136px]' : 'min-w-[106px]'} whitespace-nowrap`}>
                                       <div className="flex items-center justify-center gap-1">
                                         {(() => {
                                           const m = String(group.dateStr || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/)
@@ -9506,7 +9506,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                     </td>
 
                                     {/* Coluna 2 Secundária */}
-                                    <td className={`py-1.5 px-2 text-center font-mono font-bold text-blue-800 bg-blue-50/20 ${isGroupByPrev ? 'w-[85px] min-w-[85px]' : 'w-[115px] min-w-[115px]'}`}>
+                                    <td className={`py-1.5 px-1.5 text-center font-mono font-bold text-blue-800 bg-blue-50/20 ${isGroupByPrev ? 'min-w-[78px]' : 'min-w-[104px]'} whitespace-nowrap`}>
                                       {group.itens.length === 1 ? (
                                         <div className="flex items-center justify-center gap-1.5">
                                           <span>{group.itens[0].dateStr}</span>
