@@ -523,16 +523,15 @@ export interface GradeCronogramaData {
   updated_at?: string
 }
 
+const CRONOGRAMA_LOCAL_KEY = 'magalog_pcp_grade_cronograma_cache_v1'
+
 export async function getGradeCronogramaCache(): Promise<GradeCronogramaData | null> {
+  // 1) Instantâneo do localStorage (0 bytes de rede!)
   try {
-    const { data, error } = await supabase
-      .from('performance_metrics')
-      .select('value')
-      .eq('cell_key', 'pcp_grade_cronograma_cache')
-      .maybeSingle()
-    if (!error && data?.value) {
-      const parsed = typeof data.value === 'string' ? JSON.parse(data.value) : data.value
-      if (Array.isArray(parsed?.rows)) {
+    const localRaw = localStorage.getItem(CRONOGRAMA_LOCAL_KEY)
+    if (localRaw) {
+      const parsed = JSON.parse(localRaw)
+      if (Array.isArray(parsed?.rows) && parsed.rows.length > 0) {
         return {
           spreadsheetId: parsed.spreadsheetId,
           sheetUrl: parsed.sheetUrl,
@@ -545,6 +544,30 @@ export async function getGradeCronogramaCache(): Promise<GradeCronogramaData | n
       }
     }
   } catch {}
+
+  // 2) Cloudflare R2 via /api/r2-read (0 egress no Supabase!)
+  try {
+    const r2Res = await fetch('/api/r2-read?key=pcp-grade-cache%2Fcronograma.json')
+    if (r2Res.ok) {
+      const parsed = await r2Res.json()
+      if (Array.isArray(parsed?.rows) && parsed.rows.length > 0) {
+        const result: GradeCronogramaData = {
+          spreadsheetId: parsed.spreadsheetId,
+          sheetUrl: parsed.sheetUrl,
+          sheetUrls: Array.isArray(parsed.sheetUrls) ? parsed.sheetUrls : undefined,
+          dates: Array.isArray(parsed.dates) ? parsed.dates : [],
+          rows: parsed.rows,
+          count: parsed.count ?? parsed.rows.length,
+          updated_at: parsed.updated_at,
+        }
+        try {
+          localStorage.setItem(CRONOGRAMA_LOCAL_KEY, JSON.stringify(result))
+        } catch {}
+        return result
+      }
+    }
+  } catch {}
+
   return null
 }
 
@@ -569,17 +592,21 @@ export async function fetchGradeCronograma(
         error: json.error || `Erro HTTP ${res.status} ao consultar Painel do Cronograma.`,
       }
     }
+    const cronoData: GradeCronogramaData = {
+      spreadsheetId: json.spreadsheetId,
+      sheetUrl: json.sheetUrl,
+      sheetUrls: Array.isArray(json.sheetUrls) ? json.sheetUrls : undefined,
+      dates: json.dates || [],
+      rows: json.rows || [],
+      count: json.count ?? (json.rows?.length || 0),
+      updated_at: json.updated_at,
+    }
+    try {
+      localStorage.setItem(CRONOGRAMA_LOCAL_KEY, JSON.stringify(cronoData))
+    } catch {}
     return {
       success: true,
-      data: {
-        spreadsheetId: json.spreadsheetId,
-        sheetUrl: json.sheetUrl,
-        sheetUrls: Array.isArray(json.sheetUrls) ? json.sheetUrls : undefined,
-        dates: json.dates || [],
-        rows: json.rows || [],
-        count: json.count ?? (json.rows?.length || 0),
-        updated_at: json.updated_at,
-      },
+      data: cronoData,
     }
   } catch (err: any) {
     return {

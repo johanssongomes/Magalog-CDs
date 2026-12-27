@@ -405,38 +405,19 @@ export default async function handler(req, res) {
     let prevBySheet = {}
 
     try {
-      const { data: rows } = await supabase
+      // Apenas a config leve (<1 KB) vem do Supabase para zerar o egress dos blobs de cache (~740 KB/chamada)
+      const { data: cfgRow } = await supabase
         .from('performance_metrics')
-        .select('cell_key, value')
-        .in('cell_key', [
-          'pcp_carga_grade_config',
-          'pcp_carga_grade_cache',
-          'pcp_grade_cronograma_cache',
-          'pcp_grade_cronograma_cache_by_sheet',
-        ])
+        .select('value')
+        .eq('cell_key', 'pcp_carga_grade_config')
+        .maybeSingle()
 
-      for (const row of rows || []) {
-        if (row.cell_key === 'pcp_carga_grade_config' && row.value) {
-          const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value
-          if (Array.isArray(parsed?.sheetUrls) && parsed.sheetUrls.length > 0) {
-            configSheetUrls = parsed.sheetUrls
-          } else if (parsed?.sheetUrl) {
-            configSheetUrls = [String(parsed.sheetUrl).trim()]
-          }
-        }
-        if (row.cell_key === 'pcp_carga_grade_cache' && row.value) {
-          const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value
-          if (parsed?.spreadsheetId) cachedSpreadsheetId = String(parsed.spreadsheetId)
-          if (parsed?.tabs?.gradeGid) cachedGradeGid = String(parsed.tabs.gradeGid)
-        }
-        if (row.cell_key === 'pcp_grade_cronograma_cache' && row.value) {
-          const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value
-          if (parsed?.spreadsheetId) prevCronogramaSheetId = String(parsed.spreadsheetId)
-          if (Array.isArray(parsed?.rows)) prevCronogramaRows = parsed.rows
-        }
-        if (row.cell_key === 'pcp_grade_cronograma_cache_by_sheet' && row.value) {
-          const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value
-          if (parsed && typeof parsed === 'object') prevBySheet = parsed
+      if (cfgRow?.value) {
+        const parsed = typeof cfgRow.value === 'string' ? JSON.parse(cfgRow.value) : cfgRow.value
+        if (Array.isArray(parsed?.sheetUrls) && parsed.sheetUrls.length > 0) {
+          configSheetUrls = parsed.sheetUrls
+        } else if (parsed?.sheetUrl) {
+          configSheetUrls = [String(parsed.sheetUrl).trim()]
         }
       }
     } catch {}
@@ -527,34 +508,7 @@ export default async function handler(req, res) {
       new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) +
       (anyStale ? ' (parcial/cache)' : '')
 
-    try {
-      await supabase
-        .from('performance_metrics')
-        .upsert(
-          [
-            {
-              cell_key: 'pcp_grade_cronograma_cache',
-              value: JSON.stringify({
-                spreadsheetId,
-                sheetUrl,
-                sheetUrls,
-                dates,
-                rows,
-                count: rows.length,
-                sheetsMeta,
-                updated_at: updatedAt,
-              }),
-              updated_at: new Date().toISOString(),
-            },
-            {
-              cell_key: 'pcp_grade_cronograma_cache_by_sheet',
-              value: JSON.stringify(nextBySheet),
-              updated_at: new Date().toISOString(),
-            },
-          ],
-          { onConflict: 'cell_key' }
-        )
-    } catch {}
+    // Cache pesado (~740 KB) não é mais gravado no Supabase para preservar a cota de egress
 
     return res.json({
       success: true,

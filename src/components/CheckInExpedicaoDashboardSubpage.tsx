@@ -453,6 +453,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
   const [wisError, setWisError] = useState<string | null>(null)
   const pollTimerRef = useRef<number | null>(null)
   const lastManifestRef = useRef<string>('')
+  const lastCronoAutoSyncRef = useRef<number>(Date.now())
 
   const [autoCfg, setAutoCfg] = useState<CheckInAutoSyncConfig>(DEFAULT_CHECKIN_AUTOSYNC_CONFIG)
   const [draftAutoCfg, setDraftAutoCfg] = useState<CheckInAutoSyncConfig>(DEFAULT_CHECKIN_AUTOSYNC_CONFIG)
@@ -670,14 +671,19 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         if (latest?.manifest?.updated_at && latest.manifest.updated_at !== lastManifestRef.current) {
           lastManifestRef.current = latest.manifest.updated_at
           setDataset(latest)
-          // Atualiza também o Cronograma e as Comandas quando chega novo snapshot
-          fetchGradeCronograma()
-            .then(live => {
-              if (live.success && live.data?.rows && live.data.rows.length > 0) {
-                setCronogramaRows(live.data.rows)
-              }
-            })
-            .catch(() => {})
+          // Atualiza Comandas quando chega novo snapshot (R2, 0 egress Supabase)
+          // e limita a atualização automática do Cronograma a cada 10 minutos para economizar banda
+          const nowMs = Date.now()
+          if (nowMs - lastCronoAutoSyncRef.current >= 10 * 60 * 1000) {
+            lastCronoAutoSyncRef.current = nowMs
+            fetchGradeCronograma()
+              .then(live => {
+                if (live.success && live.data?.rows && live.data.rows.length > 0) {
+                  setCronogramaRows(live.data.rows)
+                }
+              })
+              .catch(() => {})
+          }
           fetchExpedicaoComandas(false)
             .then(res => {
               if (res.records.length > 0) setComandasList(res.records)
