@@ -5295,6 +5295,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           destino: string
           regiao: string
           pedidosSet: Set<string>
+          carteiraPedidosSet: Set<string>
           carteiraQtd: number
           carteiraCub: number
           processoQtd: number
@@ -5307,6 +5308,7 @@ export const PcpJsMartinsPage: React.FC = () => {
 
         const compDestMap = new Map<string, ComparativeDestinoItem>()
         const compGeralPedidosSet = new Set<string>()
+        const compGeralCarteiraPedidosSet = new Set<string>()
 
         enrichedForComparative.forEach(row => {
           const dest = row.calc_destino || 'OUTROS'
@@ -5319,6 +5321,7 @@ export const PcpJsMartinsPage: React.FC = () => {
               destino: dest,
               regiao: reg,
               pedidosSet: new Set<string>(),
+              carteiraPedidosSet: new Set<string>(),
               carteiraQtd: 0,
               carteiraCub: 0,
               processoQtd: 0,
@@ -5347,6 +5350,10 @@ export const PcpJsMartinsPage: React.FC = () => {
           } else {
             item.carteiraQtd += qtd
             item.carteiraCub += cub
+            if (row.calc_ped) {
+              item.carteiraPedidosSet.add(row.calc_ped)
+              compGeralCarteiraPedidosSet.add(row.calc_ped)
+            }
           }
           item.totalQtd += qtd
           item.totalCub += cub
@@ -5381,7 +5388,8 @@ export const PcpJsMartinsPage: React.FC = () => {
           totalCub: comparativeDestinos.reduce((acc, d) => acc + d.totalCub, 0),
           totalValor: comparativeDestinos.reduce((acc, d) => acc + d.totalValor, 0),
           totalPeso: comparativeDestinos.reduce((acc, d) => acc + d.totalPeso, 0),
-          totalPedidos: compGeralPedidosSet.size || comparativeDestinos.reduce((acc, d) => acc + d.pedidosSet.size, 0)
+          totalPedidos: compGeralPedidosSet.size || comparativeDestinos.reduce((acc, d) => acc + d.pedidosSet.size, 0),
+          carteiraPedidosList: Array.from(compGeralCarteiraPedidosSet)
         }
 
         // Agrupamento por Região para a Visão Comparativa
@@ -5408,9 +5416,12 @@ export const PcpJsMartinsPage: React.FC = () => {
             return regA.localeCompare(regB)
           })
           .map(([regiao, destinos]) => {
+            const regCarteiraPeds = new Set<string>()
+            destinos.forEach(d => d.carteiraPedidosSet.forEach(p => regCarteiraPeds.add(p)))
             return {
               regiao,
               destinos,
+              carteiraPedidosList: Array.from(regCarteiraPeds),
               carteiraQtd: destinos.reduce((acc, d) => acc + d.carteiraQtd, 0),
               carteiraCub: destinos.reduce((acc, d) => acc + d.carteiraCub, 0),
               processoQtd: destinos.reduce((acc, d) => acc + d.processoQtd, 0),
@@ -8582,7 +8593,36 @@ export const PcpJsMartinsPage: React.FC = () => {
                                     {showCarteira && (
                                       <>
                                         <td className="py-1 px-2 text-center text-[10.5px] font-black text-slate-800 whitespace-nowrap font-mono">
-                                          {group.carteiraQtd > 0 ? Math.round(group.carteiraQtd).toLocaleString('pt-BR') : '-'}
+                                          {group.carteiraQtd > 0 ? (
+                                            <div className="inline-flex items-center justify-center gap-1">
+                                              <span>{Math.round(group.carteiraQtd).toLocaleString('pt-BR')}</span>
+                                              {group.carteiraPedidosList.length > 0 && (
+                                                <button
+                                                  type="button"
+                                                  onClick={e => {
+                                                    e.stopPropagation()
+                                                    handleCopyPedidosList(
+                                                      group.carteiraPedidosList,
+                                                      `comp-carteira-reg-${group.regiao}`,
+                                                      'pedido'
+                                                    )
+                                                  }}
+                                                  title={`Copiar ${group.carteiraPedidosList.length} pedido(s) em carteira de ${group.regiao}`}
+                                                  className={`p-0.5 rounded transition-all cursor-pointer ${
+                                                    copiedPedidosKey === `comp-carteira-reg-${group.regiao}`
+                                                      ? 'text-emerald-600 opacity-100'
+                                                      : 'text-slate-500 hover:text-blue-700 hover:bg-blue-100 opacity-80 hover:opacity-100'
+                                                  }`}
+                                                >
+                                                  {copiedPedidosKey === `comp-carteira-reg-${group.regiao}` ? (
+                                                    <Check size={11} />
+                                                  ) : (
+                                                    <Copy size={11} />
+                                                  )}
+                                                </button>
+                                              )}
+                                            </div>
+                                          ) : '-'}
                                         </td>
                                         <td className="py-1 px-2 text-center text-[10.5px] font-black text-slate-900 whitespace-nowrap font-mono">
                                           {group.carteiraCub > 0 ? (
@@ -8657,7 +8697,36 @@ export const PcpJsMartinsPage: React.FC = () => {
                                     {showCarteira && (
                                       <>
                                         <td className="py-1.5 px-2 text-center text-slate-700 font-mono font-medium whitespace-nowrap">
-                                          {row.carteiraQtd > 0 ? Math.round(row.carteiraQtd).toLocaleString('pt-BR') : '-'}
+                                          {row.carteiraQtd > 0 ? (
+                                            <div className="inline-flex items-center justify-center gap-1 group/copy">
+                                              <span>{Math.round(row.carteiraQtd).toLocaleString('pt-BR')}</span>
+                                              {row.carteiraPedidosSet.size > 0 && (
+                                                <button
+                                                  type="button"
+                                                  onClick={e => {
+                                                    e.stopPropagation()
+                                                    handleCopyPedidosList(
+                                                      Array.from(row.carteiraPedidosSet),
+                                                      `comp-carteira-${row.destino}`,
+                                                      'pedido'
+                                                    )
+                                                  }}
+                                                  title={`Copiar ${row.carteiraPedidosSet.size} pedido(s) em carteira de ${row.destino}`}
+                                                  className={`p-0.5 rounded transition-all cursor-pointer ${
+                                                    copiedPedidosKey === `comp-carteira-${row.destino}`
+                                                      ? 'text-emerald-600 opacity-100'
+                                                      : 'text-slate-400 hover:text-blue-600 hover:bg-blue-50 opacity-70 hover:opacity-100'
+                                                  }`}
+                                                >
+                                                  {copiedPedidosKey === `comp-carteira-${row.destino}` ? (
+                                                    <Check size={11} />
+                                                  ) : (
+                                                    <Copy size={11} />
+                                                  )}
+                                                </button>
+                                              )}
+                                            </div>
+                                          ) : '-'}
                                         </td>
                                         <td className="py-1.5 px-2 text-center text-slate-800 font-mono font-bold whitespace-nowrap">
                                           {row.carteiraCub > 0 ? (
@@ -8711,7 +8780,36 @@ export const PcpJsMartinsPage: React.FC = () => {
                                     {showCarteira && (
                                       <>
                                         <td className="py-1 px-2 text-center text-[10.5px] font-black text-slate-800 whitespace-nowrap font-mono">
-                                          {group.carteiraQtd > 0 ? Math.round(group.carteiraQtd).toLocaleString('pt-BR') : '-'}
+                                          {group.carteiraQtd > 0 ? (
+                                            <div className="inline-flex items-center justify-center gap-1">
+                                              <span>{Math.round(group.carteiraQtd).toLocaleString('pt-BR')}</span>
+                                              {group.carteiraPedidosList.length > 0 && (
+                                                <button
+                                                  type="button"
+                                                  onClick={e => {
+                                                    e.stopPropagation()
+                                                    handleCopyPedidosList(
+                                                      group.carteiraPedidosList,
+                                                      `comp-carteira-reg-${group.regiao}`,
+                                                      'pedido'
+                                                    )
+                                                  }}
+                                                  title={`Copiar ${group.carteiraPedidosList.length} pedido(s) em carteira de ${group.regiao}`}
+                                                  className={`p-0.5 rounded transition-all cursor-pointer ${
+                                                    copiedPedidosKey === `comp-carteira-reg-${group.regiao}`
+                                                      ? 'text-emerald-600 opacity-100'
+                                                      : 'text-slate-500 hover:text-blue-700 hover:bg-blue-100 opacity-80 hover:opacity-100'
+                                                  }`}
+                                                >
+                                                  {copiedPedidosKey === `comp-carteira-reg-${group.regiao}` ? (
+                                                    <Check size={11} />
+                                                  ) : (
+                                                    <Copy size={11} />
+                                                  )}
+                                                </button>
+                                              )}
+                                            </div>
+                                          ) : '-'}
                                         </td>
                                         <td className="py-1 px-2 text-center text-[10.5px] font-black text-slate-900 whitespace-nowrap font-mono">
                                           {group.carteiraCub > 0 ? (
@@ -8759,7 +8857,34 @@ export const PcpJsMartinsPage: React.FC = () => {
                             {showCarteira && (
                               <>
                                 <td className="py-2.5 px-2 text-center font-mono font-bold text-sky-200">
-                                  {Math.round(compTotals.carteiraQtd).toLocaleString('pt-BR')}
+                                  <div className="inline-flex items-center justify-center gap-1">
+                                    <span>{Math.round(compTotals.carteiraQtd).toLocaleString('pt-BR')}</span>
+                                    {compTotals.carteiraPedidosList.length > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={e => {
+                                          e.stopPropagation()
+                                          handleCopyPedidosList(
+                                            compTotals.carteiraPedidosList,
+                                            'comp-carteira-total-geral',
+                                            'pedido'
+                                          )
+                                        }}
+                                        title={`Copiar todos os ${compTotals.carteiraPedidosList.length} pedido(s) em carteira`}
+                                        className={`p-0.5 rounded transition-all cursor-pointer ${
+                                          copiedPedidosKey === 'comp-carteira-total-geral'
+                                            ? 'text-emerald-300 opacity-100'
+                                            : 'text-sky-300/80 hover:text-white hover:bg-white/15'
+                                        }`}
+                                      >
+                                        {copiedPedidosKey === 'comp-carteira-total-geral' ? (
+                                          <Check size={12} />
+                                        ) : (
+                                          <Copy size={12} />
+                                        )}
+                                      </button>
+                                    )}
+                                  </div>
                                 </td>
                                 <td className="py-2.5 px-2 text-center font-mono font-black text-sky-100">
                                   {compTotals.carteiraCub > 0 ? (
