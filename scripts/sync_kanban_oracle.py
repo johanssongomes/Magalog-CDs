@@ -80,13 +80,20 @@ R2_PREFIX = "kanban-cd994"
 SYNC_CMD_KEY = "kanban_sync_command"
 
 # Carrega .env (sem expor segredos no código)
-if ENV_PATH.exists():
-    with open(ENV_PATH, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                k, v = line.split("=", 1)
-                os.environ.setdefault(k.strip(), v.strip())
+for env_candidate in [
+    BASE_DIR / ".env",
+    Path(__file__).resolve().parent / ".env",
+    Path.cwd() / ".env",
+    Path.home() / "Desktop" / "Magalog CDs" / ".env",
+    Path.home() / "Desktop" / ".env",
+]:
+    if env_candidate.exists() and env_candidate.is_file():
+        with open(env_candidate, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    os.environ.setdefault(k.strip(), v.strip())
 
 SUPABASE_URL = os.environ.get("VITE_SUPABASE_URL", "https://lihxhfcduoaftsvxhsio.supabase.co").rstrip("/")
 SUPABASE_KEY = (
@@ -99,8 +106,14 @@ R2_BUCKET = os.environ.get("R2_BUCKET", "magalog-dados").strip() or "magalog-dad
 R2_ACCESS_KEY_ID = os.environ.get("R2_ACCESS_KEY_ID", "").strip()
 R2_SECRET_ACCESS_KEY = os.environ.get("R2_SECRET_ACCESS_KEY", "").strip()
 
-ORACLE_USER = os.environ.get("ORACLE_USER", "JOH_GOMES")
-ORACLE_PWD = os.environ.get("ORACLE_PWD", "")
+ORACLE_USER = os.environ.get("ORACLE_USER", "JOH_GOMES").strip()
+ORACLE_PWD = (
+    os.environ.get("ORACLE_PWD", "")
+    or os.environ.get("ORACLE_PASS", "")
+    or os.environ.get("ORACLE_PASSWORD", "")
+).strip()
+WIS_USER = os.environ.get("WIS_USER", ORACLE_USER).strip()
+WIS_PWD = (os.environ.get("WIS_PWD", "") or ORACLE_PWD).strip()
 
 # Conexão -> (aba destino no Kanban, chave DSN)
 DYNAMIC_CONNECTIONS = {
@@ -162,14 +175,16 @@ def serialize_cell(val):
 
 
 def connect_oracle(dsn_kind: str):
-    """Conecta via oracledb (thin/thick) ou cx_Oracle usando .env."""
-    try:
-        import oracledb as ora_mod
-    except ImportError:
-        import cx_Oracle as ora_mod  # type: ignore
+    """Conecta via oracledb/cx_Oracle (com fallback para pyodbc DSN) usando variáveis do .env."""
+    user = WIS_USER if dsn_kind == "WIS" else ORACLE_USER
+    pwd = WIS_PWD if dsn_kind == "WIS" else ORACLE_PWD
+    missing_var = "WIS_PWD" if dsn_kind == "WIS" else "ORACLE_PWD"
 
-    if not ORACLE_PWD:
-        raise RuntimeError("ORACLE_PWD não configurado no .env.")
+    if not pwd:
+        raise RuntimeError(
+            f"{missing_var} (ou ORACLE_PWD) não configurado no .env. "
+            "Adicione as credenciais Oracle/WIS no .env da pasta do script."
+        )
 
     if dsn_kind == "MLPDW":
         dsn_candidates = [
@@ -177,22 +192,47 @@ def connect_oracle(dsn_kind: str):
             f"{os.environ.get('ORACLE_HOST', 'mlpdwpkg.magazineluiza.intranet')}:{os.environ.get('ORACLE_PORT', '1524')}/{os.environ.get('ORACLE_SERVICE', 'MLPDW')}",
             os.environ.get("ORACLE_DSN", "MLPDW"),
         ]
+        odbc_candidates = ["MLPDW", "WIS"]
     else:
         dsn_candidates = [
             os.environ.get("ORACLE_DSN_WIS", "").strip(),
             os.environ.get("ORACLE_WIS_DSN", "").strip(),
+            os.environ.get("WIS_DSN", "").strip(),
             "WIS",
             "MLPSI2",
         ]
+        odbc_candidates = [os.environ.get("WIS_DSN", "wis").strip() or "wis", "WIS"]
 
     last_err = None
-    for dsn in [d for d in dsn_candidates if d]:
+    try:
         try:
-            conn = ora_mod.connect(user=ORACLE_USER, password=ORACLE_PWD, dsn=dsn)
-            print(f"[KANBAN] Conectado em Oracle ({dsn_kind} via '{dsn}').", flush=True)
-            return conn
-        except Exception as e:
-            last_err = e
+            import oracledb as ora_mod
+        except ImportError:
+            import cx_Oracle as ora_mod  # type: ignore
+
+        for dsn in [d for d in dsn_candidates if d]:
+            try:
+                conn = ora_mod.connect(user=user, password=pwd, dsn=dsn)
+                print(f"[KANBAN] Conectado em Oracle ({dsn_kind} via '{dsn}').", flush=True)
+                return conn
+            except Exception as e:
+                last_err = e
+    except Exception as e:
+        last_err = e
+
+    # Fallback para pyodbc usando o DSN configurado no Windows (igual ao Excel)
+    try:
+        import pyodbc
+        for odbc_dsn in odbc_candidates:
+            try:
+                conn = pyodbc.connect(f"DSN={odbc_dsn};UID={user};PWD={pwd}", timeout=20)
+                print(f"[KANBAN] Conectado em ODBC ({dsn_kind} via DSN='{odbc_dsn}').", flush=True)
+                return conn
+            except Exception as e:
+                last_err = e
+    except Exception as e:
+        last_err = e
+
     raise RuntimeError(f"Falha ao conectar no Oracle ({dsn_kind}): {last_err}")
 
 
