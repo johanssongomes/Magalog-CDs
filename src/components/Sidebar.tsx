@@ -23,7 +23,8 @@ import {
   Bell,
   SlidersHorizontal,
   Store,
-  Cpu
+  Cpu,
+  Kanban
 } from 'lucide-react'
 import { useAuth } from '../lib/authContext'
 import { OnlineUsersModal } from './OnlineUsersModal'
@@ -120,6 +121,12 @@ export const navItems: NavItem[] = [
     label: 'Usuários & Permissões',
     description: 'Controle de Acessos e Usuários',
     icon: <Users size={20} />
+  },
+  {
+    id: 'kanban',
+    label: 'Kanban',
+    description: 'Kanban Porta-Paletes CD 994 & Pulmão P04 (WIS)',
+    icon: <Kanban size={20} />
   }
 ]
 

@@ -165,29 +165,31 @@ export const AVAILABLE_SUBPAGES: { id: string; pageId: string; label: string }[]
   { id: 'sub-agenda-meetings', pageId: 'agenda', label: 'Agenda • Reuniões' },
   { id: 'sub-agenda-minutes', pageId: 'agenda', label: 'Agenda • Atas (ATAs)' },
   { id: 'sub-agenda-actions', pageId: 'agenda', label: 'Agenda • Planos de Ação' },
-  { id: 'sub-agenda-events', pageId: 'agenda', label: 'Agenda • Eventos' }
+  { id: 'sub-agenda-events', pageId: 'agenda', label: 'Agenda • Eventos' },
+  // Kanban
+  { id: 'sub-kanban-painel', pageId: 'kanban', label: 'Kanban • Porta-Paletes CD 994' }
 ]
 
 // Permissões padrão por cargo / senioridade
 export const getDefaultPagesForCargo = (cargo: string): string[] => {
   const c = (cargo || '').trim().toUpperCase()
   if (c === 'ADMIN' || c === 'ADMINISTRADOR' || c.startsWith('ADMIN ') || c.endsWith(' ADMIN') || c.includes('DIRETOR')) {
-    return ['dashboard', 'performance', 'supply-lojas', 'pcp-js-martins', 'catalog', 'pmts', 'agenda', 'budget', 'inventory', 'settings', 'links', 'users']
+    return ['dashboard', 'performance', 'supply-lojas', 'pcp-js-martins', 'catalog', 'pmts', 'agenda', 'budget', 'inventory', 'settings', 'links', 'users', 'kanban']
   }
   if (c.includes('GERENTE')) {
-    return ['dashboard', 'performance', 'supply-lojas', 'pcp-js-martins', 'catalog', 'pmts', 'agenda', 'budget', 'inventory', 'links']
+    return ['dashboard', 'performance', 'supply-lojas', 'pcp-js-martins', 'catalog', 'pmts', 'agenda', 'budget', 'inventory', 'links', 'kanban']
   }
   if (c.includes('COORDENADOR')) {
-    return ['dashboard', 'performance', 'supply-lojas', 'pcp-js-martins', 'catalog', 'pmts', 'agenda', 'budget', 'inventory', 'links']
+    return ['dashboard', 'performance', 'supply-lojas', 'pcp-js-martins', 'catalog', 'pmts', 'agenda', 'budget', 'inventory', 'links', 'kanban']
   }
   if (c.includes('SUPERVISOR')) {
-    return ['dashboard', 'performance', 'supply-lojas', 'pcp-js-martins', 'catalog', 'pmts', 'agenda', 'inventory', 'links']
+    return ['dashboard', 'performance', 'supply-lojas', 'pcp-js-martins', 'catalog', 'pmts', 'agenda', 'inventory', 'links', 'kanban']
   }
   if (c.includes('LIDER') || c.includes('LÍDER')) {
-    return ['dashboard', 'performance', 'supply-lojas', 'pcp-js-martins', 'catalog', 'agenda', 'inventory', 'links']
+    return ['dashboard', 'performance', 'supply-lojas', 'pcp-js-martins', 'catalog', 'agenda', 'inventory', 'links', 'kanban']
   }
   if (c.includes('ANALISTA') || c.includes('CONSULTOR')) {
-    return ['dashboard', 'performance', 'supply-lojas', 'pcp-js-martins', 'pmts', 'agenda', 'inventory', 'links']
+    return ['dashboard', 'performance', 'supply-lojas', 'pcp-js-martins', 'pmts', 'agenda', 'inventory', 'links', 'kanban']
   }
   // Conferentes, Operadores, Assistentes, Médicos, etc.
   return ['dashboard', 'performance', 'supply-lojas', 'pcp-js-martins', 'agenda', 'inventory', 'links']

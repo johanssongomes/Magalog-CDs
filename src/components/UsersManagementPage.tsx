@@ -68,7 +68,8 @@ const AVAILABLE_PAGES = [
   { id: 'inventory', label: 'Banco de Horas', icon: <Clock size={14} /> },
   { id: 'settings', label: 'Central Operacional', icon: <Settings size={14} /> },
   { id: 'links', label: 'Links Úteis', icon: <Globe size={14} /> },
-  { id: 'users', label: 'Gestão de Usuários', icon: <Users size={14} /> }
+  { id: 'users', label: 'Gestão de Usuários', icon: <Users size={14} /> },
+  { id: 'kanban', label: 'Kanban', icon: <FolderKanban size={14} /> }
 ]
 
 const CARGOS_DISPONIVEIS = [

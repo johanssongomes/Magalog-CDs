@@ -10,6 +10,7 @@ import { BankHoursPage } from './components/BankHoursPage'
 import { CentralOperacionalPage } from './components/CentralOperacionalPage'
 import { PmtsPage } from './components/PmtsPage'
 import { UsersManagementPage } from './components/UsersManagementPage'
+import { KanbanPage } from './components/KanbanPage'
 import { BudgetManagementPage } from './components/BudgetManagementPage'
 import { LinksPage } from './components/LinksPage'
 import { CorporateAgendaPage } from './components/CorporateAgendaPage'
@@ -186,8 +187,9 @@ function AppContent() {
               {activeTab === 'links' && <LinksPage />}
               {activeTab === 'agenda' && <CorporateAgendaPage />}
               {activeTab === 'users' && <UsersManagementPage />}
+              {activeTab === 'kanban' && <KanbanPage />}
               {activeTab === 'profile' && <ProfilePage />}
-              {activeTab !== 'dashboard' && activeTab !== 'catalog' && activeTab !== 'performance' && activeTab !== 'supply-lojas' && activeTab !== 'pcp-js-martins' && activeTab !== 'budget' && activeTab !== 'inventory' && activeTab !== 'pmts' && activeTab !== 'reports' && activeTab !== 'settings' && activeTab !== 'central-operacional' && activeTab !== 'links' && activeTab !== 'agenda' && activeTab !== 'users' && activeTab !== 'profile' && (
+              {activeTab !== 'dashboard' && activeTab !== 'catalog' && activeTab !== 'performance' && activeTab !== 'supply-lojas' && activeTab !== 'pcp-js-martins' && activeTab !== 'budget' && activeTab !== 'inventory' && activeTab !== 'pmts' && activeTab !== 'reports' && activeTab !== 'settings' && activeTab !== 'central-operacional' && activeTab !== 'links' && activeTab !== 'agenda' && activeTab !== 'users' && activeTab !== 'kanban' && activeTab !== 'profile' && (
                 <BlankPage 
                   title={activeItem.label} 
                   description={`Esta é a ${activeItem.description}. Você pode preencher este espaço com componentes, listas e formulários conforme desenvolver a aplicação.`} 
