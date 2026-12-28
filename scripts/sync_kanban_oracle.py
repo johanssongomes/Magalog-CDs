@@ -88,12 +88,15 @@ for env_candidate in [
     Path.home() / "Desktop" / ".env",
 ]:
     if env_candidate.exists() and env_candidate.is_file():
-        with open(env_candidate, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line and not line.startswith("#") and "=" in line:
-                    k, v = line.split("=", 1)
-                    os.environ.setdefault(k.strip(), v.strip())
+        try:
+            with open(env_candidate, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if line and not line.startswith("#") and "=" in line:
+                        k, v = line.split("=", 1)
+                        os.environ.setdefault(k.strip(), v.strip())
+        except OSError:
+            pass
 
 SUPABASE_URL = os.environ.get("VITE_SUPABASE_URL", "https://lihxhfcduoaftsvxhsio.supabase.co").rstrip("/")
 SUPABASE_KEY = (
@@ -250,26 +253,97 @@ def fetch_query_aoa(conn, sql: str):
         cur.close()
 
 
-def read_static_sheets_from_xlsx(xlsx_path: Path) -> dict:
-    import openpyxl
+def _col_letters_to_idx(ref: str) -> int:
+    m = re.match(r"([A-Za-z]+)", ref or "")
+    if not m:
+        return 0
+    idx = 0
+    for ch in m.group(1).upper():
+        idx = idx * 26 + (ord(ch) - ord("A") + 1)
+    return idx - 1
 
+
+def read_static_sheets_from_xlsx(xlsx_path: Path) -> dict:
+    """Lê as abas auxiliares direto do .xlsx usando apenas stdlib (zipfile + xml), sem depender de openpyxl."""
     out = {}
-    wb = openpyxl.load_workbook(xlsx_path, read_only=True, data_only=True)
-    try:
-        available = {s.strip().upper(): s for s in wb.sheetnames}
-        for target in STATIC_SHEETS:
-            real_name = available.get(target.strip().upper())
-            if not real_name:
+    ns_main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    ns_rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    targets_upper = {t.strip().upper() for t in STATIC_SHEETS}
+
+    with zipfile.ZipFile(xlsx_path, "r") as z:
+        names = set(z.namelist())
+
+        # 1) Shared Strings
+        shared_strings = []
+        if "xl/sharedStrings.xml" in names:
+            ss_root = ET.fromstring(z.read("xl/sharedStrings.xml"))
+            for si in ss_root.findall(f"{{{ns_main}}}si"):
+                parts = [t.text or "" for t in si.iter(f"{{{ns_main}}}t")]
+                shared_strings.append("".join(parts))
+
+        # 2) Relacionamentos rId -> target path
+        rels = {}
+        if "xl/_rels/workbook.xml.rels" in names:
+            r_root = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+            for rel in r_root:
+                rid = rel.attrib.get("Id")
+                tgt = rel.attrib.get("Target", "").lstrip("/")
+                if rid and tgt:
+                    rels[rid] = tgt if tgt.startswith("xl/") else f"xl/{tgt}"
+
+        # 3) Mapeia nomes das abas -> arquivo XML
+        wb_root = ET.fromstring(z.read("xl/workbook.xml"))
+        for sh in wb_root.iter(f"{{{ns_main}}}sheet"):
+            sname = sh.attrib.get("name", "")
+            if sname.strip().upper() not in targets_upper:
                 continue
-            ws = wb[real_name]
+            rid = sh.attrib.get(f"{{{ns_rel}}}id", "")
+            target_xml = rels.get(rid, "")
+            if not target_xml or target_xml not in names:
+                continue
+
+            ws_root = ET.fromstring(z.read(target_xml))
             aoa = []
-            for row in ws.iter_rows(values_only=True):
-                if any(v is not None and str(v).strip() != "" for v in row):
-                    aoa.append([serialize_cell(v) for v in row])
+            max_cols = 0
+            for row_el in ws_root.iter(f"{{{ns_main}}}row"):
+                cells = {}
+                for c_el in row_el.findall(f"{{{ns_main}}}c"):
+                    ref = c_el.attrib.get("r", "")
+                    col_idx = _col_letters_to_idx(ref)
+                    ctype = c_el.attrib.get("t", "")
+                    val = ""
+                    if ctype == "s":
+                        v_el = c_el.find(f"{{{ns_main}}}v")
+                        if v_el is not None and v_el.text is not None:
+                            try:
+                                val = shared_strings[int(v_el.text)]
+                            except Exception:
+                                val = v_el.text
+                    elif ctype == "inlineStr":
+                        val = "".join(t.text or "" for t in c_el.iter(f"{{{ns_main}}}t"))
+                    elif ctype == "b":
+                        v_el = c_el.find(f"{{{ns_main}}}v")
+                        val = (v_el is not None and v_el.text == "1")
+                    else:
+                        v_el = c_el.find(f"{{{ns_main}}}v")
+                        if v_el is not None and v_el.text is not None:
+                            txt = v_el.text
+                            try:
+                                num = float(txt)
+                                val = int(num) if num.is_integer() and "." not in txt and "e" not in txt.lower() else num
+                            except ValueError:
+                                val = txt
+                    cells[col_idx] = val
+                    if col_idx + 1 > max_cols:
+                        max_cols = col_idx + 1
+                if cells and any(v != "" and v is not None for v in cells.values()):
+                    row_list = [cells.get(i, "") for i in range(max_cols)]
+                    aoa.append(row_list)
             if aoa:
-                out[real_name.strip() if real_name.strip().upper() == "AREA" else real_name] = aoa
-    finally:
-        wb.close()
+                # Pad todas as linhas ao mesmo número de colunas
+                norm_aoa = [r + [""] * (max_cols - len(r)) for r in aoa]
+                out_key = sname.strip() if sname.strip().upper() == "AREA" else sname
+                out[out_key] = norm_aoa
     return out
 
 
