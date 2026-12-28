@@ -1,0 +1,383 @@
+"""
+Sincronizador Kanban CD 994 (Oracle WIS50 / MLPDW -> Cloudflare R2)
+==================================================================
+Extrai as 6 queries SQL oficiais diretamente de:
+  Kankan automatico/CarteiraV0.xlsx (xl/connections.xml)
+Executa no Oracle (WIS50/MLPSI2 e MLPDW), combina com as abas auxiliares
+estáticas (CAD_CLASSE, CAD_PRODUTO, area , FREQUENCIA, END_WIS, TAREFA) e
+publica o snapshot JSON no Cloudflare R2 em kanban-cd994/.
+
+Uso:
+  py scripts/sync_kanban_oracle.py --once    (executa 1 vez e encerra)
+  py scripts/sync_kanban_oracle.py           (ouve o botão "Atualizar Kanban" no site)
+"""
+
+import argparse
+import datetime
+import hashlib
+import hmac
+import json
+import os
+import re
+import sys
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
+
+import requests
+import urllib3
+
+urllib3.disable_warnings()
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+ENV_PATH = BASE_DIR / ".env"
+XLSX_PATH = BASE_DIR / "Kankan automatico" / "CarteiraV0.xlsx"
+R2_PREFIX = "kanban-cd994"
+SYNC_CMD_KEY = "kanban_sync_command"
+
+# Carrega .env (sem expor segredos no código)
+if ENV_PATH.exists():
+    with open(ENV_PATH, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip())
+
+SUPABASE_URL = os.environ.get("VITE_SUPABASE_URL", "https://lihxhfcduoaftsvxhsio.supabase.co").rstrip("/")
+SUPABASE_KEY = (
+    os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+    or os.environ.get("VITE_SUPABASE_ANON_KEY", "sb_publishable_5nov7U2W5WelFQnB_c8vJQ_4D8gI4Sh")
+)
+
+R2_ACCOUNT_ID = os.environ.get("R2_ACCOUNT_ID", "").strip()
+R2_BUCKET = os.environ.get("R2_BUCKET", "magalog-dados").strip() or "magalog-dados"
+R2_ACCESS_KEY_ID = os.environ.get("R2_ACCESS_KEY_ID", "").strip()
+R2_SECRET_ACCESS_KEY = os.environ.get("R2_SECRET_ACCESS_KEY", "").strip()
+
+ORACLE_USER = os.environ.get("ORACLE_USER", "JOH_GOMES")
+ORACLE_PWD = os.environ.get("ORACLE_PWD", "")
+
+# Conexão -> (aba destino no Kanban, chave DSN)
+DYNAMIC_CONNECTIONS = {
+    "ABAIXAR": ("ABAIXAR", "WIS"),
+    "ALTO": ("ALTO", "WIS"),
+    "BASE CARTEIRA": ("BASE_CARTEIRA", "MLPDW"),
+    "BASE ENDERECOS 360": ("BASE_ENDERECOS", "WIS"),
+    "NORMA": ("BASE_NORMA", "WIS"),
+    "REVERSA A": ("REVERSA", "WIS"),
+}
+
+STATIC_SHEETS = ["CAD_CLASSE", "CAD_PRODUTO", "area ", "FREQUENCIA", "END_WIS", "TAREFA"]
+
+SESSION = requests.Session()
+
+
+def decode_excel_sql(raw: str) -> str:
+    """Decodifica escapes _x000d__x000a_ usados pelo Excel em connections.xml."""
+    sql = re.sub(r"_x([0-9A-Fa-f]{4})_", lambda m: chr(int(m.group(1), 16)), raw or "")
+    return sql.strip().rstrip(";").strip()
+
+
+def slugify_sheet(name: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9]+", "_", name.strip().lower()).strip("_")
+
+
+def extract_sql_queries_from_xlsx(xlsx_path: Path) -> dict:
+    if not xlsx_path.exists():
+        raise FileNotFoundError(f"Planilha não encontrada: {xlsx_path}")
+    with zipfile.ZipFile(xlsx_path, "r") as z:
+        raw = z.read("xl/connections.xml").decode("utf-8", errors="replace")
+    root = ET.fromstring(raw)
+    ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    queries = {}
+    for conn in root.findall("m:connection", ns):
+        cname = conn.attrib.get("name", "").strip()
+        if cname not in DYNAMIC_CONNECTIONS:
+            continue
+        db = conn.find("m:dbPr", ns)
+        if db is None:
+            continue
+        cmd = decode_excel_sql(db.attrib.get("command", ""))
+        if cmd:
+            target_sheet, dsn_kind = DYNAMIC_CONNECTIONS[cname]
+            queries[target_sheet] = (cname, dsn_kind, cmd)
+    return queries
+
+
+def serialize_cell(val):
+    if val is None:
+        return ""
+    if isinstance(val, datetime.datetime):
+        return val.strftime("%d/%m/%Y %H:%M:%S")
+    if isinstance(val, datetime.date):
+        return val.strftime("%d/%m/%Y")
+    if isinstance(val, (int, float, bool)):
+        return val
+    return str(val)
+
+
+def connect_oracle(dsn_kind: str):
+    """Conecta via oracledb (thin/thick) ou cx_Oracle usando .env."""
+    try:
+        import oracledb as ora_mod
+    except ImportError:
+        import cx_Oracle as ora_mod  # type: ignore
+
+    if not ORACLE_PWD:
+        raise RuntimeError("ORACLE_PWD não configurado no .env.")
+
+    if dsn_kind == "MLPDW":
+        dsn_candidates = [
+            os.environ.get("ORACLE_DSN_MLPDW", "").strip(),
+            f"{os.environ.get('ORACLE_HOST', 'mlpdwpkg.magazineluiza.intranet')}:{os.environ.get('ORACLE_PORT', '1524')}/{os.environ.get('ORACLE_SERVICE', 'MLPDW')}",
+            os.environ.get("ORACLE_DSN", "MLPDW"),
+        ]
+    else:
+        dsn_candidates = [
+            os.environ.get("ORACLE_DSN_WIS", "").strip(),
+            os.environ.get("ORACLE_WIS_DSN", "").strip(),
+            "WIS",
+            "MLPSI2",
+        ]
+
+    last_err = None
+    for dsn in [d for d in dsn_candidates if d]:
+        try:
+            conn = ora_mod.connect(user=ORACLE_USER, password=ORACLE_PWD, dsn=dsn)
+            print(f"[KANBAN] Conectado em Oracle ({dsn_kind} via '{dsn}').", flush=True)
+            return conn
+        except Exception as e:
+            last_err = e
+    raise RuntimeError(f"Falha ao conectar no Oracle ({dsn_kind}): {last_err}")
+
+
+def fetch_query_aoa(conn, sql: str):
+    cur = conn.cursor()
+    cur.arraysize = 1000
+    try:
+        cur.execute(sql)
+        headers = [str(col[0]) for col in cur.description]
+        rows = [headers]
+        for r in cur:
+            rows.append([serialize_cell(v) for v in r])
+        return rows
+    finally:
+        cur.close()
+
+
+def read_static_sheets_from_xlsx(xlsx_path: Path) -> dict:
+    import openpyxl
+
+    out = {}
+    wb = openpyxl.load_workbook(xlsx_path, read_only=True, data_only=True)
+    try:
+        available = {s.strip().upper(): s for s in wb.sheetnames}
+        for target in STATIC_SHEETS:
+            real_name = available.get(target.strip().upper())
+            if not real_name:
+                continue
+            ws = wb[real_name]
+            aoa = []
+            for row in ws.iter_rows(values_only=True):
+                if any(v is not None and str(v).strip() != "" for v in row):
+                    aoa.append([serialize_cell(v) for v in row])
+            if aoa:
+                out[real_name.strip() if real_name.strip().upper() == "AREA" else real_name] = aoa
+    finally:
+        wb.close()
+    return out
+
+
+def r2_put(object_key: str, data_bytes: bytes, content_type: str = "application/json; charset=utf-8"):
+    if not (R2_ACCOUNT_ID and R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY):
+        raise RuntimeError("Variáveis R2_* ausentes no .env.")
+
+    clean_key = object_key.lstrip("/")
+    host = f"{R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+    path = f"/{R2_BUCKET}/{clean_key}"
+    now = datetime.datetime.now(datetime.timezone.utc)
+    amz_date = now.strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = now.strftime("%Y%m%d")
+    region = "auto"
+    service = "s3"
+
+    payload_hash = hashlib.sha256(data_bytes).hexdigest()
+    headers_to_sign = {
+        "content-type": content_type,
+        "host": host,
+        "x-amz-content-sha256": payload_hash,
+        "x-amz-date": amz_date,
+    }
+    signed_keys = sorted(headers_to_sign.keys())
+    canonical_headers = "".join(f"{k}:{headers_to_sign[k]}\n" for k in signed_keys)
+    signed_headers = ";".join(signed_keys)
+    canonical_req = "\n".join(["PUT", path, "", canonical_headers, signed_headers, payload_hash])
+    cred_scope = f"{date_stamp}/{region}/{service}/aws4_request"
+    string_to_sign = "\n".join([
+        "AWS4-HMAC-SHA256",
+        amz_date,
+        cred_scope,
+        hashlib.sha256(canonical_req.encode("utf-8")).hexdigest(),
+    ])
+
+    def _sign(k: bytes, msg: str) -> bytes:
+        return hmac.new(k, msg.encode("utf-8"), hashlib.sha256).digest()
+
+    k_date = _sign(("AWS4" + R2_SECRET_ACCESS_KEY).encode("utf-8"), date_stamp)
+    k_region = _sign(k_date, region)
+    k_service = _sign(k_region, service)
+    k_signing = _sign(k_service, "aws4_request")
+    sig = hmac.new(k_signing, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    auth = f"AWS4-HMAC-SHA256 Credential={R2_ACCESS_KEY_ID}/{cred_scope}, SignedHeaders={signed_headers}, Signature={sig}"
+    r = SESSION.put(
+        f"https://{host}{path}",
+        data=data_bytes,
+        headers={
+            "Content-Type": content_type,
+            "x-amz-content-sha256": payload_hash,
+            "x-amz-date": amz_date,
+            "Authorization": auth,
+        },
+        timeout=60,
+        verify=False,
+    )
+    if r.status_code not in (200, 201, 204):
+        raise RuntimeError(f"R2 HTTP {r.status_code}: {r.text[:200]}")
+
+
+def update_sync_status(payload: dict):
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    payload["updated_at"] = now_iso
+    try:
+        SESSION.post(
+            f"{SUPABASE_URL}/rest/v1/performance_metrics?on_conflict=cell_key",
+            headers={
+                "apikey": SUPABASE_KEY,
+                "Authorization": f"Bearer {SUPABASE_KEY}",
+                "Content-Type": "application/json",
+                "Prefer": "resolution=merge-duplicates",
+            },
+            json=[{"cell_key": SYNC_CMD_KEY, "value": json.dumps(payload, ensure_ascii=False), "updated_at": now_iso}],
+            timeout=15,
+            verify=False,
+        )
+    except Exception as e:
+        print(f"[KANBAN] Aviso ao atualizar status: {e}", flush=True)
+
+
+def run_kanban_sync():
+    t0 = time.time()
+    update_sync_status({"status": "running", "step": "Extraindo queries de CarteiraV0.xlsx...", "progress": 5})
+
+    queries = extract_sql_queries_from_xlsx(XLSX_PATH)
+    print(f"[KANBAN] {len(queries)} queries dinâmicas carregadas: {list(queries.keys())}", flush=True)
+
+    sheets_aoa = {}
+    conns = {}
+    try:
+        # 1) Executa as 6 queries dinâmicas no Oracle
+        done = 0
+        total = len(queries)
+        for sheet_name, (cname, dsn_kind, sql) in queries.items():
+            done += 1
+            pct = 10 + int((done / max(total, 1)) * 60)
+            update_sync_status({"status": "running", "step": f"Executando {cname} ({done}/{total})...", "progress": pct})
+            if dsn_kind not in conns:
+                conns[dsn_kind] = connect_oracle(dsn_kind)
+            print(f"[KANBAN] Executando '{cname}' -> aba '{sheet_name}'...", flush=True)
+            rows = fetch_query_aoa(conns[dsn_kind], sql)
+            sheets_aoa[sheet_name] = rows
+            print(f"[KANBAN]   {sheet_name}: {max(0, len(rows) - 1)} linhas.", flush=True)
+    finally:
+        for c in conns.values():
+            try:
+                c.close()
+            except Exception:
+                pass
+
+    # 2) Lê as abas auxiliares estáticas do próprio CarteiraV0.xlsx
+    update_sync_status({"status": "running", "step": "Lendo abas auxiliares do Excel...", "progress": 75})
+    static_data = read_static_sheets_from_xlsx(XLSX_PATH)
+    for sname, aoa in static_data.items():
+        if sname not in sheets_aoa:
+            sheets_aoa[sname] = aoa
+            print(f"[KANBAN]   (auxiliar) {sname}: {len(aoa)} linhas.", flush=True)
+
+    # 3) Publica cada aba em JSON no Cloudflare R2 + manifest.json
+    update_sync_status({"status": "running", "step": "Publicando snapshot no Cloudflare R2...", "progress": 88})
+    manifest_sheets = []
+    for sname, aoa in sheets_aoa.items():
+        fname = f"sheet_{slugify_sheet(sname)}.json"
+        raw = json.dumps({"name": sname, "aoa": aoa}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        r2_put(f"{R2_PREFIX}/{fname}", raw)
+        manifest_sheets.append({
+            "name": sname,
+            "file": fname,
+            "rows": max(0, len(aoa) - 1),
+            "bytes": len(raw),
+        })
+
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    elapsed = round(time.time() - t0, 1)
+    manifest = {
+        "updated_at": now_iso,
+        "elapsed_seconds": elapsed,
+        "total_sheets": len(manifest_sheets),
+        "sheets": manifest_sheets,
+        "source": "oracle_kanban_sync",
+    }
+    r2_put(f"{R2_PREFIX}/manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
+
+    msg = f"Kanban atualizado: {len(manifest_sheets)} abas em {elapsed}s."
+    print(f"[KANBAN] {msg}", flush=True)
+    update_sync_status({"status": "success", "step": "Concluído", "progress": 100, "message": msg})
+
+
+def poll_command():
+    try:
+        r = SESSION.get(
+            f"{SUPABASE_URL}/rest/v1/performance_metrics?select=value&cell_key=eq.{SYNC_CMD_KEY}",
+            headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"},
+            timeout=10,
+            verify=False,
+        )
+        if r.status_code != 200:
+            return None
+        rows = r.json()
+        if not rows or not rows[0].get("value"):
+            return None
+        return json.loads(rows[0]["value"])
+    except Exception:
+        return None
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Sincronizador Kanban CD 994 (Oracle -> R2)")
+    parser.add_argument("--once", action="store_true", help="Executa 1 vez e encerra")
+    args = parser.parse_args()
+
+    if args.once:
+        run_kanban_sync()
+        return
+
+    print("===========================================================", flush=True)
+    print(" SINCRONIZADOR KANBAN CD 994 ATIVO (sob demanda via botão)", flush=True)
+    print(" Aguardando clique em 'Atualizar Kanban' no site...", flush=True)
+    print("===========================================================", flush=True)
+
+    while True:
+        cmd = poll_command()
+        if cmd and cmd.get("status") == "requested":
+            try:
+                run_kanban_sync()
+            except Exception as e:
+                print(f"[KANBAN] ERRO: {e}", flush=True)
+                update_sync_status({"status": "error", "step": "Erro", "progress": 0, "message": str(e)[:300]})
+        time.sleep(5)
+
+
+if __name__ == "__main__":
+    main()

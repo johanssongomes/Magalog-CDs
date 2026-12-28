@@ -7558,6 +7558,59 @@
         // Inicializa toda a aplicação com segurança após todas as declarações (Kanban + Pulmão P04 + Auto-Sync)
         initApp();
 
+        // Carregamento automático sob demanda via Cloudflare R2 (kanban-cd994/)
+        let _r2Loading = false;
+        async function loadKanbanFromR2(opts = {}) {
+            if (_r2Loading || typeof XLSX === 'undefined' || typeof processWorkbookBuffer !== 'function') return;
+            _r2Loading = true;
+            try {
+                const manRes = await fetch('/api/r2-read?key=kanban-cd994%2Fmanifest.json', { cache: 'no-store' });
+                if (!manRes.ok) return;
+                const manifest = await manRes.json();
+                if (!manifest || !Array.isArray(manifest.sheets) || manifest.sheets.length === 0) return;
+
+                if (typeof setLoading === 'function') {
+                    setLoading(true, 'Carregando Kanban da nuvem (Oracle / R2)...', `${manifest.total_sheets || manifest.sheets.length} abas`);
+                }
+                const version = encodeURIComponent(String(manifest.updated_at || ''));
+                const wb = XLSX.utils.book_new();
+                const sheetPayloads = await Promise.all(
+                    manifest.sheets.map(async (sh) => {
+                        const url = `/api/r2-read?key=kanban-cd994%2F${encodeURIComponent(sh.file)}${version ? '&v=' + version : ''}`;
+                        const r = await fetch(url);
+                        if (!r.ok) return null;
+                        return await r.json();
+                    })
+                );
+                let added = 0;
+                for (const item of sheetPayloads) {
+                    if (!item || !item.name || !Array.isArray(item.aoa) || item.aoa.length === 0) continue;
+                    const ws = XLSX.utils.aoa_to_sheet(item.aoa);
+                    XLSX.utils.book_append_sheet(wb, ws, String(item.name).slice(0, 31));
+                    added++;
+                }
+                if (added === 0) return;
+                const buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+                const tsLabel = manifest.updated_at ? new Date(manifest.updated_at).toLocaleString('pt-BR') : '';
+                processWorkbookBuffer(buf, `Oracle_R2 (${tsLabel || 'atualizado'})`, { fromR2: true });
+                if (opts.notify && typeof showToast === 'function') {
+                    showToast(`Kanban atualizado direto da nuvem (${added} abas)!`, 'success');
+                }
+            } catch (err) {
+                console.warn('[Kanban R2]', err);
+            } finally {
+                if (typeof setLoading === 'function') setLoading(false);
+                _r2Loading = false;
+            }
+        }
+        window.loadKanbanFromR2 = loadKanbanFromR2;
+        window.addEventListener('message', (e) => {
+            if (e && e.data && e.data.type === 'KANBAN_RELOAD_R2') {
+                loadKanbanFromR2({ notify: true });
+            }
+        });
+        setTimeout(() => { loadKanbanFromR2({ notify: false }); }, 350);
+
     </script>
 </body>
 </html>

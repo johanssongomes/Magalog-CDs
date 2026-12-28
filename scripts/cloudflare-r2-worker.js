@@ -25,6 +25,7 @@ const ALLOWED_PREFIXES = [
   'pcp-estoque/',
   'pcp-checkin-expedicao/',
   'pcp-comandas/',
+  'kanban-cd994/',
   'rpp-estoque/',
 ]
 

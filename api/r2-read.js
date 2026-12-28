@@ -20,6 +20,7 @@ const ALLOWED_PREFIXES = [
   'pcp-comandas/',
   'pcp-grade-cache/',
   'pcp-js-martins/',
+  'kanban-cd994/',
   'rpp-estoque/',
 ]
 
