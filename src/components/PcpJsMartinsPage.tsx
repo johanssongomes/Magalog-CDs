@@ -1163,6 +1163,20 @@ export const PcpJsMartinsPage: React.FC = () => {
       return s ? JSON.parse(s) : []
     } catch { return [] }
   })
+  const [codModalPresets, setCodModalPresets] = useState<Array<{ id: string; name: string; codes: string[] }>>(() => {
+    try {
+      const s = localStorage.getItem('magalog_pcp_codmodal_presets_v1')
+      const parsed = s ? JSON.parse(s) : []
+      return Array.isArray(parsed) ? parsed : []
+    } catch { return [] }
+  })
+  const [showNewPresetInput, setShowNewPresetInput] = useState(false)
+  const [newPresetName, setNewPresetName] = useState('')
+  useEffect(() => {
+    try {
+      localStorage.setItem('magalog_pcp_codmodal_presets_v1', JSON.stringify(codModalPresets))
+    } catch { }
+  }, [codModalPresets])
   const [planSearchTerm, setPlanSearchTerm] = useState<string>(() => {
     try { return localStorage.getItem('magalog_pcp_plan_search') || '' } catch { return '' }
   })
@@ -7706,66 +7720,222 @@ export const PcpJsMartinsPage: React.FC = () => {
                     const allVisibleCodModais = activeCodModalGroups.flatMap(g => g.items.map(it => it.cod))
                     return (
                       <>
-                        {activeCodModalGroups.map(group => (
-                          <div
-                            key={group.key}
-                            className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/90 px-2 py-0.5 rounded-lg shrink-0 shadow-3xs"
-                          >
-                            <span className="text-[10px] font-black uppercase tracking-wider text-slate-600 select-none">
-                              {group.name}:
-                            </span>
-                            <div className="flex items-center gap-1">
-                              {group.items.map(item => {
-                                const hasFilter = planFilterCodModais.length > 0
-                                const isActive = !hasFilter || planFilterCodModais.includes(item.cod)
-                                return (
+                        {activeCodModalGroups.map(group => {
+                          const groupCodes = group.items.map(it => it.cod)
+                          const hasFilter = planFilterCodModais.length > 0
+                          const activeCount = hasFilter
+                            ? groupCodes.filter(c => planFilterCodModais.includes(c)).length
+                            : groupCodes.length
+                          const allGroupActive = activeCount === groupCodes.length
+                          return (
+                            <div
+                              key={group.key}
+                              className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/90 px-2 py-0.5 rounded-lg shrink-0 shadow-3xs"
+                            >
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  // Alt+clique seleciona apenas este grupo
+                                  if (e.altKey) {
+                                    setPlanFilterCodModais(groupCodes)
+                                    return
+                                  }
+                                  setPlanFilterCodModais(prev => {
+                                    if (prev.length === 0) {
+                                      // Todos ativos -> desmarca apenas este grupo
+                                      return allVisibleCodModais.filter(c => !groupCodes.includes(c))
+                                    }
+                                    const allInPrev = groupCodes.every(c => prev.includes(c))
+                                    if (allInPrev) {
+                                      return prev.filter(c => !groupCodes.includes(c))
+                                    }
+                                    const next = Array.from(new Set([...prev, ...groupCodes]))
+                                    if (allVisibleCodModais.length > 0 && allVisibleCodModais.every(c => next.includes(c))) {
+                                      return []
+                                    }
+                                    return next
+                                  })
+                                }}
+                                title={`Clique para ${allGroupActive ? 'desmarcar' : 'selecionar'} todo o grupo ${group.name} (Alt+Clique = apenas ${group.name})`}
+                                className={`text-[10px] font-black uppercase tracking-wider px-1 py-0.5 rounded transition-colors cursor-pointer select-none ${
+                                  hasFilter && activeCount > 0
+                                    ? 'text-purple-800 bg-purple-100/80 hover:bg-purple-200/80'
+                                    : 'text-slate-600 hover:text-purple-700 hover:bg-purple-50'
+                                }`}
+                              >
+                                {group.name}
+                                {hasFilter && (
+                                  <span className="ml-1 font-mono text-[9px] opacity-80">
+                                    ({activeCount}/{groupCodes.length})
+                                  </span>
+                                )}
+                                :
+                              </button>
+                              <div className="flex items-center gap-1">
+                                {group.items.map(item => {
+                                  const isActive = !hasFilter || planFilterCodModais.includes(item.cod)
+                                  return (
+                                    <button
+                                      key={item.cod}
+                                      type="button"
+                                      onClick={() => {
+                                        setPlanFilterCodModais(prev => {
+                                          // Se TODOS estiver ativo (prev vazio), clicar em um modal DESMARCA apenas ele e mantém os demais ativos
+                                          if (prev.length === 0) {
+                                            const remaining = allVisibleCodModais.filter(c => c !== item.cod)
+                                            return remaining.length > 0 ? remaining : []
+                                          }
+                                          // Se já estiver ativo, desmarca apenas ele
+                                          if (prev.includes(item.cod)) {
+                                            return prev.filter(c => c !== item.cod)
+                                          }
+                                          // Se estiver desmarcado, reativa; se todos ficarem ativos novamente, volta para TODOS ([])
+                                          const next = [...prev, item.cod]
+                                          if (allVisibleCodModais.length > 0 && allVisibleCodModais.every(c => next.includes(c))) {
+                                            return []
+                                          }
+                                          return next
+                                        })
+                                      }}
+                                      title={`${item.cod} (${item.modalidade || group.name}) - ${item.count} itens · ${isActive ? 'Clique para desmarcar' : 'Clique para ativar'}`}
+                                      className={`px-2.5 py-0.5 text-[11px] font-black italic tracking-wider uppercase rounded transition-all cursor-pointer shrink-0 shadow-2xs ${
+                                        isActive
+                                          ? hasFilter
+                                            ? 'bg-[#7e22ce] text-white ring-1 ring-purple-400 border border-purple-300 shadow-sm'
+                                            : 'bg-[#581c87] hover:bg-[#6b21a8] text-white border border-purple-900/40 hover:shadow-xs'
+                                          : 'bg-[#581c87]/35 hover:bg-[#581c87]/80 text-purple-200 opacity-35 hover:opacity-90 border border-purple-900/30'
+                                      }`}
+                                    >
+                                      {item.cod}
+                                    </button>
+                                  )
+                                })}
+                              </div>
+                            </div>
+                          )
+                        })}
+
+                        {/* Presets salvos de 1 clique */}
+                        {codModalPresets.length > 0 && (
+                          <div className="flex items-center gap-1 flex-wrap ml-1">
+                            {codModalPresets.map(preset => {
+                              const sortedCur = [...planFilterCodModais].sort().join(',')
+                              const sortedPre = [...preset.codes].sort().join(',')
+                              const isPresetActive = planFilterCodModais.length > 0 && sortedCur === sortedPre
+                              return (
+                                <div
+                                  key={preset.id}
+                                  className={`inline-flex items-center rounded-md border text-[10px] font-bold transition-all ${
+                                    isPresetActive
+                                      ? 'bg-indigo-600 text-white border-indigo-700 shadow-sm'
+                                      : 'bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100'
+                                  }`}
+                                >
                                   <button
-                                    key={item.cod}
                                     type="button"
                                     onClick={() => {
-                                      setPlanFilterCodModais(prev => {
-                                        // Se TODOS estiver ativo (prev vazio), clicar em um modal DESMARCA apenas ele e mantém os demais ativos
-                                        if (prev.length === 0) {
-                                          const remaining = allVisibleCodModais.filter(c => c !== item.cod)
-                                          return remaining.length > 0 ? remaining : []
-                                        }
-                                        // Se já estiver ativo, desmarca apenas ele
-                                        if (prev.includes(item.cod)) {
-                                          return prev.filter(c => c !== item.cod)
-                                        }
-                                        // Se estiver desmarcado, reativa; se todos ficarem ativos novamente, volta para TODOS ([])
-                                        const next = [...prev, item.cod]
-                                        if (allVisibleCodModais.length > 0 && allVisibleCodModais.every(c => next.includes(c))) {
-                                          return []
-                                        }
-                                        return next
-                                      })
+                                      if (isPresetActive) {
+                                        setPlanFilterCodModais([])
+                                      } else {
+                                        const valid = preset.codes.filter(c => allVisibleCodModais.includes(c))
+                                        setPlanFilterCodModais(valid.length > 0 ? valid : preset.codes)
+                                      }
                                     }}
-                                    title={`${item.cod} (${item.modalidade || group.name}) - ${item.count} itens · ${isActive ? 'Clique para desmarcar' : 'Clique para ativar'}`}
-                                    className={`px-2.5 py-0.5 text-[11px] font-black italic tracking-wider uppercase rounded transition-all cursor-pointer shrink-0 shadow-2xs ${
-                                      isActive
-                                        ? hasFilter
-                                          ? 'bg-[#7e22ce] text-white ring-1 ring-purple-400 border border-purple-300 shadow-sm'
-                                          : 'bg-[#581c87] hover:bg-[#6b21a8] text-white border border-purple-900/40 hover:shadow-xs'
-                                        : 'bg-[#581c87]/35 hover:bg-[#581c87]/80 text-purple-200 opacity-35 hover:opacity-90 border border-purple-900/30'
+                                    title={`Aplicar preset: ${preset.codes.join(', ')}`}
+                                    className="px-2 py-0.5 cursor-pointer flex items-center gap-1"
+                                  >
+                                    <span>{preset.name}</span>
+                                    <span className="font-mono text-[9px] opacity-80">({preset.codes.length})</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setCodModalPresets(prev => prev.filter(p => p.id !== preset.id))}
+                                    title={`Excluir preset "${preset.name}"`}
+                                    className={`pr-1.5 pl-0.5 py-0.5 cursor-pointer opacity-70 hover:opacity-100 ${
+                                      isPresetActive ? 'text-white' : 'text-indigo-500 hover:text-rose-600'
                                     }`}
                                   >
-                                    {item.cod}
+                                    ×
                                   </button>
-                                )
-                              })}
-                            </div>
+                                </div>
+                              )
+                            })}
                           </div>
-                        ))}
+                        )}
 
                         {planFilterCodModais.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setPlanFilterCodModais([])}
-                            className="text-[10px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer underline whitespace-nowrap ml-1 shrink-0"
-                          >
-                            Resetar modais ({planFilterCodModais.length}/{allVisibleCodModais.length})
-                          </button>
+                          <div className="flex items-center gap-1.5 ml-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const inverted = allVisibleCodModais.filter(c => !planFilterCodModais.includes(c))
+                                setPlanFilterCodModais(inverted.length > 0 ? inverted : [])
+                              }}
+                              title="Inverter seleção atual de modais"
+                              className="px-2 py-0.5 text-[10px] font-bold rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 cursor-pointer transition-colors"
+                            >
+                              Inverter
+                            </button>
+
+                            {showNewPresetInput ? (
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault()
+                                  const clean = newPresetName.trim()
+                                  if (!clean) return
+                                  setCodModalPresets(prev => [
+                                    ...prev,
+                                    { id: `preset_${Date.now()}`, name: clean, codes: [...planFilterCodModais] },
+                                  ])
+                                  setNewPresetName('')
+                                  setShowNewPresetInput(false)
+                                }}
+                                className="inline-flex items-center gap-1"
+                              >
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={newPresetName}
+                                  onChange={e => setNewPresetName(e.target.value)}
+                                  placeholder="Nome do preset..."
+                                  className="px-2 py-0.5 text-[10px] rounded border border-indigo-300 bg-white text-slate-900 outline-none w-28"
+                                />
+                                <button
+                                  type="submit"
+                                  className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer"
+                                >
+                                  OK
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setShowNewPresetInput(false)
+                                    setNewPresetName('')
+                                  }}
+                                  className="px-1 py-0.5 text-[10px] text-slate-500 hover:text-slate-700 cursor-pointer"
+                                >
+                                  ×
+                                </button>
+                              </form>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setShowNewPresetInput(true)}
+                                title="Salvar esta seleção como preset de 1 clique"
+                                className="px-2 py-0.5 text-[10px] font-bold rounded border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 cursor-pointer transition-colors"
+                              >
+                                + Salvar preset
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => setPlanFilterCodModais([])}
+                              className="text-[10px] text-rose-600 hover:text-rose-800 font-extrabold cursor-pointer underline whitespace-nowrap ml-0.5 shrink-0"
+                            >
+                              Resetar modais ({planFilterCodModais.length}/{allVisibleCodModais.length})
+                            </button>
+                          </div>
                         )}
                       </>
                     )
