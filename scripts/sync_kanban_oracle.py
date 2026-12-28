@@ -32,7 +32,50 @@ urllib3.disable_warnings()
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 ENV_PATH = BASE_DIR / ".env"
-XLSX_PATH = BASE_DIR / "Kankan automatico" / "CarteiraV0.xlsx"
+def resolve_xlsx_path() -> Path:
+    """Procura automaticamente CarteiraV0.xlsx no projeto, na mesma pasta do script, no Desktop e em Downloads."""
+    candidates = []
+    env_p = os.environ.get("KANBAN_XLSX_PATH", "").strip()
+    if env_p:
+        candidates.append(Path(env_p))
+
+    script_dir = Path(__file__).resolve().parent
+    home = Path.home()
+    candidates.extend([
+        BASE_DIR / "Kankan automatico" / "CarteiraV0.xlsx",
+        BASE_DIR / "Kanban automatico" / "CarteiraV0.xlsx",
+        BASE_DIR / "CarteiraV0.xlsx",
+        script_dir / "CarteiraV0.xlsx",
+        script_dir / "Kankan automatico" / "CarteiraV0.xlsx",
+        Path.cwd() / "CarteiraV0.xlsx",
+        Path.cwd() / "Kankan automatico" / "CarteiraV0.xlsx",
+        home / "Desktop" / "CarteiraV0.xlsx",
+        home / "Desktop" / "Kankan automatico" / "CarteiraV0.xlsx",
+        home / "Desktop" / "Kanban automatico" / "CarteiraV0.xlsx",
+        home / "Desktop" / "Magalog CDs" / "Kankan automatico" / "CarteiraV0.xlsx",
+        home / "Desktop" / "Magalog CDs" / "CarteiraV0.xlsx",
+        home / "Downloads" / "CarteiraV0.xlsx",
+    ])
+
+    for p in candidates:
+        if p.exists() and p.is_file():
+            return p
+
+    # Fallback: busca qualquer *carteira*.xlsx diretamente no Desktop ou 1 nível abaixo
+    for root_dir in [home / "Desktop", home / "Downloads", BASE_DIR]:
+        if not root_dir.exists():
+            continue
+        for hit in sorted(root_dir.glob("*carteira*.xlsx")):
+            if hit.is_file() and not hit.name.startswith("~$"):
+                return hit
+        for hit in sorted(root_dir.glob("*/*carteira*.xlsx")):
+            if hit.is_file() and not hit.name.startswith("~$"):
+                return hit
+
+    raise FileNotFoundError(
+        "CarteiraV0.xlsx não encontrada (verifiquei pasta do script, Desktop e Downloads). "
+        "Coloque o arquivo no Desktop ou defina KANBAN_XLSX_PATH no .env."
+    )
 R2_PREFIX = "kanban-cd994"
 SYNC_CMD_KEY = "kanban_sync_command"
 
@@ -270,9 +313,11 @@ def update_sync_status(payload: dict):
 
 def run_kanban_sync():
     t0 = time.time()
-    update_sync_status({"status": "running", "step": "Extraindo queries de CarteiraV0.xlsx...", "progress": 5})
+    update_sync_status({"status": "running", "step": "Procurando CarteiraV0.xlsx...", "progress": 5})
 
-    queries = extract_sql_queries_from_xlsx(XLSX_PATH)
+    xlsx_path = resolve_xlsx_path()
+    print(f"[KANBAN] Usando planilha: {xlsx_path}", flush=True)
+    queries = extract_sql_queries_from_xlsx(xlsx_path)
     print(f"[KANBAN] {len(queries)} queries dinâmicas carregadas: {list(queries.keys())}", flush=True)
 
     sheets_aoa = {}
@@ -300,7 +345,7 @@ def run_kanban_sync():
 
     # 2) Lê as abas auxiliares estáticas do próprio CarteiraV0.xlsx
     update_sync_status({"status": "running", "step": "Lendo abas auxiliares do Excel...", "progress": 75})
-    static_data = read_static_sheets_from_xlsx(XLSX_PATH)
+    static_data = read_static_sheets_from_xlsx(xlsx_path)
     for sname, aoa in static_data.items():
         if sname not in sheets_aoa:
             sheets_aoa[sname] = aoa
