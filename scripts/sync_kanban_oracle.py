@@ -613,6 +613,73 @@ def update_sync_status(payload: dict):
         print(f"[KANBAN] Aviso ao atualizar status: {e}", flush=True)
 
 
+def fetch_realocacao_200_extras(conn, existing_rows: list) -> list:
+    """Busca realocações com situação 200 em WIS50.T_REALOCACAO_ESTOQUE ainda fora de T_TAREFAS_PENDENTES."""
+    existing_nums = set()
+    if len(existing_rows) > 1:
+        header = [str(h).strip().upper() for h in existing_rows[0]]
+        t_idx = header.index("TAREFA") if "TAREFA" in header else -1
+        if t_idx >= 0:
+            for r in existing_rows[1:]:
+                if t_idx < len(r) and r[t_idx] not in (None, ""):
+                    existing_nums.add(str(r[t_idx]).replace(".0", "").strip())
+
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "SELECT UPPER(COLUMN_NAME) FROM ALL_TAB_COLUMNS "
+            "WHERE OWNER = 'WIS50' AND TABLE_NAME = 'T_REALOCACAO_ESTOQUE'"
+        )
+        cols = {row[0] for row in cur.fetchall()}
+        sit_col = next((c for c in ["CD_SITUACAO", "ID_SITUACAO", "NU_SITUACAO", "SITUACAO"] if c in cols), None)
+        dt_col = next((c for c in ["DT_GERACAO", "DT_ADDROW", "DT_CRIACAO", "DATA_GERACAO"] if c in cols), None)
+        if not sit_col:
+            print("[KANBAN]   (aviso) coluna de situação não localizada em T_REALOCACAO_ESTOQUE.", flush=True)
+            return []
+
+        dt_expr = f"TO_CHAR(RE.{dt_col}, 'DD/MM/YYYY HH24:MI:SS')" if dt_col else "NULL"
+        dt_filter = f"AND RE.{dt_col} >= TRUNC(SYSDATE) - 2" if dt_col else ""
+        sql = f"""
+            SELECT
+                'DRE030WIS' AS CD_APLICACAO,
+                'REALOCACAO GERADA (200)' AS DS_MOTIVO,
+                0 AS PRIORIDADE,
+                {dt_expr} AS DATA_CONVOCACAO,
+                NULL AS TEMPO_ESPERA,
+                SUBSTR(RE.CD_ENDERECO_ORIGEM, 1, 3) AS RUA,
+                RE.CD_ENDERECO_ORIGEM AS ORIGEM,
+                RE.CD_ENDERECO_DESTINO AS DESTINO,
+                TO_CHAR(RE.CD_PRODUTO) AS ITEM,
+                CAB.DS_PRODUTO AS DESCRICAO,
+                TO_NUMBER(RE.QT_REALOCACAO) AS PECAS,
+                NULL AS TEMPO_EXECUCAO,
+                NULL AS DT_ACEITE,
+                NULL AS ID,
+                NULL AS NM_OPERADOR,
+                RE.NU_REALOCACAO AS TAREFA,
+                TO_CHAR(RE.CD_FUNC_GERACAO) AS ID_ADM,
+                (SELECT UPPER(FUN.NM_FUNCIONARIO) FROM WIS50.T_FUNCIONARIO FUN WHERE RE.CD_FUNC_GERACAO = FUN.CD_FUNCIONARIO) AS NOME_ADM
+            FROM WIS50.T_REALOCACAO_ESTOQUE RE
+            LEFT JOIN WIS50.T_CAB_PRODUTO CAB ON RE.CD_PRODUTO = CAB.CD_PRODUTO
+            WHERE RE.CD_EMPRESA = 1994
+              AND RE.{sit_col} = 200
+              {dt_filter}
+        """
+        cur.execute(sql)
+        extras = []
+        for r in cur:
+            num = str(r[15]).replace(".0", "").strip() if r[15] not in (None, "") else ""
+            if num and num in existing_nums:
+                continue
+            extras.append([serialize_cell(v) for v in r])
+        return extras
+    except Exception as e:
+        print(f"[KANBAN]   (aviso) falha ao buscar realocações situação 200: {e}", flush=True)
+        return []
+    finally:
+        cur.close()
+
+
 def run_kanban_sync():
     t0 = time.time()
     update_sync_status({"status": "running", "step": "Procurando CarteiraV0.xlsx...", "progress": 5})
@@ -627,7 +694,7 @@ def run_kanban_sync():
     sheets_aoa = {}
     conns = {}
     try:
-        # 1) Executa as 6 queries dinâmicas no Oracle
+        # 1) Executa as 7 queries dinâmicas no Oracle
         done = 0
         total = len(queries)
         for sheet_name, (cname, dsn_kind, sql) in queries.items():
@@ -638,6 +705,11 @@ def run_kanban_sync():
                 conns[dsn_kind] = connect_oracle(dsn_kind)
             print(f"[KANBAN] Executando '{cname}' -> aba '{sheet_name}'...", flush=True)
             rows = fetch_query_aoa(conns[dsn_kind], sql)
+            if sheet_name == "TAREFA":
+                extras_200 = fetch_realocacao_200_extras(conns[dsn_kind], rows)
+                if extras_200:
+                    rows.extend(extras_200)
+                    print(f"[KANBAN]   + {len(extras_200)} realocações situação 200 adicionadas.", flush=True)
             sheets_aoa[sheet_name] = rows
             print(f"[KANBAN]   {sheet_name}: {max(0, len(rows) - 1)} linhas.", flush=True)
     finally:
