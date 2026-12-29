@@ -1914,10 +1914,10 @@ export const PcpJsMartinsPage: React.FC = () => {
   }
 
   // Ordenação da Visão Comparativa (padrão: Cubagem da Carteira decrescente)
-  const [compSortField, setCompSortField] = useState<'regiao' | 'destino' | 'totalPedidos' | 'carteiraQtd' | 'carteiraCub' | 'processoQtd' | 'processoCub' | 'totalQtd' | 'totalCub'>('carteiraCub')
+  const [compSortField, setCompSortField] = useState<'regiao' | 'destino' | 'carteiraPedidos' | 'carteiraQtd' | 'carteiraCub' | 'processoPedidos' | 'processoQtd' | 'processoCub' | 'totalPedidos' | 'totalQtd' | 'totalCub'>('carteiraCub')
   const [compSortAsc, setCompSortAsc] = useState<boolean>(false)
 
-  const handleCompSort = (field: 'regiao' | 'destino' | 'totalPedidos' | 'carteiraQtd' | 'carteiraCub' | 'processoQtd' | 'processoCub' | 'totalQtd' | 'totalCub') => {
+  const handleCompSort = (field: 'regiao' | 'destino' | 'carteiraPedidos' | 'carteiraQtd' | 'carteiraCub' | 'processoPedidos' | 'processoQtd' | 'processoCub' | 'totalPedidos' | 'totalQtd' | 'totalCub') => {
     if (compSortField === field) {
       setCompSortAsc(prev => !prev)
     } else {
@@ -5310,6 +5310,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           regiao: string
           pedidosSet: Set<string>
           carteiraPedidosSet: Set<string>
+          processoPedidosSet: Set<string>
           carteiraQtd: number
           carteiraCub: number
           processoQtd: number
@@ -5323,6 +5324,7 @@ export const PcpJsMartinsPage: React.FC = () => {
         const compDestMap = new Map<string, ComparativeDestinoItem>()
         const compGeralPedidosSet = new Set<string>()
         const compGeralCarteiraPedidosSet = new Set<string>()
+        const compGeralProcessoPedidosSet = new Set<string>()
 
         enrichedForComparative.forEach(row => {
           const dest = row.calc_destino || 'OUTROS'
@@ -5336,6 +5338,7 @@ export const PcpJsMartinsPage: React.FC = () => {
               regiao: reg,
               pedidosSet: new Set<string>(),
               carteiraPedidosSet: new Set<string>(),
+              processoPedidosSet: new Set<string>(),
               carteiraQtd: 0,
               carteiraCub: 0,
               processoQtd: 0,
@@ -5361,6 +5364,10 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (isProcesso) {
             item.processoQtd += qtd
             item.processoCub += cub
+            if (row.calc_ped) {
+              item.processoPedidosSet.add(row.calc_ped)
+              compGeralProcessoPedidosSet.add(row.calc_ped)
+            }
           } else {
             item.carteiraQtd += qtd
             item.carteiraCub += cub
@@ -5375,9 +5382,9 @@ export const PcpJsMartinsPage: React.FC = () => {
           item.totalPeso += peso
         })
 
-        const effectiveCompSortField = (!showCarteira && (compSortField === 'carteiraQtd' || compSortField === 'carteiraCub'))
+        const effectiveCompSortField = (!showCarteira && (compSortField === 'carteiraPedidos' || compSortField === 'carteiraQtd' || compSortField === 'carteiraCub'))
           ? 'totalCub'
-          : (!showProcesso && (compSortField === 'processoQtd' || compSortField === 'processoCub'))
+          : (!showProcesso && (compSortField === 'processoPedidos' || compSortField === 'processoQtd' || compSortField === 'processoCub'))
             ? 'totalCub'
             : compSortField
 
@@ -5387,6 +5394,10 @@ export const PcpJsMartinsPage: React.FC = () => {
             diff = a.regiao.localeCompare(b.regiao)
           } else if (effectiveCompSortField === 'destino') {
             diff = a.destino.localeCompare(b.destino)
+          } else if (effectiveCompSortField === 'carteiraPedidos') {
+            diff = a.carteiraPedidosSet.size - b.carteiraPedidosSet.size
+          } else if (effectiveCompSortField === 'processoPedidos') {
+            diff = a.processoPedidosSet.size - b.processoPedidosSet.size
           } else if (effectiveCompSortField === 'totalPedidos') {
             diff = a.pedidosSet.size - b.pedidosSet.size
           } else {
@@ -5396,8 +5407,10 @@ export const PcpJsMartinsPage: React.FC = () => {
         })
 
         const compTotals = {
+          carteiraPedidos: compGeralCarteiraPedidosSet.size,
           carteiraQtd: comparativeDestinos.reduce((acc, d) => acc + d.carteiraQtd, 0),
           carteiraCub: comparativeDestinos.reduce((acc, d) => acc + d.carteiraCub, 0),
+          processoPedidos: compGeralProcessoPedidosSet.size,
           processoQtd: comparativeDestinos.reduce((acc, d) => acc + d.processoQtd, 0),
           processoCub: comparativeDestinos.reduce((acc, d) => acc + d.processoCub, 0),
           totalQtd: comparativeDestinos.reduce((acc, d) => acc + d.totalQtd, 0),
@@ -5433,15 +5446,19 @@ export const PcpJsMartinsPage: React.FC = () => {
           })
           .map(([regiao, destinos]) => {
             const regCarteiraPeds = new Set<string>()
+            const regProcessoPeds = new Set<string>()
             const regAllPeds = new Set<string>()
             destinos.forEach(d => {
               d.carteiraPedidosSet.forEach(p => regCarteiraPeds.add(p))
+              d.processoPedidosSet.forEach(p => regProcessoPeds.add(p))
               d.pedidosSet.forEach(p => regAllPeds.add(p))
             })
             return {
               regiao,
               destinos,
               carteiraPedidosList: Array.from(regCarteiraPeds),
+              carteiraPedidos: regCarteiraPeds.size,
+              processoPedidos: regProcessoPeds.size,
               totalPedidos: regAllPeds.size,
               carteiraQtd: destinos.reduce((acc, d) => acc + d.carteiraQtd, 0),
               carteiraCub: destinos.reduce((acc, d) => acc + d.carteiraCub, 0),
@@ -8619,25 +8636,10 @@ export const PcpJsMartinsPage: React.FC = () => {
                             </div>
                           </th>
 
-                          {/* PEDIDOS */}
-                          <th
-                            rowSpan={2}
-                            onClick={() => handleCompSort('totalPedidos')}
-                            className="py-2 px-2 text-center font-extrabold cursor-pointer hover:bg-white/10 transition-colors select-none w-[72px] min-w-[68px]"
-                            title="Quantidade de pedidos únicos"
-                          >
-                            <div className="flex items-center justify-center gap-0.5">
-                              <span>PEDIDO</span>
-                              <span className="text-[8px] opacity-70">
-                                {compSortField === 'totalPedidos' ? (compSortAsc ? '▲' : '▼') : ''}
-                              </span>
-                            </div>
-                          </th>
-
                           {/* Bloco EM CARTEIRA */}
                           {showCarteira && (
                             <th
-                              colSpan={2}
+                              colSpan={3}
                               className="py-1.5 px-2 bg-[#123e6b] text-sky-200 border-b border-white/10 font-black tracking-widest text-[10px]"
                             >
                               <div className="flex items-center justify-center gap-1.5">
@@ -8650,7 +8652,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                           {/* Bloco EM PROCESSO */}
                           {showProcesso && (
                             <th
-                              colSpan={2}
+                              colSpan={3}
                               className="py-1.5 px-2 bg-[#184880] text-blue-100 border-b border-white/10 font-black tracking-widest text-[10px]"
                             >
                               <div className="flex items-center justify-center gap-1.5">
@@ -8659,6 +8661,20 @@ export const PcpJsMartinsPage: React.FC = () => {
                               </div>
                             </th>
                           )}
+
+                          {/* TOTAL PED */}
+                          <th
+                            rowSpan={2}
+                            onClick={() => handleCompSort('totalPedidos')}
+                            className="py-2 px-2 text-center font-extrabold cursor-pointer hover:bg-white/10 transition-colors select-none w-[70px] min-w-[66px] bg-[#0a2c4d]"
+                          >
+                            <div className="flex items-center justify-center gap-0.5">
+                              <span>Total Ped</span>
+                              <span className="text-[8px] opacity-70">
+                                {compSortField === 'totalPedidos' ? (compSortAsc ? '▲' : '▼') : ''}
+                              </span>
+                            </div>
+                          </th>
 
                           {/* TOTAL PÇS */}
                           <th
@@ -8695,6 +8711,17 @@ export const PcpJsMartinsPage: React.FC = () => {
                           {showCarteira && (
                             <>
                               <th
+                                onClick={() => handleCompSort('carteiraPedidos')}
+                                className="py-1.5 px-2 font-bold cursor-pointer hover:bg-white/10 transition-colors select-none w-[66px] min-w-[62px] bg-[#123e6b] text-sky-100"
+                              >
+                                <div className="flex items-center justify-center gap-0.5">
+                                  <span>PEDIDO</span>
+                                  <span className="text-[7.5px] opacity-70">
+                                    {compSortField === 'carteiraPedidos' ? (compSortAsc ? '▲' : '▼') : ''}
+                                  </span>
+                                </div>
+                              </th>
+                              <th
                                 onClick={() => handleCompSort('carteiraQtd')}
                                 className="py-1.5 px-2 font-bold cursor-pointer hover:bg-white/10 transition-colors select-none w-[85px] min-w-[85px] bg-[#123e6b] text-sky-100"
                               >
@@ -8722,6 +8749,17 @@ export const PcpJsMartinsPage: React.FC = () => {
                           {/* Subcolunas Processo */}
                           {showProcesso && (
                             <>
+                              <th
+                                onClick={() => handleCompSort('processoPedidos')}
+                                className="py-1.5 px-2 font-bold cursor-pointer hover:bg-white/10 transition-colors select-none w-[66px] min-w-[62px] bg-[#184880] text-blue-100"
+                              >
+                                <div className="flex items-center justify-center gap-0.5">
+                                  <span>PEDIDO</span>
+                                  <span className="text-[7.5px] opacity-70">
+                                    {compSortField === 'processoPedidos' ? (compSortAsc ? '▲' : '▼') : ''}
+                                  </span>
+                                </div>
+                              </th>
                               <th
                                 onClick={() => handleCompSort('processoQtd')}
                                 className="py-1.5 px-2 font-bold cursor-pointer hover:bg-white/10 transition-colors select-none w-[85px] min-w-[85px] bg-[#184880] text-blue-100"
@@ -8752,7 +8790,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                       <tbody className="divide-y divide-slate-100 font-sans">
                         {compRegiaoGroups.length === 0 ? (
                           <tr>
-                            <td colSpan={3 + (showCarteira ? 2 : 0) + (showProcesso ? 2 : 0) + 2} className="py-12 text-center text-slate-400 italic">
+                            <td colSpan={2 + (showCarteira ? 3 : 0) + (showProcesso ? 3 : 0) + 3} className="py-12 text-center text-slate-400 italic">
                               Nenhum destino encontrado com os filtros selecionados.
                             </td>
                           </tr>
@@ -8782,11 +8820,11 @@ export const PcpJsMartinsPage: React.FC = () => {
                                         </span>
                                       </button>
                                     </td>
-                                    <td className="py-1 px-2 text-center text-[10.5px] font-black text-slate-800 whitespace-nowrap font-mono">
-                                      {group.totalPedidos > 0 ? group.totalPedidos.toLocaleString('pt-BR') : '-'}
-                                    </td>
                                     {showCarteira && (
                                       <>
+                                        <td className="py-1 px-2 text-center text-[10.5px] font-black text-slate-800 whitespace-nowrap font-mono">
+                                          {group.carteiraPedidos > 0 ? group.carteiraPedidos.toLocaleString('pt-BR') : '-'}
+                                        </td>
                                         <td className="py-1 px-2 text-center text-[10.5px] font-black text-slate-800 whitespace-nowrap font-mono">
                                           {group.carteiraQtd > 0 ? (
                                             <div className="inline-flex items-center justify-center gap-1">
@@ -8836,6 +8874,9 @@ export const PcpJsMartinsPage: React.FC = () => {
                                     {showProcesso && (
                                       <>
                                         <td className="py-1 px-2 text-center text-[10.5px] font-black text-blue-700 bg-blue-50/30 whitespace-nowrap font-mono">
+                                          {group.processoPedidos > 0 ? group.processoPedidos.toLocaleString('pt-BR') : '-'}
+                                        </td>
+                                        <td className="py-1 px-2 text-center text-[10.5px] font-black text-blue-700 bg-blue-50/30 whitespace-nowrap font-mono">
                                           {group.processoQtd > 0 ? Math.round(group.processoQtd).toLocaleString('pt-BR') : '-'}
                                         </td>
                                         <td className="py-1 px-2 text-center text-[10.5px] font-black text-blue-900 bg-blue-50/30 whitespace-nowrap font-mono">
@@ -8843,6 +8884,9 @@ export const PcpJsMartinsPage: React.FC = () => {
                                         </td>
                                       </>
                                     )}
+                                    <td className="py-1 px-2 text-center text-[10.5px] font-black text-slate-900 bg-slate-100/40 whitespace-nowrap font-mono">
+                                      {group.totalPedidos > 0 ? group.totalPedidos.toLocaleString('pt-BR') : '-'}
+                                    </td>
                                     <td className="py-1 px-2 text-center text-[10.5px] font-black text-slate-900 bg-slate-100/40 whitespace-nowrap font-mono">
                                       {group.totalQtd > 0 ? Math.round(group.totalQtd).toLocaleString('pt-BR') : '-'}
                                     </td>
@@ -8852,7 +8896,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                   </tr>
                                 ) : (
                                   <tr className="bg-slate-100/90 hover:bg-slate-200/70 transition-colors text-slate-900 font-extrabold border-y border-slate-200">
-                                    <td colSpan={3 + (showCarteira ? 2 : 0) + (showProcesso ? 2 : 0) + 2} className="py-1 px-2.5 uppercase tracking-wide text-[11px]">
+                                    <td colSpan={2 + (showCarteira ? 3 : 0) + (showProcesso ? 3 : 0) + 3} className="py-1 px-2.5 uppercase tracking-wide text-[11px]">
                                       <button
                                         type="button"
                                         onClick={() => toggleRegiao(group.regiao)}
@@ -8888,14 +8932,12 @@ export const PcpJsMartinsPage: React.FC = () => {
                                       {row.destino}
                                     </td>
 
-                                    {/* PEDIDO */}
-                                    <td className="py-1.5 px-2 text-center text-slate-700 font-mono font-semibold whitespace-nowrap">
-                                      {row.pedidosSet.size > 0 ? row.pedidosSet.size.toLocaleString('pt-BR') : '-'}
-                                    </td>
-
                                     {/* EM CARTEIRA */}
                                     {showCarteira && (
                                       <>
+                                        <td className="py-1.5 px-2 text-center text-slate-700 font-mono font-semibold whitespace-nowrap">
+                                          {row.carteiraPedidosSet.size > 0 ? row.carteiraPedidosSet.size.toLocaleString('pt-BR') : '-'}
+                                        </td>
                                         <td className="py-1.5 px-2 text-center text-slate-700 font-mono font-medium whitespace-nowrap">
                                           {row.carteiraQtd > 0 ? (
                                             <div className="inline-flex items-center justify-center gap-1 group/copy">
@@ -8946,6 +8988,9 @@ export const PcpJsMartinsPage: React.FC = () => {
                                     {/* EM PROCESSO */}
                                     {showProcesso && (
                                       <>
+                                        <td className="py-1.5 px-2 text-center text-blue-700 bg-blue-50/30 font-mono font-semibold whitespace-nowrap">
+                                          {row.processoPedidosSet.size > 0 ? row.processoPedidosSet.size.toLocaleString('pt-BR') : '-'}
+                                        </td>
                                         <td className="py-1.5 px-2 text-center text-blue-700 bg-blue-50/30 font-mono font-medium whitespace-nowrap">
                                           {row.processoQtd > 0 ? Math.round(row.processoQtd).toLocaleString('pt-BR') : '-'}
                                         </td>
@@ -8956,6 +9001,11 @@ export const PcpJsMartinsPage: React.FC = () => {
                                         </td>
                                       </>
                                     )}
+
+                                    {/* TOTAL PED */}
+                                    <td className="py-1.5 px-2 text-center text-slate-900 bg-slate-100/40 font-mono font-bold whitespace-nowrap">
+                                      {row.pedidosSet.size > 0 ? row.pedidosSet.size.toLocaleString('pt-BR') : '-'}
+                                    </td>
 
                                     {/* TOTAL PÇS */}
                                     <td className="py-1.5 px-2 text-center text-slate-900 bg-slate-100/40 font-mono font-bold whitespace-nowrap">
@@ -8977,11 +9027,11 @@ export const PcpJsMartinsPage: React.FC = () => {
                                     <td colSpan={2} className="py-1 px-2.5 tracking-wide uppercase text-[10.5px] font-black whitespace-nowrap text-slate-900">
                                       {group.regiao} TOTAL
                                     </td>
-                                    <td className="py-1 px-2 text-center text-[10.5px] font-black text-slate-800 whitespace-nowrap font-mono">
-                                      {group.totalPedidos > 0 ? group.totalPedidos.toLocaleString('pt-BR') : '-'}
-                                    </td>
                                     {showCarteira && (
                                       <>
+                                        <td className="py-1 px-2 text-center text-[10.5px] font-black text-slate-800 whitespace-nowrap font-mono">
+                                          {group.carteiraPedidos > 0 ? group.carteiraPedidos.toLocaleString('pt-BR') : '-'}
+                                        </td>
                                         <td className="py-1 px-2 text-center text-[10.5px] font-black text-slate-800 whitespace-nowrap font-mono">
                                           {group.carteiraQtd > 0 ? (
                                             <div className="inline-flex items-center justify-center gap-1">
@@ -9031,6 +9081,9 @@ export const PcpJsMartinsPage: React.FC = () => {
                                     {showProcesso && (
                                       <>
                                         <td className="py-1 px-2 text-center text-[10.5px] font-black text-blue-700 bg-blue-50/30 whitespace-nowrap font-mono">
+                                          {group.processoPedidos > 0 ? group.processoPedidos.toLocaleString('pt-BR') : '-'}
+                                        </td>
+                                        <td className="py-1 px-2 text-center text-[10.5px] font-black text-blue-700 bg-blue-50/30 whitespace-nowrap font-mono">
                                           {group.processoQtd > 0 ? Math.round(group.processoQtd).toLocaleString('pt-BR') : '-'}
                                         </td>
                                         <td className="py-1 px-2 text-center text-[10.5px] font-black text-blue-900 bg-blue-50/30 whitespace-nowrap font-mono">
@@ -9038,6 +9091,9 @@ export const PcpJsMartinsPage: React.FC = () => {
                                         </td>
                                       </>
                                     )}
+                                    <td className="py-1 px-2 text-center text-[10.5px] font-black text-slate-900 bg-slate-100/40 whitespace-nowrap font-mono">
+                                      {group.totalPedidos > 0 ? group.totalPedidos.toLocaleString('pt-BR') : '-'}
+                                    </td>
                                     <td className="py-1 px-2 text-center text-[10.5px] font-black text-slate-900 bg-slate-100/40 whitespace-nowrap font-mono">
                                       {group.totalQtd > 0 ? Math.round(group.totalQtd).toLocaleString('pt-BR') : '-'}
                                     </td>
@@ -9057,11 +9113,11 @@ export const PcpJsMartinsPage: React.FC = () => {
                             <td colSpan={2} className="py-2.5 px-3 text-left font-black">
                               TOTAL GERAL
                             </td>
-                            <td className="py-2.5 px-2 text-center font-mono font-black text-white">
-                              {compTotals.totalPedidos.toLocaleString('pt-BR')}
-                            </td>
                             {showCarteira && (
                               <>
+                                <td className="py-2.5 px-2 text-center font-mono font-bold text-sky-200">
+                                  {compTotals.carteiraPedidos.toLocaleString('pt-BR')}
+                                </td>
                                 <td className="py-2.5 px-2 text-center font-mono font-bold text-sky-200">
                                   <div className="inline-flex items-center justify-center gap-1">
                                     <span>{Math.round(compTotals.carteiraQtd).toLocaleString('pt-BR')}</span>
@@ -9109,6 +9165,9 @@ export const PcpJsMartinsPage: React.FC = () => {
                             {showProcesso && (
                               <>
                                 <td className="py-2.5 px-2 text-center font-mono font-bold text-sky-200 bg-[#164e85]">
+                                  {compTotals.processoPedidos.toLocaleString('pt-BR')}
+                                </td>
+                                <td className="py-2.5 px-2 text-center font-mono font-bold text-sky-200 bg-[#164e85]">
                                   {Math.round(compTotals.processoQtd).toLocaleString('pt-BR')}
                                 </td>
                                 <td className="py-2.5 px-2 text-center font-mono font-black text-sky-100 bg-[#164e85]">
@@ -9116,6 +9175,9 @@ export const PcpJsMartinsPage: React.FC = () => {
                                 </td>
                               </>
                             )}
+                            <td className="py-2.5 px-2 text-center font-mono font-black text-white bg-[#0a2c4d]">
+                              {compTotals.totalPedidos.toLocaleString('pt-BR')}
+                            </td>
                             <td className="py-2.5 px-2 text-center font-mono font-black text-white bg-[#0a2c4d]">
                               {Math.round(compTotals.totalQtd).toLocaleString('pt-BR')}
                             </td>
