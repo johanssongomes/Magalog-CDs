@@ -230,14 +230,7 @@ export const PmtDashboardOverview: React.FC = () => {
     daysInMonth.forEach(d => {
       const pmtVal = Math.round(pmtDailyMap[d.dayStr] || 0)
       const rawCap = capacidadeMap[d.dayStr] ?? capacidadeMap[d.day.toString()]
-      const isSunday = d.weekdayLetter === 'D'
-      let defaultCap = 0
-      if (!isSunday) {
-        if (selectedMetric === 'cubagem') defaultCap = 1000
-        else if (selectedMetric === 'pedidos') defaultCap = 2800
-        else defaultCap = 10000
-      }
-      const capVal = rawCap !== undefined ? Math.round(rawCap) : defaultCap
+      const capVal = rawCap !== undefined ? Math.round(rawCap) : 0
       const realVal = carteiraRealMap[d.dayStr] ?? carteiraRealMap[d.day.toString()]
 
       if (realVal !== undefined && realVal !== null && realVal > 0) {
@@ -263,16 +256,9 @@ export const PmtDashboardOverview: React.FC = () => {
       const rawFat = faturadoTotals[d.dayStr] ?? faturadoTotals[d.day.toString()]
       const fatVal = rawFat !== undefined ? Math.round(rawFat) : 0
 
-      // Capacidade padrão: domingo = 0, dias úteis = 1000 se cubagem, ~2800 se pedidos, ~10000 se peças
-      const isSunday = d.weekdayLetter === 'D'
-      let defaultCap = 0
-      if (!isSunday) {
-        if (selectedMetric === 'cubagem') defaultCap = 1000
-        else if (selectedMetric === 'pedidos') defaultCap = 2800
-        else defaultCap = 10000
-      }
+      // Capacidade real lançada na PMT (0 quando ainda não preenchida)
       const rawCap = capacidadeMap[d.dayStr] ?? capacidadeMap[d.day.toString()]
-      const capVal = rawCap !== undefined ? Math.round(rawCap) : defaultCap
+      const capVal = rawCap !== undefined ? Math.round(rawCap) : 0
 
       // % Aderência Liberação = Liberado / PMT
       const aderLib = pmtVal > 0 ? (libVal / pmtVal) * 100 : null
