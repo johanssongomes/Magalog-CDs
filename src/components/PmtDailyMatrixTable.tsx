@@ -183,6 +183,14 @@ export const PmtDailyMatrixTable: React.FC<Props> = ({
           return
         }
 
+        const isLocalhost =
+          typeof window !== 'undefined' &&
+          (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+        if (!isLocalhost) {
+          if (isMounted) setMatrix(null)
+          return
+        }
+
         const res = await fetch(`http://localhost:3001/api/pmt/daily-matrix?ano=${ano}&mes=${mes}&cd=${cd}&groupBy=${groupBy}`)
         if (res.ok) {
           const json = await res.json()
@@ -886,14 +894,56 @@ export const PmtDailyMatrixTable: React.FC<Props> = ({
   // Sem dados para o período selecionado
   if (!matrix) {
     return (
-      <div className="bg-white border border-slate-200 rounded-2xl shadow-xs p-12 flex flex-col items-center justify-center gap-4 text-slate-400">
+      <div className="bg-white border border-slate-200 rounded-2xl shadow-xs p-8 sm:p-12 flex flex-col items-center justify-center gap-4 text-slate-400">
+        {(onMonthChange || onYearChange || onOpenImportModal) && (
+          <div className="flex flex-wrap items-center justify-center gap-2.5 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2">
+            <Calendar size={15} className="text-blue-600 shrink-0" />
+            <span className="text-xs font-bold text-slate-600">CD {cd}</span>
+            {onMonthChange && (
+              <select
+                value={mes}
+                onChange={(e) => onMonthChange(Number(e.target.value))}
+                className="bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-blue-700 outline-none cursor-pointer hover:border-blue-400"
+                title="Alterar mês de visualização"
+              >
+                {MONTHS_OPTIONS.map(m => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            {onYearChange && (
+              <select
+                value={ano}
+                onChange={(e) => onYearChange(Number(e.target.value))}
+                className="bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-slate-700 outline-none cursor-pointer hover:border-blue-400"
+                title="Alterar ano de visualização"
+              >
+                {YEARS_OPTIONS.map(y => (
+                  <option key={y} value={y}>{y}</option>
+                ))}
+              </select>
+            )}
+            {onOpenImportModal && (
+              <button
+                type="button"
+                onClick={onOpenImportModal}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer transition-colors"
+              >
+                <Upload size={13} />
+                Importar PMT
+              </button>
+            )}
+          </div>
+        )}
         <div className="w-16 h-16 rounded-full bg-slate-50 flex items-center justify-center">
           <InboxIcon size={32} className="text-slate-300" />
         </div>
         <div className="text-center">
           <p className="text-base font-semibold text-slate-600">Sem dados para este período</p>
           <p className="text-sm text-slate-400 mt-1">Nenhum registro encontrado para CD {cd} — {mes.toString().padStart(2, '0')}/{ano}.</p>
-          <p className="text-xs text-slate-300 mt-1">Importe a planilha PMT deste mês para visualizar os indicadores.</p>
+          <p className="text-xs text-slate-400 mt-1">Use o seletor acima para escolher outro mês/ano ou importe a planilha PMT.</p>
         </div>
       </div>
     )

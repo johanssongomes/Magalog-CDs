@@ -1712,7 +1712,12 @@ export const PmtsPage: React.FC = () => {
         return
       }
 
-      // 2. Fallback para API local caso esteja rodando offline com SQLite
+      // 2. Fallback para API local apenas quando estiver rodando localmente com SQLite
+      const isLocalhost =
+        typeof window !== 'undefined' &&
+        (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+      if (!isLocalhost) return
+
       const res = await fetch(`http://localhost:3001/api/pmt/summary?ano=${year}&mes=${month}&cd=994`)
       if (res.ok) {
         const json = await res.json()
