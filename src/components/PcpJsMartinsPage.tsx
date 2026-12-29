@@ -1914,10 +1914,10 @@ export const PcpJsMartinsPage: React.FC = () => {
   }
 
   // Ordenação da Visão Comparativa (padrão: Cubagem da Carteira decrescente)
-  const [compSortField, setCompSortField] = useState<'regiao' | 'destino' | 'carteiraQtd' | 'carteiraCub' | 'processoQtd' | 'processoCub' | 'totalQtd' | 'totalCub'>('carteiraCub')
+  const [compSortField, setCompSortField] = useState<'regiao' | 'destino' | 'totalPedidos' | 'carteiraQtd' | 'carteiraCub' | 'processoQtd' | 'processoCub' | 'totalQtd' | 'totalCub'>('carteiraCub')
   const [compSortAsc, setCompSortAsc] = useState<boolean>(false)
 
-  const handleCompSort = (field: 'regiao' | 'destino' | 'carteiraQtd' | 'carteiraCub' | 'processoQtd' | 'processoCub' | 'totalQtd' | 'totalCub') => {
+  const handleCompSort = (field: 'regiao' | 'destino' | 'totalPedidos' | 'carteiraQtd' | 'carteiraCub' | 'processoQtd' | 'processoCub' | 'totalQtd' | 'totalCub') => {
     if (compSortField === field) {
       setCompSortAsc(prev => !prev)
     } else {
@@ -5387,6 +5387,8 @@ export const PcpJsMartinsPage: React.FC = () => {
             diff = a.regiao.localeCompare(b.regiao)
           } else if (effectiveCompSortField === 'destino') {
             diff = a.destino.localeCompare(b.destino)
+          } else if (effectiveCompSortField === 'totalPedidos') {
+            diff = a.pedidosSet.size - b.pedidosSet.size
           } else {
             diff = (a[effectiveCompSortField] as number) - (b[effectiveCompSortField] as number)
           }
@@ -5431,11 +5433,16 @@ export const PcpJsMartinsPage: React.FC = () => {
           })
           .map(([regiao, destinos]) => {
             const regCarteiraPeds = new Set<string>()
-            destinos.forEach(d => d.carteiraPedidosSet.forEach(p => regCarteiraPeds.add(p)))
+            const regAllPeds = new Set<string>()
+            destinos.forEach(d => {
+              d.carteiraPedidosSet.forEach(p => regCarteiraPeds.add(p))
+              d.pedidosSet.forEach(p => regAllPeds.add(p))
+            })
             return {
               regiao,
               destinos,
               carteiraPedidosList: Array.from(regCarteiraPeds),
+              totalPedidos: regAllPeds.size,
               carteiraQtd: destinos.reduce((acc, d) => acc + d.carteiraQtd, 0),
               carteiraCub: destinos.reduce((acc, d) => acc + d.carteiraCub, 0),
               processoQtd: destinos.reduce((acc, d) => acc + d.processoQtd, 0),
@@ -8612,6 +8619,21 @@ export const PcpJsMartinsPage: React.FC = () => {
                             </div>
                           </th>
 
+                          {/* PEDIDOS */}
+                          <th
+                            rowSpan={2}
+                            onClick={() => handleCompSort('totalPedidos')}
+                            className="py-2 px-2 text-center font-extrabold cursor-pointer hover:bg-white/10 transition-colors select-none w-[72px] min-w-[68px]"
+                            title="Quantidade de pedidos únicos"
+                          >
+                            <div className="flex items-center justify-center gap-0.5">
+                              <span>PEDIDO</span>
+                              <span className="text-[8px] opacity-70">
+                                {compSortField === 'totalPedidos' ? (compSortAsc ? '▲' : '▼') : ''}
+                              </span>
+                            </div>
+                          </th>
+
                           {/* Bloco EM CARTEIRA */}
                           {showCarteira && (
                             <th
@@ -8730,7 +8752,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                       <tbody className="divide-y divide-slate-100 font-sans">
                         {compRegiaoGroups.length === 0 ? (
                           <tr>
-                            <td colSpan={2 + (showCarteira ? 2 : 0) + (showProcesso ? 2 : 0) + 2} className="py-12 text-center text-slate-400 italic">
+                            <td colSpan={3 + (showCarteira ? 2 : 0) + (showProcesso ? 2 : 0) + 2} className="py-12 text-center text-slate-400 italic">
                               Nenhum destino encontrado com os filtros selecionados.
                             </td>
                           </tr>
@@ -8759,6 +8781,9 @@ export const PcpJsMartinsPage: React.FC = () => {
                                           ({group.destinos.length} destinos - clique para expandir)
                                         </span>
                                       </button>
+                                    </td>
+                                    <td className="py-1 px-2 text-center text-[10.5px] font-black text-slate-800 whitespace-nowrap font-mono">
+                                      {group.totalPedidos > 0 ? group.totalPedidos.toLocaleString('pt-BR') : '-'}
                                     </td>
                                     {showCarteira && (
                                       <>
@@ -8827,7 +8852,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                   </tr>
                                 ) : (
                                   <tr className="bg-slate-100/90 hover:bg-slate-200/70 transition-colors text-slate-900 font-extrabold border-y border-slate-200">
-                                    <td colSpan={2 + (showCarteira ? 2 : 0) + (showProcesso ? 2 : 0) + 2} className="py-1 px-2.5 uppercase tracking-wide text-[11px]">
+                                    <td colSpan={3 + (showCarteira ? 2 : 0) + (showProcesso ? 2 : 0) + 2} className="py-1 px-2.5 uppercase tracking-wide text-[11px]">
                                       <button
                                         type="button"
                                         onClick={() => toggleRegiao(group.regiao)}
@@ -8861,6 +8886,11 @@ export const PcpJsMartinsPage: React.FC = () => {
                                     {/* DESTINO */}
                                     <td className="py-1.5 px-3 font-semibold text-slate-800 whitespace-nowrap text-left">
                                       {row.destino}
+                                    </td>
+
+                                    {/* PEDIDO */}
+                                    <td className="py-1.5 px-2 text-center text-slate-700 font-mono font-semibold whitespace-nowrap">
+                                      {row.pedidosSet.size > 0 ? row.pedidosSet.size.toLocaleString('pt-BR') : '-'}
                                     </td>
 
                                     {/* EM CARTEIRA */}
@@ -8947,6 +8977,9 @@ export const PcpJsMartinsPage: React.FC = () => {
                                     <td colSpan={2} className="py-1 px-2.5 tracking-wide uppercase text-[10.5px] font-black whitespace-nowrap text-slate-900">
                                       {group.regiao} TOTAL
                                     </td>
+                                    <td className="py-1 px-2 text-center text-[10.5px] font-black text-slate-800 whitespace-nowrap font-mono">
+                                      {group.totalPedidos > 0 ? group.totalPedidos.toLocaleString('pt-BR') : '-'}
+                                    </td>
                                     {showCarteira && (
                                       <>
                                         <td className="py-1 px-2 text-center text-[10.5px] font-black text-slate-800 whitespace-nowrap font-mono">
@@ -9023,6 +9056,9 @@ export const PcpJsMartinsPage: React.FC = () => {
                           <tr className="bg-[#0e3b66] text-white font-extrabold uppercase text-[10px] tracking-wide border-t-2 border-[#0a2c4d] divide-x divide-white/10 sticky bottom-0 z-10 shadow-md">
                             <td colSpan={2} className="py-2.5 px-3 text-left font-black">
                               TOTAL GERAL
+                            </td>
+                            <td className="py-2.5 px-2 text-center font-mono font-black text-white">
+                              {compTotals.totalPedidos.toLocaleString('pt-BR')}
                             </td>
                             {showCarteira && (
                               <>
