@@ -685,6 +685,9 @@
             </div>
         </section>
 
+        <!-- Mini Cards de Ruas (Multi-Seleção — sempre visível mesmo com painel recolhido) -->
+        <div id="rua-mini-cards-bar" class="hidden flex items-center gap-1.5 overflow-x-auto custom-scroll pb-0.5 select-none"></div>
+
         <!-- Área Principal: Kanban -->
         <section id="kanban-board" class="grid grid-cols-1 md:grid-cols-3 gap-3 items-start">
             <div class="col-span-full surface border border-dashed rounded-2xl flex flex-col items-center justify-center p-10 text-center">
@@ -4693,7 +4696,10 @@
                 }
             }
             if (excludeKey !== 'classe' && f.classe !== 'ALL' && c.dsClasse !== f.classe) return false;
-            if (excludeKey !== 'rua' && f.rua !== 'ALL' && c.rua !== f.rua) return false;
+            if (excludeKey !== 'rua' && f.rua !== 'ALL') {
+                const ruaList = getFilterList(f.rua);
+                if (ruaList.length > 0 && !ruaList.includes(c.rua)) return false;
+            }
             if (excludeKey !== 'tpEnd' && f.tpEnd !== 'ALL' && String(c.tpEnd || 0) !== String(f.tpEnd)) return false;
             if (excludeKey !== 'perfilVol') {
                 const list = getFilterList(f.perfilVol);
@@ -4721,7 +4727,7 @@
             return allList.filter(c => matchesCard(c, f, conflictSet, excludeKey, dynMap));
         }
 
-        const MULTI_FILTER_KEYS = new Set(['demandSource', 'posPicking', 'lowCoverage', 'revCriteria', 'action', 'tipoPedido', 'statusOp', 'statusLote', 'canal', 'modal', 'prazo', 'prazoCliente', 'destStatus', 'perfilVol']);
+        const MULTI_FILTER_KEYS = new Set(['demandSource', 'posPicking', 'lowCoverage', 'revCriteria', 'action', 'tipoPedido', 'statusOp', 'statusLote', 'canal', 'modal', 'prazo', 'prazoCliente', 'destStatus', 'perfilVol', 'rua']);
 
         function setFilter(key, value, ev = null) {
             const isMulti = MULTI_FILTER_KEYS.has(key) && value !== 'ALL' && (multiSelectMode || (ev && (ev.ctrlKey || ev.metaKey)));
@@ -5188,10 +5194,119 @@
             document.getElementById('filter-classe').value = (f.classe !== 'ALL' && cc[f.classe]) ? f.classe : 'ALL';
 
             const rc = fill('filter-rua', 'Todas as Ruas PP', getFilteredCards('rua'), c => c.rua, (k, n) => `${escapeHtml(k)} (${n})`);
-            document.getElementById('filter-rua').value = (f.rua !== 'ALL' && rc[f.rua]) ? f.rua : 'ALL';
+            const activeRuaList = getFilterList(f.rua);
+            document.getElementById('filter-rua').value = (activeRuaList.length === 1 && rc[activeRuaList[0]]) ? activeRuaList[0] : 'ALL';
+
+            renderRuaMiniCards();
 
             const tc = fill('filter-tpend', 'Todos TP_END', getFilteredCards('tpEnd'), c => String(c.tpEnd || 0), (k, n) => `TP ${k} — ${escapeHtml(getEstruturaInfo(k).dsTipo.substring(0, 16))} (${n})`);
             document.getElementById('filter-tpend').value = (f.tpEnd !== 'ALL' && tc[f.tpEnd]) ? f.tpEnd : 'ALL';
+        }
+
+        function toggleRuaMiniCard(rua) {
+            if (rua === 'ALL') {
+                filters[boardMode].rua = 'ALL';
+            } else {
+                const current = getFilterList(filters[boardMode].rua);
+                const idx = current.indexOf(rua);
+                if (idx >= 0) current.splice(idx, 1);
+                else current.push(rua);
+                filters[boardMode].rua = current.length === 0 ? 'ALL' : current;
+            }
+            Object.keys(columnRenderLimits).forEach(k => delete columnRenderLimits[k]);
+            listRenderLimit = 120;
+            renderAllFiltersAndBoard();
+        }
+
+        function renderRuaMiniCards() {
+            const bar = document.getElementById('rua-mini-cards-bar');
+            if (!bar) return;
+            if (boardMode === 'transito' || boardMode === 'pulmao') {
+                bar.classList.add('hidden');
+                return;
+            }
+            const base = getFilteredCards('rua');
+            const activeRuas = getFilterList(filters[boardMode].rua);
+            const map = new Map();
+            let totalItens = 0;
+            let totalPecas = 0;
+            for (let i = 0; i < base.length; i++) {
+                const c = base[i];
+                const rua = String(c.rua || '').trim().toUpperCase();
+                if (!rua) continue;
+                let entry = map.get(rua);
+                if (!entry) {
+                    entry = { rua, itens: 0, pecas: 0 };
+                    map.set(rua, entry);
+                }
+                entry.itens += 1;
+                entry.pecas += Number(c.moverQty || 0) || 0;
+                totalItens += 1;
+                totalPecas += Number(c.moverQty || 0) || 0;
+            }
+            const list = Array.from(map.values()).sort((a, b) => a.rua.localeCompare(b.rua, 'pt-BR', { numeric: true }));
+            if (list.length === 0 && activeRuas.length === 0) {
+                bar.classList.add('hidden');
+                bar.innerHTML = '';
+                return;
+            }
+            bar.classList.remove('hidden');
+
+            const isAllActive = activeRuas.length === 0;
+            const fmtN = (n) => Math.round(n || 0).toLocaleString('pt-BR');
+
+            const allCard = `
+                <button type="button" onclick="toggleRuaMiniCard('ALL')"
+                    class="shrink-0 min-w-[78px] px-2.5 py-1.5 rounded-xl border text-left transition-all cursor-pointer ${
+                        isAllActive ? 'shadow-sm ring-1' : 'surface hover:opacity-90'
+                    }"
+                    style="${isAllActive
+                        ? 'background: var(--accent-blue-soft); border-color: var(--accent-blue); color: var(--accent-blue-text);'
+                        : 'border-color: var(--border-subtle);'
+                    }"
+                    title="Mostrar todas as ruas">
+                    <div class="flex items-center justify-between gap-1.5">
+                        <span class="text-[10.5px] font-black uppercase tracking-wide">Todas</span>
+                        <span class="text-[9px] font-mono font-bold px-1 rounded surface-2 border txt-muted">${list.length}</span>
+                    </div>
+                    <div class="flex items-baseline justify-between gap-2 mt-0.5 text-[9.5px] font-mono tabular-nums">
+                        <span class="font-bold txt-primary">${fmtN(totalItens)} <span class="font-sans font-normal txt-muted">it</span></span>
+                        <span class="font-semibold txt-secondary">${fmtN(totalPecas)} <span class="font-sans font-normal txt-muted">pç</span></span>
+                    </div>
+                </button>`;
+
+            const streetCards = list.map(item => {
+                const active = activeRuas.includes(item.rua);
+                return `
+                    <button type="button" onclick="toggleRuaMiniCard('${escapeHtml(item.rua)}')"
+                        class="shrink-0 min-w-[78px] px-2.5 py-1.5 rounded-xl border text-left transition-all cursor-pointer ${
+                            active ? 'shadow-sm ring-1' : 'surface hover:opacity-90'
+                        }"
+                        style="${active
+                            ? 'background: var(--accent-blue-soft); border-color: var(--accent-blue);'
+                            : 'border-color: var(--border-subtle);'
+                        }"
+                        title="Rua ${escapeHtml(item.rua)}: ${fmtN(item.itens)} item(ns) • ${fmtN(item.pecas)} peça(s) para baixar (clique para ${active ? 'desmarcar' : 'selecionar'})">
+                        <div class="flex items-center justify-between gap-1.5">
+                            <span class="text-[11px] font-mono font-black tracking-wide" style="${active ? 'color: var(--accent-blue-text);' : ''}">${escapeHtml(item.rua)}</span>
+                            ${active ? `<i class="fa-solid fa-check text-[9px]" style="color: var(--accent-blue-text);"></i>` : ''}
+                        </div>
+                        <div class="flex items-baseline justify-between gap-2 mt-0.5 text-[9.5px] font-mono tabular-nums">
+                            <span class="font-bold txt-primary">${fmtN(item.itens)} <span class="font-sans font-normal txt-muted">it</span></span>
+                            <span class="font-semibold txt-secondary">${fmtN(item.pecas)} <span class="font-sans font-normal txt-muted">pç</span></span>
+                        </div>
+                    </button>`;
+            }).join('');
+
+            const clearBtn = activeRuas.length > 0
+                ? `<button type="button" onclick="toggleRuaMiniCard('ALL')"
+                        class="shrink-0 px-2.5 py-1.5 rounded-xl border text-[10px] font-extrabold cursor-pointer transition-opacity hover:opacity-85 badge-rose whitespace-nowrap"
+                        title="Limpar seleção de ruas (${activeRuas.join(', ')})">
+                        <i class="fa-solid fa-xmark mr-1"></i>Limpar (${activeRuas.length})
+                    </button>`
+                : '';
+
+            bar.innerHTML = allCard + streetCards + clearBtn;
         }
 
         function renderDeadlineRuler() {
