@@ -769,6 +769,9 @@ export const PcpJsMartinsPage: React.FC = () => {
   })
 
   const [filialRotaParams, setFilialRotaParams] = useState<FilialRotaParamItem[]>(() => {
+    const defaultRegionalByFilial = new Map(
+      INITIAL_FILIAL_ROTA_PARAMS.map(x => [x.filialRota.trim().toUpperCase(), x.regional || ''])
+    )
     try {
       const saved = localStorage.getItem('magalog_pcp_filial_rotas_params')
       if (saved) {
@@ -776,7 +779,8 @@ export const PcpJsMartinsPage: React.FC = () => {
         if (Array.isArray(parsed) && parsed.length > 0) {
           return parsed.map((p: any) => ({
             ...p,
-            frequencia: Array.isArray(p.frequencia) && p.frequencia.length > 0 ? p.frequencia : extractFrequenciaFromDestino(p.destino)
+            frequencia: Array.isArray(p.frequencia) && p.frequencia.length > 0 ? p.frequencia : extractFrequenciaFromDestino(p.destino),
+            regional: p.regional !== undefined ? p.regional : (defaultRegionalByFilial.get(String(p.filialRota || '').trim().toUpperCase()) || '')
           }))
         }
       }
@@ -785,7 +789,8 @@ export const PcpJsMartinsPage: React.FC = () => {
     }
     return INITIAL_FILIAL_ROTA_PARAMS.map(p => ({
       ...p,
-      frequencia: Array.isArray(p.frequencia) && p.frequencia.length > 0 ? p.frequencia : extractFrequenciaFromDestino(p.destino)
+      frequencia: Array.isArray(p.frequencia) && p.frequencia.length > 0 ? p.frequencia : extractFrequenciaFromDestino(p.destino),
+      regional: p.regional || ''
     }))
   })
 
@@ -828,12 +833,13 @@ export const PcpJsMartinsPage: React.FC = () => {
   }
 
   const rotaMap = useMemo(() => {
-    const map: Record<string, { destino: string; regiao: string; frequencia: string[] }> = {}
+    const map: Record<string, { destino: string; regiao: string; regional: string; frequencia: string[] }> = {}
     INITIAL_FILIAL_ROTA_PARAMS.forEach(p => {
       const k = (p.filialRota || '').trim().toUpperCase()
       if (k) map[k] = {
         destino: p.destino,
         regiao: p.regiao.trim().toUpperCase(),
+        regional: (p.regional || '').trim(),
         frequencia: (p.frequencia && p.frequencia.length > 0) ? p.frequencia : extractFrequenciaFromDestino(p.destino)
       }
     })
@@ -842,6 +848,7 @@ export const PcpJsMartinsPage: React.FC = () => {
       if (k) map[k] = {
         destino: p.destino,
         regiao: p.regiao.trim().toUpperCase(),
+        regional: (p.regional !== undefined ? p.regional : (map[k]?.regional || '')).trim(),
         frequencia: (p.frequencia && p.frequencia.length > 0) ? p.frequencia : extractFrequenciaFromDestino(p.destino)
       }
     })
@@ -849,7 +856,7 @@ export const PcpJsMartinsPage: React.FC = () => {
   }, [filialRotaParams])
 
   // Função inteligente para resolver Destino e Região de qualquer Rota ou Filial com suporte a variações de SAT e palavras-chave
-  const findRotaInfo = useCallback((key: string | undefined | null): { destino: string; regiao: string; frequencia: string[] } | null => {
+  const findRotaInfo = useCallback((key: string | undefined | null): { destino: string; regiao: string; regional: string; frequencia: string[] } | null => {
     if (!key) return null
     const cleanKey = String(key).trim().toUpperCase()
     if (!cleanKey || cleanKey === '-') return null
@@ -1066,11 +1073,13 @@ export const PcpJsMartinsPage: React.FC = () => {
   const [newFilialRota, setNewFilialRota] = useState('')
   const [newDestino, setNewDestino] = useState('')
   const [newRegiao, setNewRegiao] = useState('INTERIOR')
+  const [newRegional, setNewRegional] = useState('')
   const [newFrequencia, setNewFrequencia] = useState<string[]>([])
   const [searchRotaParam, setSearchRotaParam] = useState('')
   const [editingRotaIndex, setEditingRotaIndex] = useState<number | null>(null)
   const [editingRotaDestino, setEditingRotaDestino] = useState('')
   const [editingRotaRegiao, setEditingRotaRegiao] = useState('')
+  const [editingRotaRegional, setEditingRotaRegional] = useState('')
   const [editingRotaFrequencia, setEditingRotaFrequencia] = useState<string[]>([])
 
   // Estados de formulário da aba Cadastros Auxiliares (CEPs & Rotas)
@@ -1151,6 +1160,12 @@ export const PcpJsMartinsPage: React.FC = () => {
       return s ? JSON.parse(s) : []
     } catch { return [] }
   })
+  const [planFilterRegionais, setPlanFilterRegionais] = useState<string[]>(() => {
+    try {
+      const s = localStorage.getItem('magalog_pcp_plan_regionais')
+      return s ? JSON.parse(s) : []
+    } catch { return [] }
+  })
   const [planFilterPrazos, setPlanFilterPrazos] = useState<string[]>(() => {
     try {
       const s = localStorage.getItem('magalog_pcp_plan_prazos')
@@ -1194,11 +1209,12 @@ export const PcpJsMartinsPage: React.FC = () => {
       localStorage.setItem('magalog_pcp_plan_status_op', JSON.stringify(planFilterStatusOp))
       localStorage.setItem('magalog_pcp_plan_linhas', JSON.stringify(planFilterLinhas))
       localStorage.setItem('magalog_pcp_plan_status_pedido', JSON.stringify(planFilterStatusPedido))
+      localStorage.setItem('magalog_pcp_plan_regionais', JSON.stringify(planFilterRegionais))
       localStorage.setItem('magalog_pcp_plan_prazos', JSON.stringify(planFilterPrazos))
       localStorage.setItem('magalog_pcp_plan_codmodais', JSON.stringify(planFilterCodModais))
       localStorage.setItem('magalog_pcp_plan_search', planSearchTerm)
     } catch { }
-  }, [planFilterCanal, planFilterFrequencias, planFilterRegioes, planFilterDestinos, planFilterModalidades, planFilterTipoModal, planFilterFllibfat, planFilterStatusOp, planFilterLinhas, planFilterStatusPedido, planFilterPrazos, planFilterCodModais, planSearchTerm])
+  }, [planFilterCanal, planFilterFrequencias, planFilterRegioes, planFilterDestinos, planFilterModalidades, planFilterTipoModal, planFilterFllibfat, planFilterStatusOp, planFilterLinhas, planFilterStatusPedido, planFilterRegionais, planFilterPrazos, planFilterCodModais, planSearchTerm])
 
   // Limpeza automática de modais selecionados se o Tipo Modal ativo mudar e excluí-los
   useEffect(() => {
@@ -2080,8 +2096,16 @@ export const PcpJsMartinsPage: React.FC = () => {
   useEffect(() => {
     fetchPcpAuxParams().then(({ filialRotas, modais, cepRotas }) => {
       if (filialRotas && filialRotas.length > 0) {
-        setFilialRotaParams(filialRotas)
-        try { localStorage.setItem('magalog_pcp_filial_rotas_params', JSON.stringify(filialRotas)) } catch { }
+        const defaultRegionalByFilial = new Map(
+          INITIAL_FILIAL_ROTA_PARAMS.map(x => [x.filialRota.trim().toUpperCase(), x.regional || ''])
+        )
+        const hydrated = filialRotas.map((p: any) => ({
+          ...p,
+          frequencia: Array.isArray(p.frequencia) && p.frequencia.length > 0 ? p.frequencia : extractFrequenciaFromDestino(p.destino),
+          regional: p.regional !== undefined ? p.regional : (defaultRegionalByFilial.get(String(p.filialRota || '').trim().toUpperCase()) || '')
+        }))
+        setFilialRotaParams(hydrated)
+        try { localStorage.setItem('magalog_pcp_filial_rotas_params', JSON.stringify(hydrated)) } catch { }
       }
       if (modais && modais.length > 0) {
         setModalParams(modais)
@@ -2159,6 +2183,7 @@ export const PcpJsMartinsPage: React.FC = () => {
     const rot = newFilialRota.trim()
     const des = newDestino.trim()
     const reg = newRegiao.trim().toUpperCase()
+    const regional = newRegional.trim()
     if (!rot || !des) return
 
     const freq = newFrequencia.length > 0 ? newFrequencia : extractFrequenciaFromDestino(des)
@@ -2166,14 +2191,15 @@ export const PcpJsMartinsPage: React.FC = () => {
     let updated: FilialRotaParamItem[]
     if (existingIdx >= 0) {
       updated = [...filialRotaParams]
-      updated[existingIdx] = { filialRota: rot, destino: des, regiao: reg, frequencia: freq }
+      updated[existingIdx] = { filialRota: rot, destino: des, regiao: reg, regional, frequencia: freq }
     } else {
-      updated = [{ filialRota: rot, destino: des, regiao: reg, frequencia: freq }, ...filialRotaParams]
+      updated = [{ filialRota: rot, destino: des, regiao: reg, regional, frequencia: freq }, ...filialRotaParams]
     }
 
     saveFilialRotaParams(updated)
     setNewFilialRota('')
     setNewDestino('')
+    setNewRegional('')
     setNewFrequencia([])
   }
 
@@ -2189,12 +2215,14 @@ export const PcpJsMartinsPage: React.FC = () => {
       ...updated[idx],
       destino: editingRotaDestino.trim(),
       regiao: editingRotaRegiao.trim().toUpperCase(),
+      regional: editingRotaRegional.trim(),
       frequencia: editingRotaFrequencia
     }
     saveFilialRotaParams(updated)
     setEditingRotaIndex(null)
     setEditingRotaDestino('')
     setEditingRotaRegiao('')
+    setEditingRotaRegional('')
     setEditingRotaFrequencia([])
   }
 
@@ -2514,6 +2542,7 @@ export const PcpJsMartinsPage: React.FC = () => {
     setPlanFilterCodModais([])
     setPlanFilterLinhas([])
     setPlanFilterStatusPedido([])
+    setPlanFilterRegionais([])
     setPlanFilterTipoModal([])
     setPlanFilterFllibfat([])
     setPlanFilterStatusOp([])
@@ -3166,7 +3195,8 @@ export const PcpJsMartinsPage: React.FC = () => {
     return filialRotaParams.filter(p =>
       p.filialRota.toLowerCase().includes(q) ||
       p.destino.toLowerCase().includes(q) ||
-      p.regiao.toLowerCase().includes(q)
+      p.regiao.toLowerCase().includes(q) ||
+      (p.regional || '').toLowerCase().includes(q)
     )
   }, [filialRotaParams, searchRotaParam])
 
@@ -3525,6 +3555,19 @@ export const PcpJsMartinsPage: React.FC = () => {
                     </select>
                   </div>
 
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                      Regional da Loja
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Ex: Thiago..."
+                      value={newRegional}
+                      onChange={(e) => setNewRegional(e.target.value)}
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:ring-1 focus:ring-blue-500 font-medium"
+                    />
+                  </div>
+
                   <button
                     type="button"
                     onClick={handleAddRotaParam}
@@ -3549,7 +3592,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                     <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input
                       type="text"
-                      placeholder="Filtrar filial, destino ou região..."
+                      placeholder="Filtrar filial, destino, região ou regional..."
                       value={searchRotaParam}
                       onChange={(e) => setSearchRotaParam(e.target.value)}
                       className="w-full pl-8 pr-3 py-1 text-xs rounded-lg border border-slate-200 focus:outline-hidden focus:ring-1 focus:ring-blue-500"
@@ -3566,13 +3609,14 @@ export const PcpJsMartinsPage: React.FC = () => {
                         <th className="py-2.5 px-4">Destino</th>
                         <th className="py-2.5 px-4 text-center">Frequência</th>
                         <th className="py-2.5 px-4 text-center">Região</th>
+                        <th className="py-2.5 px-4 text-center">Regional</th>
                         <th className="py-2.5 px-4 text-center w-24">Ações</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {filteredRotaParams.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="py-8 text-center text-slate-400">
+                          <td colSpan={7} className="py-8 text-center text-slate-400">
                             Nenhum parâmetro de rota encontrado.
                           </td>
                         </tr>
@@ -3668,6 +3712,23 @@ export const PcpJsMartinsPage: React.FC = () => {
                               </td>
                               <td className="py-2.5 px-4 text-center">
                                 {isEditing ? (
+                                  <input
+                                    type="text"
+                                    value={editingRotaRegional}
+                                    onChange={(e) => setEditingRotaRegional(e.target.value)}
+                                    placeholder="Ex: Thiago"
+                                    className="px-2 py-0.5 text-xs border border-blue-400 rounded focus:outline-hidden font-medium w-28 text-center"
+                                  />
+                                ) : param.regional ? (
+                                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-violet-100 text-violet-800">
+                                    {param.regional}
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-300 text-[10px]">-</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-4 text-center">
+                                {isEditing ? (
                                   <div className="flex items-center justify-center gap-1.5">
                                     <button
                                       type="button"
@@ -3694,6 +3755,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                                         setEditingRotaIndex(idx)
                                         setEditingRotaDestino(param.destino)
                                         setEditingRotaRegiao(param.regiao)
+                                        setEditingRotaRegional(param.regional || '')
                                         setEditingRotaFrequencia(paramFreq)
                                       }}
                                       className="p-1 rounded text-slate-500 hover:text-blue-600 hover:bg-blue-50 cursor-pointer"
@@ -4571,6 +4633,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             calc_codmodal: cod,
             descricaorota: resolvedRota,
             calc_regiao: regiao,
+            calc_regional: ((rotaInfo as any).regional || '').trim() || '(Sem Regional)',
             calc_destino: destino,
             calc_frequencia: frequencia,
             calc_canal: Number(r.codfil ?? r.CODFIL) === 200 ? 'SITE' : 'LOJA',
@@ -4619,6 +4682,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (planFilterRegioes.length > 0 && !planFilterRegioes.includes(r.calc_regiao)) return false
           if (planFilterCanal.length > 0 && !planFilterCanal.includes(r.calc_canal)) return false
           if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return false
+          if (planFilterRegionais.length > 0 && !planFilterRegionais.includes(r.calc_regional)) return false
           if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return false
           return true
         })
@@ -4647,6 +4711,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (planFilterCanal.length > 0 && !planFilterCanal.includes(r.calc_canal)) return false
           if (planFilterDestinos.length > 0 && !planFilterDestinos.includes(r.calc_destino)) return false
           if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return false
+          if (planFilterRegionais.length > 0 && !planFilterRegionais.includes(r.calc_regional)) return false
           if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return false
           return true
         })
@@ -4675,6 +4740,25 @@ export const PcpJsMartinsPage: React.FC = () => {
         const availableStatusPedido = Array.from(new Set(baseForStatusPedido.map(r => r.calc_status_pedido))).filter(Boolean)
         const uniqueStatusPedidoList = Array.from(new Set([...availableStatusPedido, ...planFilterStatusPedido])).sort()
 
+        // 4.2 Regionais disponíveis
+        const baseForRegionais = enrichedBase.filter(r => {
+          if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
+          if (planFilterModalidades.length > 0 && !planFilterModalidades.includes(r.calc_modalidade)) return false
+          if (planFilterRegioes.length > 0 && !planFilterRegioes.includes(r.calc_regiao)) return false
+          if (planFilterCanal.length > 0 && !planFilterCanal.includes(r.calc_canal)) return false
+          if (planFilterDestinos.length > 0 && !planFilterDestinos.includes(r.calc_destino)) return false
+          if (planFilterLinhas.length > 0 && !planFilterLinhas.includes(r.calc_linha)) return false
+          if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return false
+          if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return false
+          return true
+        })
+        const availableRegionais = Array.from(new Set(baseForRegionais.map(r => r.calc_regional))).filter(Boolean)
+        const uniqueRegionaisList = Array.from(new Set([...availableRegionais, ...planFilterRegionais])).sort((a, b) => {
+          if (a === '(Sem Regional)') return 1
+          if (b === '(Sem Regional)') return -1
+          return a.localeCompare(b, 'pt-BR')
+        })
+
         // 5. CodModais disponíveis para a segmentação (filtrados dinamicamente pelos filtros superiores ativos: Tipo Modal, Status Op, Lib Fat, Regiões, Canal, Destinos, Prazos & SLA)
         const baseForCodModais = enrichedBase.filter(r => {
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
@@ -4693,6 +4777,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (planFilterDestinos.length > 0 && !planFilterDestinos.includes(r.calc_destino)) return false
           if (planFilterLinhas.length > 0 && !planFilterLinhas.includes(r.calc_linha)) return false
           if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return false
+          if (planFilterRegionais.length > 0 && !planFilterRegionais.includes(r.calc_regional)) return false
           if (planFilterModalidades.length > 0 && !planFilterModalidades.includes(r.calc_modalidade)) return false
           if (planFilterPrazos.length > 0 && !planFilterPrazos.includes(r.calc_prazo)) return false
           if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return false
@@ -4943,6 +5028,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (planFilterCodModais.length > 0 && !planFilterCodModais.includes(r.calc_codmodal)) return false
           if (planFilterLinhas.length > 0 && !planFilterLinhas.includes(r.calc_linha)) return false
           if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return false
+          if (planFilterRegionais.length > 0 && !planFilterRegionais.includes(r.calc_regional)) return false
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
           if (planFilterFllibfat.length > 0 && !planFilterFllibfat.includes(r.calc_fllibfat)) return false
           if (planFilterPrazos.length > 0 && !planFilterPrazos.includes(r.calc_prazo)) return false
@@ -4975,6 +5061,7 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (planFilterCodModais.length > 0 && !planFilterCodModais.includes(r.calc_codmodal)) return false
           if (planFilterLinhas.length > 0 && !planFilterLinhas.includes(r.calc_linha)) return false
           if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return false
+          if (planFilterRegionais.length > 0 && !planFilterRegionais.includes(r.calc_regional)) return false
           if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return false
           if (planFilterFllibfat.length > 0 && !planFilterFllibfat.includes(r.calc_fllibfat)) return false
           if (planFilterPrazos.length > 0 && !planFilterPrazos.includes(r.calc_prazo)) return false
@@ -7392,6 +7479,21 @@ export const PcpJsMartinsPage: React.FC = () => {
                         searchable={true}
                         compact={true}
                         icon={<Activity size={11} />}
+                        align="left"
+                      />
+                    </div>
+
+                    {/* 5. Filtro de Regional */}
+                    <div className="w-[180px] sm:w-[205px]">
+                      <MultiSelectDropdown
+                        label="Regional"
+                        options={uniqueRegionaisList}
+                        selected={planFilterRegionais}
+                        onChange={setPlanFilterRegionais}
+                        placeholder="Todos os Regionais"
+                        searchable={true}
+                        compact={true}
+                        icon={<Users size={11} />}
                         align="left"
                       />
                     </div>
@@ -12613,6 +12715,7 @@ export const PcpJsMartinsPage: React.FC = () => {
             calc_codmodal: cod,
             descricaorota: resolvedRota,
             calc_regiao: regiao,
+            calc_regional: ((rotaInfo as any).regional || '').trim() || '(Sem Regional)',
             calc_destino: destino,
             calc_frequencia: frequencia,
             calc_canal: Number(r.codfil ?? r.CODFIL) === 200 ? 'SITE' : 'LOJA',
