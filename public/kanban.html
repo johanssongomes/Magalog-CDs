@@ -791,17 +791,17 @@
             <div class="surface border rounded-xl overflow-hidden">
                 <div class="overflow-auto custom-scroll max-h-[66vh]">
                     <table class="list-table w-full text-left text-xs border-collapse">
-                        <thead class="surface-2 txt-secondary uppercase font-bold border-b sticky top-0 z-10 text-[10px]" style="border-color: var(--border-subtle);">
+                        <thead class="surface-2 txt-secondary uppercase font-bold border-b sticky top-0 z-10 text-[10px] tracking-wider" style="border-color: var(--border-subtle);">
                             <tr>
-                                <th class="p-2.5 w-32">Fonte / Status</th>
-                                <th class="p-2.5 w-24">Nº Tarefa</th>
-                                <th class="p-2.5 w-52">Rua • Origem → Destino</th>
-                                <th class="p-2.5 w-28">SKU</th>
-                                <th class="p-2.5">Descrição / Motivo</th>
-                                <th class="p-2.5 w-20 text-right">Peças</th>
-                                <th class="p-2.5 w-44">Operador / Tempo</th>
-                                <th class="p-2.5 w-40">Solicitante (ADM)</th>
-                                <th class="p-2.5 w-28 text-center">Ação</th>
+                                <th class="py-2.5 px-3 whitespace-nowrap">Fonte / Status</th>
+                                <th class="py-2.5 px-3 whitespace-nowrap">Nº Tarefa</th>
+                                <th class="py-2.5 px-3 whitespace-nowrap">Rua • Origem → Destino</th>
+                                <th class="py-2.5 px-3 whitespace-nowrap">SKU</th>
+                                <th class="py-2.5 px-3 min-w-[220px]">Descrição / Motivo</th>
+                                <th class="py-2.5 px-3 text-right whitespace-nowrap">Peças</th>
+                                <th class="py-2.5 px-3 whitespace-nowrap">Operador / Tempo</th>
+                                <th class="py-2.5 px-3 whitespace-nowrap">Solicitante (ADM)</th>
+                                <th class="py-2.5 px-3 text-center whitespace-nowrap">Ação</th>
                             </tr>
                         </thead>
                         <tbody id="td-tbody" class="divide-y" style="border-color: var(--border-subtle);"></tbody>
@@ -6319,28 +6319,59 @@
                 tbody.innerHTML = `<tr><td colspan="9" class="p-8 text-center txt-muted">Nenhum registro em trânsito ou enviado neste filtro.</td></tr>`;
                 return;
             }
-            tbody.innerHTML = filtered.map(r => `
-                <tr class="transition-colors">
-                    <td class="p-2.5"><span class="px-2 py-0.5 rounded text-[10px] font-bold ${r.statusCls}">${escapeHtml(r.statusTag)}</span></td>
-                    <td class="p-2.5 font-mono font-bold txt-primary">${escapeHtml(r.numTarefa)}</td>
-                    <td class="p-2.5 font-mono text-[11px]">
-                        <span class="px-1.5 py-0.2 rounded surface-2 border txt-muted text-[9px] mr-1">${escapeHtml(r.rua)}</span>
-                        <strong class="txt-primary">${escapeHtml(r.origem)}</strong>
-                        <span class="txt-muted mx-1">→</span>
-                        <strong style="color: var(--accent-green-text);">${escapeHtml(r.destino)}</strong>
+            tbody.innerHTML = filtered.map(r => {
+                const isEmTransitoDest = !r.destino || String(r.destino).toLowerCase().includes('trânsito') || String(r.destino).toLowerCase().includes('transito');
+                return `
+                <tr class="transition-colors hover:opacity-95">
+                    <td class="py-2.5 px-3 whitespace-nowrap align-middle">
+                        <span class="inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-bold tracking-wide whitespace-nowrap ${r.statusCls}">${escapeHtml(r.statusTag)}</span>
                     </td>
-                    <td class="p-2.5 font-mono font-bold" style="color: var(--accent-blue-text);">${r.sku !== '-' ? '#' + escapeHtml(r.sku) : '-'}</td>
-                    <td class="p-2.5 max-w-[260px]"><div class="truncate txt-primary font-medium" title="${escapeHtml(r.desc)}">${escapeHtml(r.desc)}</div></td>
-                    <td class="p-2.5 font-mono font-extrabold text-right tabular-nums">${r.pecas > 0 ? Math.round(r.pecas).toLocaleString('pt-BR') : '-'}</td>
-                    <td class="p-2.5 text-[11px]">
-                        <span class="block font-semibold ${r.operador ? 'txt-primary' : 'txt-muted'}">${escapeHtml(r.operador || 'Sem operador')}</span>
-                        <span class="font-mono text-[10px] txt-muted">${escapeHtml(r.tempo)}</span>
+                    <td class="py-2.5 px-3 font-mono text-[11px] font-extrabold txt-primary whitespace-nowrap align-middle">
+                        ${escapeHtml(r.numTarefa)}
                     </td>
-                    <td class="p-2.5 text-[11px] txt-secondary truncate max-w-[160px]" title="${escapeHtml(r.adm)}">${escapeHtml(r.adm)}</td>
-                    <td class="p-2.5 text-center">
-                        ${r.expKey ? `<button onclick="reopenExportedByKey('${escapeHtml(r.expKey)}')" class="px-2 py-0.5 rounded surface-2 border txt-primary text-[10px] font-bold hover:opacity-90">Reabrir p/ Fila</button>` : '<span class="txt-muted text-[10px]">Consulta</span>'}
+                    <td class="py-2.5 px-3 font-mono text-[11px] whitespace-nowrap align-middle">
+                        <div class="inline-flex items-center gap-1.5">
+                            <span class="inline-flex items-center px-1.5 py-0.5 rounded-md surface-2 border txt-secondary text-[9px] font-bold tracking-wide">${escapeHtml(r.rua)}</span>
+                            <strong class="txt-primary font-bold">${escapeHtml(r.origem)}</strong>
+                            <span class="txt-muted text-[10px]">→</span>
+                            ${isEmTransitoDest
+                                ? `<span class="inline-flex items-center px-2 py-0.5 rounded-md surface-2 border txt-muted text-[10px] font-semibold italic">${escapeHtml(r.destino || 'Em Trânsito')}</span>`
+                                : `<strong class="font-bold" style="color: var(--accent-green-text);">${escapeHtml(r.destino)}</strong>`
+                            }
+                        </div>
                     </td>
-                </tr>`).join('');
+                    <td class="py-2.5 px-3 font-mono text-[11px] font-bold whitespace-nowrap align-middle" style="color: var(--accent-blue-text);">
+                        ${r.sku !== '-' ? '#' + escapeHtml(r.sku) : '<span class="txt-muted">-</span>'}
+                    </td>
+                    <td class="py-2.5 px-3 min-w-[220px] max-w-[380px] align-middle">
+                        <div class="truncate txt-primary font-medium text-[11px]" title="${escapeHtml(r.desc)}">${escapeHtml(r.desc)}</div>
+                    </td>
+                    <td class="py-2.5 px-3 font-mono text-[11px] font-extrabold text-right tabular-nums whitespace-nowrap align-middle">
+                        ${r.pecas > 0
+                            ? `<span class="inline-flex items-center justify-center min-w-[28px] px-1.5 py-0.5 rounded-md surface-2 border txt-primary">${Math.round(r.pecas).toLocaleString('pt-BR')}</span>`
+                            : '<span class="txt-muted font-normal">-</span>'
+                        }
+                    </td>
+                    <td class="py-2.5 px-3 text-[11px] whitespace-nowrap align-middle">
+                        <div class="flex flex-col leading-tight gap-0.5">
+                            <span class="font-semibold truncate max-w-[190px] ${r.operador ? 'txt-primary' : 'txt-muted'}" title="${escapeHtml(r.operador || 'Sem operador')}">${escapeHtml(r.operador || 'Sem operador')}</span>
+                            ${r.tempo && r.tempo !== '-'
+                                ? `<span class="font-mono text-[10px] txt-muted">${escapeHtml(r.tempo)}</span>`
+                                : `<span class="font-mono text-[10px] txt-muted opacity-50">-</span>`
+                            }
+                        </div>
+                    </td>
+                    <td class="py-2.5 px-3 text-[11px] txt-secondary whitespace-nowrap align-middle">
+                        <div class="truncate max-w-[175px]" title="${escapeHtml(r.adm)}">${escapeHtml(r.adm)}</div>
+                    </td>
+                    <td class="py-2.5 px-3 text-center whitespace-nowrap align-middle">
+                        ${r.expKey
+                            ? `<button onclick="reopenExportedByKey('${escapeHtml(r.expKey)}')" class="px-2.5 py-1 rounded-lg surface-2 border txt-primary text-[10px] font-bold hover:opacity-85 transition-opacity whitespace-nowrap cursor-pointer">Reabrir p/ Fila</button>`
+                            : '<span class="inline-flex items-center px-2 py-0.5 rounded-md txt-muted text-[10px] font-medium opacity-75">Consulta</span>'
+                        }
+                    </td>
+                </tr>`;
+            }).join('');
         }
 
         function copyTransitReport() {
