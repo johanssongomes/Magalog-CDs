@@ -58,6 +58,15 @@ import {
   type PcpApiOrder,
 } from '../lib/pcpApiService'
 import { CheckInPedidosModal, type PedidoDetailRow } from './CheckInPedidosModal'
+import {
+  CheckInPerformanceModal,
+  parseWisTimestampMs,
+  formatDurationCompact,
+  formatDurationFull,
+  formatDateTimeBr,
+  type RoutePerformanceDetail,
+  type OperatorPerformanceRow,
+} from './CheckInPerformanceModal'
 
 type CheckInOrigemStatus = 'AMBOS' | 'SO_CRONOGRAMA' | 'SEM_GRADE'
 
@@ -105,6 +114,12 @@ interface CheckInGroupRow {
   pctSeparado: number
   pctValidada: number
   pctFaturada: number
+  sepStartMs: number | null
+  sepEndMs: number | null
+  sepDurationMs: number | null
+  valStartMs: number | null
+  valEndMs: number | null
+  valDurationMs: number | null
 }
 
 function normalizeId(raw: unknown): string {
@@ -430,6 +445,10 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
     subtitle: string
     rows: PedidoDetailRow[]
   }>({ open: false, title: '', subtitle: '', rows: [] })
+  const [perfModal, setPerfModal] = useState<{
+    open: boolean
+    detail: RoutePerformanceDetail | null
+  }>({ open: false, detail: null })
   const [loading, setLoading] = useState<boolean>(true)
   const [refreshing, setRefreshing] = useState<boolean>(false)
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false)
@@ -942,6 +961,10 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         qntM3: number
         cubagemS: number
         pcsAltoBaixo: number
+        sepStartMs: number | null
+        sepEndMs: number | null
+        valStartMs: number | null
+        valEndMs: number | null
       }
     >()
 
@@ -1040,6 +1063,10 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
           qntM3: 0,
           cubagemS: 0,
           pcsAltoBaixo: 0,
+          sepStartMs: null,
+          sepEndMs: null,
+          valStartMs: null,
+          valEndMs: null,
         }
         accMap.set(groupKey, g)
       } else {
@@ -1120,6 +1147,35 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       g.qntM3 += cub
       g.cubagemS += addCubS
       g.pcsAltoBaixo += addAltoBaixo
+
+      // Timestamps de performance (Separação e Validação) — início quando a tarefa é gerada (DT_CONVOCACAO / DT_CONVOCACAO_2)
+      const rowSepStart =
+        parseWisTimestampMs(r.DT_CONVOCACAO) ??
+        parseWisTimestampMs(r.DT_ACEITE) ??
+        parseWisTimestampMs(r.DT_SEPARACAO)
+      const rowSepEnd =
+        parseWisTimestampMs(r.DT_CONCLUSAO) ??
+        parseWisTimestampMs(r.DT_SEPARACAO)
+      if (rowSepStart !== null && (g.sepStartMs === null || rowSepStart < g.sepStartMs)) {
+        g.sepStartMs = rowSepStart
+      }
+      if (rowSepEnd !== null && (g.sepEndMs === null || rowSepEnd > g.sepEndMs)) {
+        g.sepEndMs = rowSepEnd
+      }
+
+      const rowValStart =
+        parseWisTimestampMs(r.DT_CONVOCACAO_2) ??
+        parseWisTimestampMs(r.DT_ACEITE_2) ??
+        parseWisTimestampMs(r.DT_INICIO_DISTRIBUICAO)
+      const rowValEnd =
+        parseWisTimestampMs(r.DT_CONCLUSAO_2) ??
+        parseWisTimestampMs(r.DT_DISTRIBUICAO)
+      if (rowValStart !== null && (g.valStartMs === null || rowValStart < g.valStartMs)) {
+        g.valStartMs = rowValStart
+      }
+      if (rowValEnd !== null && (g.valEndMs === null || rowValEnd > g.valEndMs)) {
+        g.valEndMs = rowValEnd
+      }
     }
 
     const result: CheckInGroupRow[] = []
@@ -1206,6 +1262,18 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         pctValidada,
         pctFaturada,
         pctAltoBaixo,
+        sepStartMs: g.sepStartMs,
+        sepEndMs: g.sepEndMs,
+        sepDurationMs:
+          g.sepStartMs !== null && g.sepEndMs !== null && g.sepEndMs >= g.sepStartMs
+            ? g.sepEndMs - g.sepStartMs
+            : null,
+        valStartMs: g.valStartMs,
+        valEndMs: g.valEndMs,
+        valDurationMs:
+          g.valStartMs !== null && g.valEndMs !== null && g.valEndMs >= g.valStartMs
+            ? g.valEndMs - g.valStartMs
+            : null,
       })
     }
 
@@ -1355,6 +1423,12 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         pctValidada: 0,
         pctFaturada: 0,
         pctAltoBaixo: 100,
+        sepStartMs: null,
+        sepEndMs: null,
+        sepDurationMs: null,
+        valStartMs: null,
+        valEndMs: null,
+        valDurationMs: null,
       })
     }
 
@@ -1577,6 +1651,14 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       if (sortCol === 'prazoVendas') {
         return (a.prazoVendasSort - b.prazoVendasSort) * mult
       }
+      if (sortCol === 'sepDurationMs' || sortCol === 'valDurationMs') {
+        const na = a[sortCol] ?? -1
+        const nb = b[sortCol] ?? -1
+        if (na === -1 && nb === -1) return 0
+        if (na === -1) return 1
+        if (nb === -1) return -1
+        return (na - nb) * mult
+      }
       const va = a[sortCol]
       const vb = b[sortCol]
       if (typeof va === 'number' && typeof vb === 'number') {
@@ -1666,6 +1748,12 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       'Data Check in': r.dataCheckin,
       Turno: r.turno,
       'Veículo no Pátio': r.embarque,
+      'Início Sep.': formatDateTimeBr(r.sepStartMs),
+      'Fim Sep.': formatDateTimeBr(r.sepEndMs),
+      'Duração Sep.': formatDurationFull(r.sepDurationMs),
+      'Início Val.': formatDateTimeBr(r.valStartMs),
+      'Fim Val.': formatDateTimeBr(r.valEndMs),
+      'Duração Val.': formatDurationFull(r.valDurationMs),
       'Data Comanda': r.dataComanda,
       'Liberação de Saída': r.liberacaoSaida,
       'Alerta Saída': (() => {
@@ -2227,6 +2315,190 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
       })
     },
     [dataset, apiOrdersByCarga, selectedPrazoBuckets]
+  )
+
+  const openPerformanceModalForRow = useCallback(
+    (targetRow: CheckInGroupRow) => {
+      const targetIds = new Set(extractCargaIds(targetRow.idCargaPcp))
+      if (targetIds.size === 0) return
+
+      let sepStartMs: number | null = null
+      let sepEndMs: number | null = null
+      let sepPieces = 0
+      let sepCubagem = 0
+      let sepHasConvoc = false
+      let valStartMs: number | null = null
+      let valEndMs: number | null = null
+      let valPieces = 0
+      let valCubagem = 0
+      let valHasConvoc = false
+      let nfStartMs: number | null = null
+      let nfEndMs: number | null = null
+      const nfSet = new Set<string>()
+      let totalRows = 0
+
+      const opMap = new Map<
+        string,
+        {
+          activity: 'Separação' | 'Validação'
+          code: string
+          name: string
+          startMs: number | null
+          endMs: number | null
+          pieces: number
+          cubagem: number
+          items: number
+        }
+      >()
+
+      for (const r of dataset?.rows || []) {
+        const cid = normalizeId(r.ID_CARGA_PCP || r.CD_CARGA)
+        if (!cid || !targetIds.has(cid)) continue
+        totalRows++
+
+        const qtSepRaw = r.QT_SEPARADO
+        const qtSep =
+          qtSepRaw !== '' && qtSepRaw !== null && qtSepRaw !== undefined && Number.isFinite(Number(qtSepRaw))
+            ? Number(qtSepRaw)
+            : 0
+        const qtConf = Number(r.QT_CONFERIDO || 0) || 0
+        const cub = Number(r.CUBAGEM || 0) || 0
+
+        const sConvoc = parseWisTimestampMs(r.DT_CONVOCACAO)
+        if (sConvoc !== null) sepHasConvoc = true
+        const sStart = sConvoc ?? parseWisTimestampMs(r.DT_ACEITE) ?? parseWisTimestampMs(r.DT_SEPARACAO)
+        const sEnd = parseWisTimestampMs(r.DT_CONCLUSAO) ?? parseWisTimestampMs(r.DT_SEPARACAO)
+
+        if (sStart !== null && (sepStartMs === null || sStart < sepStartMs)) sepStartMs = sStart
+        if (sEnd !== null && (sepEndMs === null || sEnd > sepEndMs)) sepEndMs = sEnd
+        sepPieces += qtSep
+        if (qtSep > 0) sepCubagem += cub
+
+        const vConvoc = parseWisTimestampMs(r.DT_CONVOCACAO_2)
+        if (vConvoc !== null) valHasConvoc = true
+        const vStart =
+          vConvoc ?? parseWisTimestampMs(r.DT_ACEITE_2) ?? parseWisTimestampMs(r.DT_INICIO_DISTRIBUICAO)
+        const vEnd = parseWisTimestampMs(r.DT_CONCLUSAO_2) ?? parseWisTimestampMs(r.DT_DISTRIBUICAO)
+
+        if (vStart !== null && (valStartMs === null || vStart < valStartMs)) valStartMs = vStart
+        if (vEnd !== null && (valEndMs === null || vEnd > valEndMs)) valEndMs = vEnd
+        valPieces += qtConf
+        if (qtConf > 0) valCubagem += cub
+
+        const nuNota = String(r.NU_NOTA ?? '').trim()
+        if (nuNota) nfSet.add(nuNota)
+        const nfMs = parseWisTimestampMs(r.DT_NOTA_FISCAL)
+        if (nfMs !== null) {
+          if (nfStartMs === null || nfMs < nfStartMs) nfStartMs = nfMs
+          if (nfEndMs === null || nfMs > nfEndMs) nfEndMs = nfMs
+        }
+
+        // Operador Separação
+        const sepCode = String(r.CD_FUNCIONARIO ?? '').trim()
+        const sepName = String(r.NM_FUNCIONARIO ?? '').trim()
+        if (sepCode || sepName || sStart !== null || sEnd !== null) {
+          const opKey = `SEP|${sepCode || sepName || 'SEM_ID'}`
+          let op = opMap.get(opKey)
+          if (!op) {
+            op = {
+              activity: 'Separação',
+              code: sepCode,
+              name: sepName || (sepCode ? `Func. ${sepCode}` : 'Não identificado'),
+              startMs: null,
+              endMs: null,
+              pieces: 0,
+              cubagem: 0,
+              items: 0,
+            }
+            opMap.set(opKey, op)
+          }
+          if (sStart !== null && (op.startMs === null || sStart < op.startMs)) op.startMs = sStart
+          if (sEnd !== null && (op.endMs === null || sEnd > op.endMs)) op.endMs = sEnd
+          op.pieces += qtSep
+          if (qtSep > 0) op.cubagem += cub
+          op.items++
+        }
+
+        // Operador Validação
+        const valCode = String(r.CD_FUNCIONARIO_2 ?? '').trim()
+        const valName = String(r.NM_FUNCIONARIO_2 ?? '').trim()
+        if (valCode || valName || vStart !== null || vEnd !== null) {
+          const opKey = `VAL|${valCode || valName || 'SEM_ID'}`
+          let op = opMap.get(opKey)
+          if (!op) {
+            op = {
+              activity: 'Validação',
+              code: valCode,
+              name: valName || (valCode ? `Func. ${valCode}` : 'Não identificado'),
+              startMs: null,
+              endMs: null,
+              pieces: 0,
+              cubagem: 0,
+              items: 0,
+            }
+            opMap.set(opKey, op)
+          }
+          if (vStart !== null && (op.startMs === null || vStart < op.startMs)) op.startMs = vStart
+          if (vEnd !== null && (op.endMs === null || vEnd > op.endMs)) op.endMs = vEnd
+          op.pieces += qtConf
+          if (qtConf > 0) op.cubagem += cub
+          op.items++
+        }
+      }
+
+      const sepDurationMs =
+        sepStartMs !== null && sepEndMs !== null && sepEndMs >= sepStartMs ? sepEndMs - sepStartMs : null
+      const valDurationMs =
+        valStartMs !== null && valEndMs !== null && valEndMs >= valStartMs ? valEndMs - valStartMs : null
+      const overallEnd = valEndMs ?? sepEndMs
+      const endToEndDurationMs =
+        sepStartMs !== null && overallEnd !== null && overallEnd >= sepStartMs
+          ? overallEnd - sepStartMs
+          : null
+
+      const operators: OperatorPerformanceRow[] = Array.from(opMap.entries())
+        .map(([key, op]) => ({
+          key,
+          ...op,
+          durationMs:
+            op.startMs !== null && op.endMs !== null && op.endMs >= op.startMs ? op.endMs - op.startMs : null,
+        }))
+        .sort((a, b) => {
+          if (a.activity !== b.activity) return a.activity === 'Separação' ? -1 : 1
+          return (b.pieces || 0) - (a.pieces || 0)
+        })
+
+      setPerfModal({
+        open: true,
+        detail: {
+          idCargaPcp: targetRow.idCargaPcp,
+          destino: targetRow.destino,
+          transportador: targetRow.transportador,
+          dataCheckin: targetRow.dataCheckin,
+          turno: targetRow.turno,
+          embarque: targetRow.embarque,
+          sepStartMs,
+          sepEndMs,
+          sepDurationMs,
+          sepPieces,
+          sepCubagem,
+          sepStartSource: sepHasConvoc ? 'DT_CONVOCACAO' : 'DT_ACEITE / DT_SEPARACAO',
+          valStartMs,
+          valEndMs,
+          valDurationMs,
+          valPieces,
+          valCubagem,
+          valStartSource: valHasConvoc ? 'DT_CONVOCACAO_2' : 'DT_ACEITE_2 / DT_INICIO_DIST.',
+          endToEndDurationMs,
+          nfStartMs,
+          nfEndMs,
+          nfCount: nfSet.size,
+          totalRows,
+          operators,
+        },
+      })
+    },
+    [dataset]
   )
 
   const releaseRulesButtonNode = (
@@ -2875,7 +3147,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                     Status
                   </th>
                   <th
-                    colSpan={hideExtraCols ? 13 : 19}
+                    colSpan={hideExtraCols ? 14 : 20}
                     className={isDark ? 'bg-[#0b1220] border-b border-slate-700' : 'bg-slate-50 border-b border-slate-300'}
                   />
                 </tr>
@@ -2920,6 +3192,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                       { key: 'dataCheckin', label: 'Data Check in', align: 'center' },
                       { key: 'turno', label: 'Turno', align: 'center' },
                       { key: 'embarque', label: 'Veículo no Pátio', align: 'center' },
+                      { key: 'sepDurationMs', label: 'Tempo', align: 'center' },
                       { key: 'dataComanda', label: 'Data Comanda', align: 'center' },
                       { key: 'liberacaoSaida', label: 'Liberação de Saída', align: 'center' },
                       { key: 'statusComanda', label: 'Status da Comanda', align: 'center' },
@@ -3022,6 +3295,25 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                     </td>
                     <td className={`px-2 py-1 text-center font-mono font-semibold ${txtMuted} border ${cellBorder} whitespace-nowrap`}>
                       {row.embarque}
+                    </td>
+                    <td className={`px-2 py-1 text-center border ${cellBorder} whitespace-nowrap`}>
+                      {row.sepStartMs !== null || row.valStartMs !== null ? (
+                        <button
+                          type="button"
+                          onClick={() => openPerformanceModalForRow(row)}
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-mono font-bold transition-colors cursor-pointer ${
+                            isDark
+                              ? 'bg-sky-500/15 border-sky-500/40 text-sky-300 hover:bg-sky-500/30'
+                              : 'bg-sky-50 border-sky-200 text-sky-800 hover:bg-sky-100'
+                          }`}
+                          title="Clique para ver o detalhamento de início/fim da separação, validação e operadores"
+                        >
+                          <Clock size={11} className="shrink-0" />
+                          <span>{formatDurationCompact(row.sepDurationMs ?? row.valDurationMs)}</span>
+                        </button>
+                      ) : (
+                        <span className={txtMuted}>-</span>
+                      )}
                     </td>
                     <td className={`px-2 py-1 text-center font-mono text-[10px] ${txtMuted} border ${cellBorder} whitespace-nowrap`}>
                       {row.dataComanda}
@@ -3192,7 +3484,7 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
                   >
                     {Math.round(totals.pctFaturada)}%
                   </td>
-                  <td colSpan={10} className="px-2.5 py-1.5 text-left uppercase tracking-wider border border-slate-500/60">
+                  <td colSpan={11} className="px-2.5 py-1.5 text-left uppercase tracking-wider border border-slate-500/60">
                     Total Geral ({filteredRows.length} cargas)
                   </td>
                   <td className="px-2 py-1.5 text-center font-mono border border-slate-500/60 tabular-nums">
@@ -3437,6 +3729,13 @@ export const CheckInExpedicaoDashboardSubpage: React.FC<CheckInExpedicaoDashboar
         title={pedidosModal.title}
         subtitle={pedidosModal.subtitle}
         rows={pedidosModal.rows}
+        darkMode={isDark}
+      />
+
+      <CheckInPerformanceModal
+        isOpen={perfModal.open}
+        onClose={() => setPerfModal(prev => ({ ...prev, open: false }))}
+        detail={perfModal.detail}
         darkMode={isDark}
       />
     </div>
