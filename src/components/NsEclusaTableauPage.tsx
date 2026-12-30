@@ -265,7 +265,19 @@ export const NsEclusaTableauPage: React.FC = () => {
               NS CD — Modal Transportador (1P CD)
             </h3>
             {manifest.modais.length === 0 ? (
-              <p className="text-xs text-slate-400">Nenhum modal retornado no último snapshot.</p>
+              <div className="space-y-2">
+                <p className="text-xs text-slate-400">Nenhum modal retornado no último snapshot.</p>
+                {Array.isArray(manifest.views_debug) && manifest.views_debug.length > 0 && (
+                  <div className="text-[11px] bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1 font-mono text-slate-600 overflow-x-auto">
+                    {manifest.views_debug.map(vd => (
+                      <div key={vd.id}>
+                        <span className="font-bold text-slate-800">{vd.view}</span> ({vd.row_count} linhas):{' '}
+                        {vd.headers.join(' | ')}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             ) : (
               <div className="space-y-2.5">
                 {manifest.modais.map(m => (

@@ -1,6 +1,8 @@
 import { fetchStorageManifestJson } from './storageCache'
 
 const STORAGE_PREFIX = 'ns-eclusa-tableau'
+const SUPABASE_URL =
+  import.meta.env.VITE_SUPABASE_URL || 'https://lihxhfcduoaftsvxhsio.supabase.co'
 
 export interface NsEclusaModalItem {
   modal: string
@@ -25,15 +27,21 @@ export interface NsEclusaTableauManifest {
   diario_ns_pct?: number
   modais: NsEclusaModalItem[]
   daily?: NsEclusaDailyItem[]
+  views_debug?: Array<{
+    view: string
+    id: string
+    headers: string[]
+    row_count: number
+  }>
 }
 
 export async function fetchNsEclusaTableauManifest(
-  forceRefresh = false
+  _forceRefresh = false
 ): Promise<NsEclusaTableauManifest | null> {
   try {
     const data = await fetchStorageManifestJson<NsEclusaTableauManifest>(
-      `${STORAGE_PREFIX}/manifest.json`,
-      forceRefresh
+      STORAGE_PREFIX,
+      SUPABASE_URL
     )
     if (!data || typeof data !== 'object') return null
     return {
