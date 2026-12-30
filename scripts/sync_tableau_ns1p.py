@@ -40,11 +40,27 @@ ECLUSA_WORKBOOK_CONTENT_URL = "NS_CD"
 
 def _eclusa_update_sync_status(payload: dict):
     try:
-        sb_url, sb_key = _get_supabase_cfg()
         now_iso = datetime.now(timezone.utc).isoformat()
+        val_str = json.dumps({**payload, "updated_at": now_iso}, ensure_ascii=False)
+        d1_url = _d1_api_url()
+        if d1_url:
+            requests.post(
+                d1_url,
+                json={
+                    "op": "upsert",
+                    "table": "performance_metrics",
+                    "onConflict": "cell_key",
+                    "values": {"cell_key": ECLUSA_SYNC_CMD_KEY, "value": val_str, "updated_at": now_iso},
+                },
+                headers={"Content-Type": "application/json"},
+                verify=False,
+                timeout=10,
+            )
+            return
+        sb_url, sb_key = _get_supabase_cfg()
         body = {
             "cell_key": ECLUSA_SYNC_CMD_KEY,
-            "value": json.dumps({**payload, "updated_at": now_iso}, ensure_ascii=False),
+            "value": val_str,
             "updated_at": now_iso,
         }
         requests.post(
@@ -65,6 +81,27 @@ def _eclusa_update_sync_status(payload: dict):
 
 def _eclusa_poll_command():
     try:
+        d1_url = _d1_api_url()
+        if d1_url:
+            r = requests.post(
+                d1_url,
+                json={
+                    "op": "select",
+                    "table": "performance_metrics",
+                    "select": "value",
+                    "filters": [{"col": "cell_key", "op": "eq", "val": ECLUSA_SYNC_CMD_KEY}],
+                    "maybeSingle": True,
+                },
+                headers={"Content-Type": "application/json"},
+                verify=False,
+                timeout=10,
+            )
+            if r.status_code != 200:
+                return None
+            row = (r.json() or {}).get("data")
+            if not row or not row.get("value"):
+                return None
+            return json.loads(row["value"])
         sb_url, sb_key = _get_supabase_cfg()
         r = requests.get(
             f"{sb_url}/rest/v1/performance_metrics?select=value&cell_key=eq.{ECLUSA_SYNC_CMD_KEY}",
@@ -417,13 +454,33 @@ def _get_supabase_cfg():
     return url, key
 
 
+def _d1_api_url() -> str:
+    return (os.environ.get("D1_API_URL") or "").strip().rstrip("/")
+
+
 def _update_sync_status(payload: dict):
     try:
-        sb_url, sb_key = _get_supabase_cfg()
         now_iso = datetime.now(timezone.utc).isoformat()
+        val_str = json.dumps({**payload, "updated_at": now_iso}, ensure_ascii=False)
+        d1_url = _d1_api_url()
+        if d1_url:
+            requests.post(
+                d1_url,
+                json={
+                    "op": "upsert",
+                    "table": "performance_metrics",
+                    "onConflict": "cell_key",
+                    "values": {"cell_key": SYNC_CMD_KEY, "value": val_str, "updated_at": now_iso},
+                },
+                headers={"Content-Type": "application/json"},
+                verify=False,
+                timeout=10,
+            )
+            return
+        sb_url, sb_key = _get_supabase_cfg()
         body = {
             "cell_key": SYNC_CMD_KEY,
-            "value": json.dumps({**payload, "updated_at": now_iso}, ensure_ascii=False),
+            "value": val_str,
             "updated_at": now_iso,
         }
         requests.post(
@@ -444,6 +501,27 @@ def _update_sync_status(payload: dict):
 
 def _poll_command():
     try:
+        d1_url = _d1_api_url()
+        if d1_url:
+            r = requests.post(
+                d1_url,
+                json={
+                    "op": "select",
+                    "table": "performance_metrics",
+                    "select": "value",
+                    "filters": [{"col": "cell_key", "op": "eq", "val": SYNC_CMD_KEY}],
+                    "maybeSingle": True,
+                },
+                headers={"Content-Type": "application/json"},
+                verify=False,
+                timeout=10,
+            )
+            if r.status_code != 200:
+                return None
+            row = (r.json() or {}).get("data")
+            if not row or not row.get("value"):
+                return None
+            return json.loads(row["value"])
         sb_url, sb_key = _get_supabase_cfg()
         r = requests.get(
             f"{sb_url}/rest/v1/performance_metrics?select=value&cell_key=eq.{SYNC_CMD_KEY}",

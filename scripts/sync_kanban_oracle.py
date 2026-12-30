@@ -593,10 +593,28 @@ def r2_put(object_key: str, data_bytes: bytes, content_type: str = "application/
         raise RuntimeError(f"R2 HTTP {r.status_code}: {r.text[:200]}")
 
 
+D1_API_URL = os.environ.get("D1_API_URL", "").strip().rstrip("/")
+
+
 def update_sync_status(payload: dict):
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
     payload["updated_at"] = now_iso
+    val_str = json.dumps(payload, ensure_ascii=False)
     try:
+        if D1_API_URL:
+            SESSION.post(
+                D1_API_URL,
+                json={
+                    "op": "upsert",
+                    "table": "performance_metrics",
+                    "onConflict": "cell_key",
+                    "values": {"cell_key": SYNC_CMD_KEY, "value": val_str, "updated_at": now_iso},
+                },
+                headers={"Content-Type": "application/json"},
+                timeout=15,
+                verify=False,
+            )
+            return
         SESSION.post(
             f"{SUPABASE_URL}/rest/v1/performance_metrics?on_conflict=cell_key",
             headers={
@@ -605,7 +623,7 @@ def update_sync_status(payload: dict):
                 "Content-Type": "application/json",
                 "Prefer": "resolution=merge-duplicates",
             },
-            json=[{"cell_key": SYNC_CMD_KEY, "value": json.dumps(payload, ensure_ascii=False), "updated_at": now_iso}],
+            json=[{"cell_key": SYNC_CMD_KEY, "value": val_str, "updated_at": now_iso}],
             timeout=15,
             verify=False,
         )
@@ -759,6 +777,26 @@ def run_kanban_sync():
 
 def poll_command():
     try:
+        if D1_API_URL:
+            r = SESSION.post(
+                D1_API_URL,
+                json={
+                    "op": "select",
+                    "table": "performance_metrics",
+                    "select": "value",
+                    "filters": [{"col": "cell_key", "op": "eq", "val": SYNC_CMD_KEY}],
+                    "maybeSingle": True,
+                },
+                headers={"Content-Type": "application/json"},
+                timeout=10,
+                verify=False,
+            )
+            if r.status_code != 200:
+                return None
+            row = (r.json() or {}).get("data")
+            if not row or not row.get("value"):
+                return None
+            return json.loads(row["value"])
         r = SESSION.get(
             f"{SUPABASE_URL}/rest/v1/performance_metrics?select=value&cell_key=eq.{SYNC_CMD_KEY}",
             headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"},
