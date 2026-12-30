@@ -4990,6 +4990,49 @@ export const PcpJsMartinsPage: React.FC = () => {
           cubagem: totalPrazosCub
         }
 
+        // Métricas filtradas para o card "Ag. Estoque" (identificação via API PCP status_id = 14,
+        // mas contagem de PED / PÇS / M³ calculada sobre a base filtrada do Planejamento)
+        const agEstPedsSet = new Set<string>()
+        let agEstPecas = 0
+        let agEstCub = 0
+        let agEstItems = 0
+        if (apiAguardEstoqueMetrics.pedsSet.size > 0) {
+          enrichedBase.forEach(r => {
+            const pNorm = String(r.calc_ped || '').replace(/\D/g, '').replace(/^0+(?=\d)/, '')
+            if (!pNorm || !apiAguardEstoqueMetrics.pedsSet.has(pNorm)) return
+            if (planFilterRegioes.length > 0 && !planFilterRegioes.includes(r.calc_regiao)) return
+            if (planFilterDestinos.length > 0 && !planFilterDestinos.includes(r.calc_destino)) return
+            if (planFilterModalidades.length > 0 && !planFilterModalidades.includes(r.calc_modalidade)) return
+            if (planFilterCodModais.length > 0 && !planFilterCodModais.includes(r.calc_codmodal)) return
+            if (planFilterLinhas.length > 0 && !planFilterLinhas.includes(r.calc_linha)) return
+            if (planFilterStatusPedido.length > 0 && !planFilterStatusPedido.includes(r.calc_status_pedido)) return
+            if (planFilterRegionais.length > 0 && !planFilterRegionais.includes(r.calc_regional)) return
+            if (planFilterTipoModal.length > 0 && !planFilterTipoModal.includes(r.calc_tipo_modal)) return
+            if (planFilterFllibfat.length > 0 && !planFilterFllibfat.includes(r.calc_fllibfat)) return
+            if (planFilterCanal.length > 0 && !planFilterCanal.includes(r.calc_canal)) return
+            if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return
+            if (planFilterStatusOp.length > 0) {
+              const raw = String(r.calc_status_op || '').toUpperCase()
+              const matchStatus = planFilterStatusOp.some(st => {
+                if (st === 'EM CARTEIRA') return raw.includes('CARTEIRA')
+                if (st === 'EM PROCESSO') return raw.includes('PROCESSO')
+                return raw === st
+              })
+              if (!matchStatus) return
+            }
+            if (!matchSearch(r)) return
+            if (r.calc_ped) agEstPedsSet.add(r.calc_ped)
+            agEstPecas += Number(r.calc_qtd) || 0
+            agEstCub += Number(r.calc_cub) || 0
+            agEstItems++
+          })
+        }
+        const aguardEstoqueCardMetrics: PrazoFaixaMetrics = {
+          pedidos: agEstPedsSet.size || agEstItems,
+          pecas: agEstPecas,
+          cubagem: agEstCub,
+        }
+
         const prazoCounts: Record<string, number> = {}
         PRAZO_FAIXAS.forEach(f => {
           prazoCounts[f] = prazoMetrics[f].pedidos
@@ -7631,11 +7674,11 @@ export const PcpJsMartinsPage: React.FC = () => {
                   </button>
                 </div>
 
-                {/* Card: Aguardando Estoque (API PCP — status_id 14) */}
+                {/* Card: Aguardando Estoque (API PCP — status_id 14, respeitando todos os filtros ativos) */}
                 {(() => {
-                  const hasPed = apiAguardEstoqueMetrics.pedidos > 0
-                  const hasPcs = apiAguardEstoqueMetrics.pecas > 0
-                  const hasCub = Number((apiAguardEstoqueMetrics.cubagem || 0).toFixed(1)) > 0
+                  const hasPed = aguardEstoqueCardMetrics.pedidos > 0
+                  const hasPcs = aguardEstoqueCardMetrics.pecas > 0
+                  const hasCub = Number((aguardEstoqueCardMetrics.cubagem || 0).toFixed(1)) > 0
                   const headerStyle = planFilterAguardEstoque
                     ? 'bg-amber-600 text-white border-b border-amber-700'
                     : hasPed
@@ -7669,7 +7712,7 @@ export const PcpJsMartinsPage: React.FC = () => {
                           setPlanFilterForaGrade(false)
                           setPlanFilterAguardEstoque(v => !v)
                         }}
-                        title={`${apiAguardEstoqueMetrics.pedidos.toLocaleString('pt-BR')} pedido(s) com status "14 - Aguardando estoque" na API PCP. Clique para filtrar.`}
+                        title={`${aguardEstoqueCardMetrics.pedidos.toLocaleString('pt-BR')} pedido(s) com status "14 - Aguardando estoque" na API PCP dentro dos filtros atuais. Clique para filtrar.`}
                         className={`flex flex-col rounded-xl border transition-all cursor-pointer text-left overflow-hidden w-[108px] sm:w-[116px] shrink-0 shadow-2xs hover:shadow-xs ${
                           planFilterAguardEstoque
                             ? `${ringStyle} shadow-sm`
@@ -7685,20 +7728,20 @@ export const PcpJsMartinsPage: React.FC = () => {
                           <div className="flex items-baseline justify-between gap-1">
                             <span className="text-slate-500 font-extrabold text-[10px] uppercase tracking-wide">Ped</span>
                             <span className={`font-sans tabular-nums text-[14px] ${!hasPed ? 'font-bold text-slate-300' : 'font-black text-amber-700'}`}>
-                              {hasPed ? apiAguardEstoqueMetrics.pedidos.toLocaleString('pt-BR') : '-'}
+                              {hasPed ? aguardEstoqueCardMetrics.pedidos.toLocaleString('pt-BR') : '-'}
                             </span>
                           </div>
                           <div className="flex items-baseline justify-between gap-1">
                             <span className="text-slate-500 font-extrabold text-[10px] uppercase tracking-wide">Pçs</span>
                             <span className={`font-sans tabular-nums text-[12.5px] ${hasPcs ? 'font-extrabold text-slate-800' : 'font-bold text-slate-300'}`}>
-                              {hasPcs ? Math.round(apiAguardEstoqueMetrics.pecas).toLocaleString('pt-BR') : '-'}
+                              {hasPcs ? Math.round(aguardEstoqueCardMetrics.pecas).toLocaleString('pt-BR') : '-'}
                             </span>
                           </div>
                           <div className="flex items-baseline justify-between gap-1">
                             <span className="text-slate-500 font-extrabold text-[10px] uppercase tracking-wide">m³</span>
                             <span className={`font-sans tabular-nums text-[12.5px] ${hasCub ? 'font-extrabold text-slate-800' : 'font-bold text-slate-300'}`}>
                               {hasCub
-                                ? apiAguardEstoqueMetrics.cubagem.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+                                ? aguardEstoqueCardMetrics.cubagem.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
                                 : '-'}
                             </span>
                           </div>
