@@ -1959,10 +1959,18 @@ export const PcpJsMartinsPage: React.FC = () => {
   const [gradeCheckedAt, setGradeCheckedAt] = useState<string>('')
   const [gradeLoading, setGradeLoading] = useState<boolean>(false)
   const [planFilterForaGrade, setPlanFilterForaGrade] = useState<boolean>(false)
+  const [planFilterAguardEstoque, setPlanFilterAguardEstoque] = useState<boolean>(false)
 
   // Promoção em tempo real: pedidos ainda "EM CARTEIRA" no MLPDW que já foram cortados na API PCP (status_id = 4 / em carga)
   // + identificação do plano SEDEX (ex.: 6921 - SEDEX) para agrupar corretamente no Destino "SEDEX" mesmo quando modal != CSE
+  // + contagem de pedidos em "14 - Aguardando estoque" na API PCP
   const [apiCutOrdersMap, setApiCutOrdersMap] = useState<Map<string, { id_carga: string; lote: string; isSedex: boolean }>>(() => new Map())
+  const [apiAguardEstoqueMetrics, setApiAguardEstoqueMetrics] = useState<{
+    pedidos: number
+    pecas: number
+    cubagem: number
+    pedsSet: Set<string>
+  }>(() => ({ pedidos: 0, pecas: 0, cubagem: 0, pedsSet: new Set() }))
   const [apiLiveUpdatedAt, setApiLiveUpdatedAt] = useState<string>('')
   const [apiLiveLoading, setApiLiveLoading] = useState<boolean>(false)
 
@@ -1978,19 +1986,42 @@ export const PcpJsMartinsPage: React.FC = () => {
         recent.map(ch => fetchPcpApiChunk(ch.file, `${versionTag}_${ch.month}`).catch(() => []))
       )
       const nextMap = new Map<string, { id_carga: string; lote: string; isSedex: boolean }>()
+      const aguardMap = new Map<string, { pecas: number; cubagem: number }>()
       for (const list of parts) {
         for (const o of list) {
-          if (Number(o.status_id) !== 4) continue
-          const idCarga = String(o.id_carga || '').trim()
-          if (!idCarga) continue
+          const stId = Number(o.status_id)
           const pedNorm = String(o.pedido || '').replace(/\D/g, '').replace(/^0+(?=\d)/, '')
           if (!pedNorm) continue
+          if (stId === 14) {
+            if (!aguardMap.has(pedNorm)) {
+              aguardMap.set(pedNorm, {
+                pecas: Number(o.pecas || 0) || 0,
+                cubagem: Number(o.cubagem || 0) || 0,
+              })
+            }
+            continue
+          }
+          if (stId !== 4) continue
+          const idCarga = String(o.id_carga || '').trim()
+          if (!idCarga) continue
           const isSedex =
             Array.isArray(o.planos) &&
             o.planos.some(p => String(p || '').toUpperCase().includes('SEDEX'))
           nextMap.set(pedNorm, { id_carga: idCarga, lote: String(o.lote || '').trim(), isSedex })
         }
       }
+      let agPecas = 0
+      let agCub = 0
+      for (const v of aguardMap.values()) {
+        agPecas += v.pecas
+        agCub += v.cubagem
+      }
+      setApiAguardEstoqueMetrics({
+        pedidos: aguardMap.size,
+        pecas: agPecas,
+        cubagem: agCub,
+        pedsSet: new Set(aguardMap.keys()),
+      })
       setApiCutOrdersMap(nextMap)
       if (manifest.updated_at) setApiLiveUpdatedAt(manifest.updated_at)
     } finally {
@@ -5034,6 +5065,10 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (planFilterPrazos.length > 0 && !planFilterPrazos.includes(r.calc_prazo)) return false
           if (planFilterCanal.length > 0 && !planFilterCanal.includes(r.calc_canal)) return false
           if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return false
+          if (planFilterAguardEstoque) {
+            const pNorm = String(r.calc_ped || '').replace(/\D/g, '').replace(/^0+(?=\d)/, '')
+            if (!pNorm || !apiAguardEstoqueMetrics.pedsSet.has(pNorm)) return false
+          }
           if (planFilterForaGrade) {
             if (!isRowEmProcessoForaGrade(r)) return false
           } else if (planFilterStatusOp.length > 0) {
@@ -5067,6 +5102,10 @@ export const PcpJsMartinsPage: React.FC = () => {
           if (planFilterPrazos.length > 0 && !planFilterPrazos.includes(r.calc_prazo)) return false
           if (planFilterCanal.length > 0 && !planFilterCanal.includes(r.calc_canal)) return false
           if (planFilterFrequencias.length > 0 && !(r.calc_frequencia || []).some((f: string) => planFilterFrequencias.includes(f))) return false
+          if (planFilterAguardEstoque) {
+            const pNorm = String(r.calc_ped || '').replace(/\D/g, '').replace(/^0+(?=\d)/, '')
+            if (!pNorm || !apiAguardEstoqueMetrics.pedsSet.has(pNorm)) return false
+          }
           if (planFilterForaGrade) {
             if (!isRowEmProcessoForaGrade(r)) return false
           } else if (planFilterStatusOp.length > 0) {
@@ -7549,17 +7588,18 @@ export const PcpJsMartinsPage: React.FC = () => {
                     onClick={() => {
                       setPlanFilterPrazos([])
                       setPlanFilterForaGrade(false)
+                      setPlanFilterAguardEstoque(false)
                     }}
                     title="Exibir todos os prazos"
                     className={`flex flex-col rounded-xl border transition-all cursor-pointer text-left overflow-hidden w-[104px] sm:w-[112px] shrink-0 shadow-2xs hover:shadow-xs ${
-                      planFilterPrazos.length === 0 && !planFilterForaGrade
+                      planFilterPrazos.length === 0 && !planFilterForaGrade && !planFilterAguardEstoque
                         ? 'ring-2 ring-slate-800 border-slate-800 shadow-sm'
                         : 'border-slate-200/90 hover:border-slate-300 bg-white'
                     }`}
                   >
                     <div
                       className={`px-2 py-1.5 text-center flex items-center justify-center leading-tight ${
-                        planFilterPrazos.length === 0 && !planFilterForaGrade
+                        planFilterPrazos.length === 0 && !planFilterForaGrade && !planFilterAguardEstoque
                           ? 'bg-[#071739] text-white border-b border-[#071739]'
                           : 'bg-slate-100 text-slate-700 border-b border-slate-200'
                       }`}
@@ -7591,100 +7631,74 @@ export const PcpJsMartinsPage: React.FC = () => {
                   </button>
                 </div>
 
-                {/* Card: Lotes Em Processo x Grade de Produção (antes do Vencido) */}
+                {/* Card: Aguardando Estoque (API PCP — status_id 14) */}
                 {(() => {
-                  const hasGradeData = gradeLotesSet.size > 0
-                  const hasFora = hasGradeData && semGradeMetrics.lotesFora > 0
-                  const hasPed = semGradeMetrics.pedidos > 0
-                  const hasPcs = semGradeMetrics.pecas > 0
-                  const hasCub = Number((semGradeMetrics.cubagem || 0).toFixed(1)) > 0
-                  const headerStyle = !hasGradeData
-                    ? 'bg-slate-200 text-slate-700 border-b border-slate-300'
-                    : hasFora
-                    ? planFilterForaGrade
-                      ? 'bg-orange-600 text-white border-b border-orange-700'
-                      : 'bg-orange-100 text-orange-900 border-b border-orange-200'
-                    : planFilterForaGrade
-                    ? 'bg-emerald-600 text-white border-b border-emerald-700'
-                    : 'bg-emerald-100 text-emerald-900 border-b border-emerald-200'
-                  const ringStyle = hasFora
-                    ? 'ring-2 ring-orange-600 border-orange-600'
-                    : 'ring-2 ring-emerald-600 border-emerald-600'
-                  const topLabelStyle = !hasGradeData
-                    ? 'text-slate-500'
-                    : hasFora
-                    ? 'text-orange-700'
-                    : 'text-emerald-700'
+                  const hasPed = apiAguardEstoqueMetrics.pedidos > 0
+                  const hasPcs = apiAguardEstoqueMetrics.pecas > 0
+                  const hasCub = Number((apiAguardEstoqueMetrics.cubagem || 0).toFixed(1)) > 0
+                  const headerStyle = planFilterAguardEstoque
+                    ? 'bg-amber-600 text-white border-b border-amber-700'
+                    : hasPed
+                    ? 'bg-amber-100 text-amber-900 border-b border-amber-200'
+                    : 'bg-slate-100 text-slate-600 border-b border-slate-200'
+                  const ringStyle = 'ring-2 ring-amber-600 border-amber-600'
 
                   return (
                     <div className="flex flex-col items-center gap-1 shrink-0">
                       <div className="flex items-center gap-1 leading-none">
-                        <span className={`text-[11px] font-black tracking-tight whitespace-nowrap ${topLabelStyle}`}>
-                          {!hasGradeData
-                            ? 'Grade'
-                            : hasFora
-                            ? `${semGradeMetrics.lotesFora} lote${semGradeMetrics.lotesFora > 1 ? 's' : ''} fora`
-                            : `OK • ${semGradeMetrics.totalLotesProcesso} L`}
+                        <span className={`text-[11px] font-black tracking-tight whitespace-nowrap ${hasPed ? 'text-amber-700' : 'text-slate-400'}`}>
+                          API PCP
                         </span>
                         <button
                           type="button"
-                          onClick={handleRefreshGradeLotes}
-                          disabled={gradeLoading}
+                          onClick={() => loadApiCutOrders(true)}
+                          disabled={apiLiveLoading}
                           title={
-                            gradeCheckedAt
-                              ? `Atualizar Grade ao vivo (última: ${gradeCheckedAt} • ${gradeLotesSet.size} lotes na Grade)`
-                              : 'Verificar lotes na Grade de Produção (Google Sheets)'
+                            apiLiveUpdatedAt
+                              ? `Atualizar API PCP (última: ${apiLiveUpdatedAt})`
+                              : 'Atualizar dados da API PCP'
                           }
-                          className="p-0.5 rounded hover:bg-slate-200/80 text-slate-500 hover:text-blue-700 cursor-pointer disabled:opacity-50"
+                          className="p-0.5 rounded hover:bg-slate-200/80 text-slate-500 hover:text-amber-700 cursor-pointer disabled:opacity-50"
                         >
-                          <RefreshCw size={10} className={gradeLoading ? 'animate-spin text-blue-600' : ''} />
+                          <RefreshCw size={10} className={apiLiveLoading ? 'animate-spin text-amber-600' : ''} />
                         </button>
                       </div>
                       <button
                         type="button"
                         onClick={() => {
-                          if (!hasGradeData) {
-                            handleRefreshGradeLotes()
-                            return
-                          }
-                          setPlanFilterForaGrade(v => !v)
+                          setPlanFilterForaGrade(false)
+                          setPlanFilterAguardEstoque(v => !v)
                         }}
-                        title={
-                          !hasGradeData
-                            ? 'Clique para consultar a Grade de Produção no Google Sheets'
-                            : hasFora
-                            ? `${semGradeMetrics.lotesFora} de ${semGradeMetrics.totalLotesProcesso} lote(s) Em Processo ainda não lançados na Grade. Clique para filtrar.${gradeCheckedAt ? ` (Grade: ${gradeCheckedAt})` : ''}`
-                            : `Todos os ${semGradeMetrics.totalLotesProcesso} lote(s) Em Processo já estão lançados na Grade!${gradeCheckedAt ? ` (Grade: ${gradeCheckedAt})` : ''}`
-                        }
+                        title={`${apiAguardEstoqueMetrics.pedidos.toLocaleString('pt-BR')} pedido(s) com status "14 - Aguardando estoque" na API PCP. Clique para filtrar.`}
                         className={`flex flex-col rounded-xl border transition-all cursor-pointer text-left overflow-hidden w-[108px] sm:w-[116px] shrink-0 shadow-2xs hover:shadow-xs ${
-                          planFilterForaGrade
+                          planFilterAguardEstoque
                             ? `${ringStyle} shadow-sm`
                             : 'border-slate-200/90 hover:border-slate-300 bg-white'
                         }`}
                       >
                         <div className={`px-2 py-1.5 text-center flex items-center justify-center leading-tight ${headerStyle}`}>
                           <span className="text-[12px] font-black italic tracking-wide whitespace-nowrap">
-                            {!hasGradeData ? 'Ver Grade' : hasFora ? 'Sem Grade' : 'Na Grade ✓'}
+                            Ag. Estoque
                           </span>
                         </div>
                         <div className="px-2.5 py-2 flex flex-col gap-1.5 bg-white leading-none">
                           <div className="flex items-baseline justify-between gap-1">
                             <span className="text-slate-500 font-extrabold text-[10px] uppercase tracking-wide">Ped</span>
-                            <span className={`font-sans tabular-nums text-[14px] ${!hasPed ? 'font-bold text-slate-300' : 'font-black text-orange-700'}`}>
-                              {hasPed ? semGradeMetrics.pedidos.toLocaleString('pt-BR') : '-'}
+                            <span className={`font-sans tabular-nums text-[14px] ${!hasPed ? 'font-bold text-slate-300' : 'font-black text-amber-700'}`}>
+                              {hasPed ? apiAguardEstoqueMetrics.pedidos.toLocaleString('pt-BR') : '-'}
                             </span>
                           </div>
                           <div className="flex items-baseline justify-between gap-1">
                             <span className="text-slate-500 font-extrabold text-[10px] uppercase tracking-wide">Pçs</span>
                             <span className={`font-sans tabular-nums text-[12.5px] ${hasPcs ? 'font-extrabold text-slate-800' : 'font-bold text-slate-300'}`}>
-                              {hasPcs ? Math.round(semGradeMetrics.pecas).toLocaleString('pt-BR') : '-'}
+                              {hasPcs ? Math.round(apiAguardEstoqueMetrics.pecas).toLocaleString('pt-BR') : '-'}
                             </span>
                           </div>
                           <div className="flex items-baseline justify-between gap-1">
                             <span className="text-slate-500 font-extrabold text-[10px] uppercase tracking-wide">m³</span>
                             <span className={`font-sans tabular-nums text-[12.5px] ${hasCub ? 'font-extrabold text-slate-800' : 'font-bold text-slate-300'}`}>
                               {hasCub
-                                ? semGradeMetrics.cubagem.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+                                ? apiAguardEstoqueMetrics.cubagem.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
                                 : '-'}
                             </span>
                           </div>
