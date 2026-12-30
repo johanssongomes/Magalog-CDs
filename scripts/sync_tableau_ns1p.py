@@ -238,7 +238,13 @@ def sync_tableau_ns_eclusa(debug_views: bool = False) -> dict:
             if "nivelservicocd" in cu or nm == "nivel serviço cd" or nm == "nivel servico cd":
                 main_view = v
 
-        target_views = [v for v in [modal_view, main_view, daily_view] if v] or views[:3]
+        target_views = [v for v in [modal_view, main_view, daily_view] if v]
+        seen_vids = {v["id"] for v in target_views}
+        for v in views:
+            if v["id"] not in seen_vids:
+                target_views.append(v)
+                seen_vids.add(v["id"])
+
         filter_params_994 = {
             "vf_CD Faturamento (grupo)": "994",
             "vf_CD_FAT": "994",
@@ -246,6 +252,14 @@ def sync_tableau_ns_eclusa(debug_views: bool = False) -> dict:
             "vf_ECC": "Normal",
             "vf_Mes_Vigente": "Mês Vigente",
         }
+
+        def _extract_994_ns_cd(headers_norm: list, rows_list: list):
+            for rw in rows_list:
+                if "994" in " ".join(str(c) for c in rw[:2]):
+                    pct = _eclusa_extract_pct(headers_norm, rw)
+                    if pct is not None:
+                        return pct
+            return None
 
         modais_result = {}
         total_pedidos = 0
@@ -310,6 +324,30 @@ def sync_tableau_ns_eclusa(debug_views: bool = False) -> dict:
                         tmp_daily.append({"data": dt_val, "ns_pct": pct, "qtd": qtd})
                 if tmp_daily:
                     daily_rows = sorted(tmp_daily, key=lambda x: x["data"])
+
+        # Se algum modal (MICRO/COURIER/RODO) não apareceu diretamente em nenhuma view CSV,
+        # consulta a view principal aplicando o filtro vf_Modal Transp na API do Tableau!
+        if main_view and len(modais_result) < 3:
+            _eclusa_update_sync_status({"status": "running", "step": "Consultando NS por modal (MICRO / COURIER / RODO)...", "progress": 60})
+            for modal_key in ("MICRO", "COURIER", "RODO"):
+                if modal_key in modais_result and modais_result[modal_key].get("ns_pct", 0) > 0:
+                    continue
+                m_params = {**filter_params_994, "vf_Modal Transp": modal_key}
+                mh, mrows = _eclusa_fetch_view_csv(server, site_id, main_view["id"], hdrs, params=m_params)
+                if mrows:
+                    mh_norm = [_norm_key(h) for h in mh]
+                    mpct = _extract_994_ns_cd(mh_norm, mrows)
+                    mqtd = 0
+                    for mr in mrows:
+                        if "994" in " ".join(str(c) for c in mr[:2]):
+                            mqtd = max(mqtd, _eclusa_extract_qtd(mh_norm, mr))
+                    if mpct is not None:
+                        modais_result[modal_key] = {
+                            "modal": modal_key,
+                            "qtd": mqtd,
+                            "ns_pct": mpct,
+                        }
+                        print(f"[NS ECLUSA TABLEAU] Modal {modal_key} (filtro direto): {mpct:.2f}% ({mqtd} ped)", flush=True)
 
         modais_list = [modais_result[k] for k in ("MICRO", "COURIER", "RODO") if k in modais_result]
         if modais_list:
