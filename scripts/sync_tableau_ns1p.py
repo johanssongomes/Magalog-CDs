@@ -11,6 +11,7 @@ Credenciais (SOMENTE via variáveis de ambiente ou arquivo .env local/servidor �
 import argparse
 import csv
 import io
+import json
 import os
 import sys
 import time
@@ -32,6 +33,61 @@ STORAGE_PREFIX = "ns-1p-tableau"
 VIEW_ID_TABELA_V2 = "336016b6-3f2d-4237-9649-6abd33ba8c90"  # Tabela NS Magalu 1P v2
 VIEW_ID_NS_DIARIO = "56bbff30-579e-4bfb-a7ae-d72de2ef8d6c"  # NS Diário (data máx. atualização)
 CHUNK_SIZE = 20000
+SYNC_CMD_KEY = "tableau_ns1p_sync_command"
+
+
+def _get_supabase_cfg():
+    url = (os.environ.get("VITE_SUPABASE_URL") or "https://lihxhfcduoaftsvxhsio.supabase.co").rstrip("/")
+    key = (
+        os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+        or os.environ.get("VITE_SUPABASE_ANON_KEY")
+        or "sb_publishable_5nov7U2W5WelFQnB_c8vJQ_4D8gI4Sh"
+    )
+    return url, key
+
+
+def _update_sync_status(payload: dict):
+    try:
+        sb_url, sb_key = _get_supabase_cfg()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        body = {
+            "cell_key": SYNC_CMD_KEY,
+            "value": json.dumps({**payload, "updated_at": now_iso}, ensure_ascii=False),
+            "updated_at": now_iso,
+        }
+        requests.post(
+            f"{sb_url}/rest/v1/performance_metrics?on_conflict=cell_key",
+            json=body,
+            headers={
+                "apikey": sb_key,
+                "Authorization": f"Bearer {sb_key}",
+                "Content-Type": "application/json",
+                "Prefer": "resolution=merge-duplicates,return=minimal",
+            },
+            verify=False,
+            timeout=10,
+        )
+    except Exception:
+        pass
+
+
+def _poll_command():
+    try:
+        sb_url, sb_key = _get_supabase_cfg()
+        r = requests.get(
+            f"{sb_url}/rest/v1/performance_metrics?select=value&cell_key=eq.{SYNC_CMD_KEY}",
+            headers={"apikey": sb_key, "Authorization": f"Bearer {sb_key}"},
+            verify=False,
+            timeout=10,
+        )
+        if r.status_code != 200:
+            return None
+        rows = r.json()
+        if not rows or not rows[0].get("value"):
+            return None
+        return json.loads(rows[0]["value"])
+    except Exception:
+        return None
 
 
 def _decode_csv_bytes(raw: bytes) -> str:
@@ -85,6 +141,7 @@ def sync_tableau_ns1p() -> dict:
     }
 
     print(f"[TABLEAU NS1P] Conectando em {server} (site='{site_content_url}')...", flush=True)
+    _update_sync_status({"status": "running", "step": "Conectando ao Tableau (bi.luizalabs.com)...", "progress": 10})
     r = requests.post(
         signin_url,
         json=payload,
@@ -95,6 +152,7 @@ def sync_tableau_ns1p() -> dict:
     if r.status_code != 200:
         msg = f"Falha na autenticação Tableau (HTTP {r.status_code})."
         print(f"[TABLEAU NS1P ERRO] {msg}", flush=True)
+        _update_sync_status({"status": "error", "step": "Erro", "progress": 0, "message": msg})
         return {"success": False, "error": msg}
 
     creds = r.json()["credentials"]
@@ -121,6 +179,7 @@ def sync_tableau_ns1p() -> dict:
 
         # 2) Exporta Tabela NS Magalu 1P v2 (todos os CDs)
         print("[TABLEAU NS1P] Baixando 'Tabela NS Magalu 1P v2'...", flush=True)
+        _update_sync_status({"status": "running", "step": "Baixando dados do Tableau (19 CDs)...", "progress": 30})
         rd = requests.get(
             f"{server}/api/{TABLEAU_API_VERSION}/sites/{site_id}/views/{VIEW_ID_TABELA_V2}/data",
             headers=hdrs,
@@ -130,6 +189,7 @@ def sync_tableau_ns1p() -> dict:
         if rd.status_code != 200:
             msg = f"Falha ao exportar 'Tabela NS Magalu 1P v2' (HTTP {rd.status_code})."
             print(f"[TABLEAU NS1P ERRO] {msg}", flush=True)
+            _update_sync_status({"status": "error", "step": "Erro", "progress": 0, "message": msg})
             return {"success": False, "error": msg}
 
         csv_text = _decode_csv_bytes(rd.content)
@@ -208,6 +268,7 @@ def sync_tableau_ns1p() -> dict:
         )
 
         # Divide em chunks e publica no R2/Supabase
+        _update_sync_status({"status": "running", "step": f"Publicando {len(rows):,} linhas no Cloudflare R2...", "progress": 75})
         chunk_files = []
         for idx_start in range(0, len(rows), CHUNK_SIZE):
             part = rows[idx_start : idx_start + CHUNK_SIZE]
@@ -246,6 +307,7 @@ def sync_tableau_ns1p() -> dict:
             f"({len(cds_sorted)} CDs) em {elapsed}s."
         )
         print(f"[TABLEAU NS1P] {msg}", flush=True)
+        _update_sync_status({"status": "success", "step": "Concluído", "progress": 100, "message": msg})
         return {
             "success": True,
             "total_rows": len(rows),
@@ -276,21 +338,34 @@ if __name__ == "__main__":
             print(f"[TABLEAU NS1P ERRO CRÍTICO] {exc}", flush=True)
             sys.exit(1)
     else:
-        interval_min = max(1, int(args.interval or 30))
+        pcp_sync.load_dotenv_file()
+        interval_min = int(args.interval or 30)
+        interval_sec = max(60, interval_min * 60) if interval_min > 0 else 0
         print("=" * 68, flush=True)
         print("SINCRONIZADOR NS 1P TABLEAU ATIVO (bi.luizalabs.com -> R2)", flush=True)
-        print(f"  - Atualização automática a cada {interval_min} minuto(s)", flush=True)
+        if interval_sec > 0:
+            print(f"  - Atualização automática a cada {interval_min} min + botão 'Atualizar Tableau'", flush=True)
+        else:
+            print("  - Modo sob demanda: aguardando clique em 'Atualizar Tableau' no site", flush=True)
         print("  - Mantenha esta janela minimizada. Ctrl+C para sair.", flush=True)
         print("=" * 68 + "\n", flush=True)
+        next_auto_ts = time.time() if interval_sec > 0 else 0
         try:
             while True:
-                try:
-                    sync_tableau_ns1p()
-                except Exception as exc:
-                    print(f"[TABLEAU NS1P ERRO] {exc}", flush=True)
-                next_ts = datetime.now().timestamp() + interval_min * 60
-                next_str = datetime.fromtimestamp(next_ts).strftime("%d/%m/%Y %H:%M:%S")
-                print(f"[TABLEAU NS1P] Próxima atualização automática em {interval_min} min ({next_str})...\n", flush=True)
-                time.sleep(interval_min * 60)
+                cmd = _poll_command()
+                should_run_cmd = bool(cmd and cmd.get("status") == "requested")
+                should_run_auto = bool(interval_sec > 0 and time.time() >= next_auto_ts)
+                if should_run_cmd or should_run_auto:
+                    try:
+                        sync_tableau_ns1p()
+                    except Exception as exc:
+                        msg = str(exc)[:300]
+                        print(f"[TABLEAU NS1P ERRO] {msg}", flush=True)
+                        _update_sync_status({"status": "error", "step": "Erro", "progress": 0, "message": msg})
+                    if interval_sec > 0:
+                        next_auto_ts = time.time() + interval_sec
+                        next_str = datetime.fromtimestamp(next_auto_ts).strftime("%d/%m/%Y %H:%M:%S")
+                        print(f"[TABLEAU NS1P] Próxima atualização automática em {interval_min} min ({next_str})...\n", flush=True)
+                time.sleep(5)
         except KeyboardInterrupt:
             print("\n[TABLEAU NS1P] Encerrado pelo usuário.", flush=True)

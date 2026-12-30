@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import * as XLSX from 'xlsx'
 import {
   RefreshCw,
@@ -14,12 +14,25 @@ import {
   Truck,
   Building2,
   Filter,
+  DatabaseZap,
+  CheckCircle2,
 } from 'lucide-react'
 import {
   fetchNs1pTableauDataset,
   isStatusNoPrazo,
   type Ns1pTableauDataset,
 } from '../lib/ns1pTableauService'
+import { supabase } from '../lib/supabase'
+
+const SYNC_CMD_KEY = 'tableau_ns1p_sync_command'
+
+interface TableauSyncStatus {
+  status?: 'idle' | 'requested' | 'running' | 'success' | 'error'
+  step?: string
+  progress?: number
+  message?: string
+  updated_at?: string
+}
 
 function fmtInt(n: number): string {
   return Math.round(n).toLocaleString('pt-BR')
@@ -104,6 +117,9 @@ export const Ns1pTableauPage: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [isFullscreen, setIsFullscreen] = useState(false)
+  const [syncing, setSyncing] = useState(false)
+  const [syncInfo, setSyncInfo] = useState<TableauSyncStatus>({ status: 'idle' })
+  const pollRef = useRef<number | null>(null)
 
   // Filtros — CD padrão = 994
   const [selectedCd, setSelectedCd] = useState<string>('994')
@@ -141,7 +157,71 @@ export const Ns1pTableauPage: React.FC = () => {
 
   useEffect(() => {
     loadData(false)
+    return () => {
+      if (pollRef.current) window.clearInterval(pollRef.current)
+    }
   }, [loadData])
+
+  const handleTriggerTableauSync = async () => {
+    if (syncing) return
+    setSyncing(true)
+    const nowIso = new Date().toISOString()
+    setSyncInfo({ status: 'requested', step: 'Solicitando atualização ao Tableau...', progress: 5 })
+
+    try {
+      await supabase
+        .from('performance_metrics')
+        .upsert(
+          {
+            cell_key: SYNC_CMD_KEY,
+            value: JSON.stringify({
+              status: 'requested',
+              requested_at: nowIso,
+              updated_at: nowIso,
+              step: 'Aguardando script sync_tableau_ns1p.py...',
+              progress: 5,
+            }),
+            updated_at: nowIso,
+          },
+          { onConflict: 'cell_key' }
+        )
+
+      let ticks = 0
+      if (pollRef.current) window.clearInterval(pollRef.current)
+      pollRef.current = window.setInterval(async () => {
+        ticks++
+        try {
+          const { data } = await supabase
+            .from('performance_metrics')
+            .select('value')
+            .eq('cell_key', SYNC_CMD_KEY)
+            .maybeSingle()
+          if (!data?.value) return
+          const parsed = (typeof data.value === 'string' ? JSON.parse(data.value) : data.value) as TableauSyncStatus
+          setSyncInfo(parsed)
+
+          if (parsed.status === 'success') {
+            if (pollRef.current) window.clearInterval(pollRef.current)
+            pollRef.current = null
+            setSyncing(false)
+            await loadData(true)
+          } else if (parsed.status === 'error') {
+            if (pollRef.current) window.clearInterval(pollRef.current)
+            pollRef.current = null
+            setSyncing(false)
+          } else if (parsed.status === 'requested' && ticks >= 8) {
+            setSyncInfo({
+              ...parsed,
+              step: 'Aguardando script sync_tableau_ns1p.py rodando no servidor...',
+            })
+          }
+        } catch {}
+      }, 2500)
+    } catch (e: any) {
+      setSyncing(false)
+      setSyncInfo({ status: 'error', message: e?.message || 'Erro ao solicitar atualização.' })
+    }
+  }
 
   const manifest = dataset?.manifest
   const allRows = dataset?.rows || []
@@ -344,6 +424,25 @@ export const Ns1pTableauPage: React.FC = () => {
                   <span className="font-bold text-slate-700">
                     {manifest?.cds?.length || 0} CDs ({fmtInt(manifest?.total_pedidos || 0)} pedidos)
                   </span>
+                  {syncInfo.status === 'running' || syncInfo.status === 'requested' ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-800">
+                      <Loader2 size={10} className="animate-spin" />
+                      {syncInfo.step || 'Atualizando...'}
+                    </span>
+                  ) : syncInfo.status === 'success' && syncInfo.message ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800">
+                      <CheckCircle2 size={10} />
+                      {syncInfo.message}
+                    </span>
+                  ) : syncInfo.status === 'error' ? (
+                    <span
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-[10px] font-bold text-rose-700"
+                      title={syncInfo.message}
+                    >
+                      <AlertCircle size={10} />
+                      {syncInfo.message || 'Erro ao atualizar'}
+                    </span>
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -372,6 +471,16 @@ export const Ns1pTableauPage: React.FC = () => {
                   </button>
                 ))}
               </div>
+              <button
+                type="button"
+                onClick={handleTriggerTableauSync}
+                disabled={syncing}
+                className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                title="Dispara a atualização imediata direto do Tableau (bi.luizalabs.com) via sync_tableau_ns1p.py"
+              >
+                {syncing ? <Loader2 size={12} className="animate-spin" /> : <DatabaseZap size={12} />}
+                {syncing ? 'Atualizando...' : 'Atualizar Tableau'}
+              </button>
               <button
                 type="button"
                 onClick={() => loadData(true)}
