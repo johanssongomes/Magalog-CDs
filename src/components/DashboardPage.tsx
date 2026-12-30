@@ -20,6 +20,7 @@ import initialEstoqueCategoria from '../data/estoque_categoria_summary.json'
 import { getAderenciaData, type AderenciaDataState } from '../lib/aderenciaService'
 import { getPmtDailyMatrixFromSupabase, type PmtDailyMatrixResponse } from '../lib/pmtService'
 import { fetchNs1pTableauDataset, isStatusNoPrazo } from '../lib/ns1pTableauService'
+import { fetchNsEclusaTableauManifest } from '../lib/nsEclusaTableauService'
 import { SAMPLE_RECEBIMENTO_DATA, type RecebimentoItem, CSV_URL, parseRecebimentoRows } from './PmtRecebimentoPage'
 
 // =====================================================================
@@ -2643,6 +2644,67 @@ export const DashboardPage: React.FC = () => {
     lastDay: '30/out'
   })
 
+  // Dados ao vivo do NS 1P Eclusa Tableau (CD 994) — alimentam o card NS Saída
+  const [nsEclusaSaidaData, setNsEclusaSaidaData] = useState<{
+    value: string
+    micro: string
+    rodo: string
+    courrie: string
+    diario: string
+    mensal: string
+    dates: {
+      micro: string
+      rodo: string
+      courrie: string
+      diario: string
+      mensal: string
+    }
+    lastDay: string
+  } | null>(null)
+
+  useEffect(() => {
+    let active = true
+    const fmtPctBr = (v?: number | null) =>
+      v !== null && v !== undefined && Number.isFinite(v)
+        ? `${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`
+        : '-'
+    const monthsShort = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
+    const toShortBr = (br?: string) => {
+      const m = String(br || '').match(/^(\d{2})\/(\d{2})/)
+      if (!m) return ''
+      const mi = Math.max(0, Math.min(11, Number(m[2]) - 1))
+      return `${m[1]}/${monthsShort[mi]}`
+    }
+
+    fetchNsEclusaTableauManifest(false)
+      .then(man => {
+        if (!active || !man || !man.total_pedidos) return
+        const micro = man.modais.find(m => m.modal === 'MICRO')
+        const cour = man.modais.find(m => m.modal === 'COURIER')
+        const rodo = man.modais.find(m => m.modal === 'RODO')
+        const dtLabel = toShortBr(man.source_updated_at || man.diario_data) || 'mês'
+        setNsEclusaSaidaData({
+          value: fmtPctBr(man.ns_pct),
+          micro: fmtPctBr(micro?.ns_pct),
+          courrie: fmtPctBr(cour?.ns_pct),
+          rodo: fmtPctBr(rodo?.ns_pct),
+          diario: fmtPctBr(man.diario_ns_pct ?? man.ns_pct),
+          mensal: fmtPctBr(man.ns_pct),
+          dates: {
+            micro: dtLabel,
+            courrie: dtLabel,
+            rodo: dtLabel,
+            diario: toShortBr(man.diario_data) || dtLabel,
+            mensal: dtLabel,
+          },
+          lastDay: dtLabel,
+        })
+      })
+      .catch(() => {})
+
+    return () => { active = false }
+  }, [])
+
   // Dados ao vivo do NS 1P Tableau (CD 994, mês vigente) — alimentam o card NS Cliente
   const [ns1pClienteData, setNs1pClienteData] = useState<{
     value: string
@@ -4142,7 +4204,7 @@ export const DashboardPage: React.FC = () => {
           icon={<Boxes size={15} />}
           tone="bg-blue-50 text-blue-600"
           title="NS Saída"
-          value={saidaData.value}
+          value={(nsEclusaSaidaData || saidaData).value}
           meta="Meta: 99,2%"
           metaTiers={[
             { label: '>= 99,2%', ating: '100%', dotColor: 'bg-blue-500' },
@@ -4150,11 +4212,9 @@ export const DashboardPage: React.FC = () => {
             { label: '>= 98,2%', ating: '50%', dotColor: 'bg-rose-500' }
           ]}
           items={[
-            ['Micro', saidaData.micro, saidaData.dates.micro],
-            ['Rodo', saidaData.rodo, saidaData.dates.rodo],
-            ['Courrie', saidaData.courrie, saidaData.dates.courrie],
-            ['Diário', saidaData.diario, saidaData.dates.diario],
-            ['Mensal', saidaData.mensal, saidaData.dates.mensal]
+            ['Micro', (nsEclusaSaidaData || saidaData).micro, (nsEclusaSaidaData || saidaData).dates.micro],
+            ['Courier', (nsEclusaSaidaData || saidaData).courrie, (nsEclusaSaidaData || saidaData).dates.courrie],
+            ['Rodo', (nsEclusaSaidaData || saidaData).rodo, (nsEclusaSaidaData || saidaData).dates.rodo]
           ]}
         />
         <KpiNs

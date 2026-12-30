@@ -1,0 +1,449 @@
+"""
+Sincronizador NS 1P Eclusa (NS Saída CD) — Tableau Server (bi.luizalabs.com) -> Cloudflare R2 (ns-eclusa-tableau/)
+
+Workbook alvo:
+  bi.luizalabs.com/#/site/rede/views/NS_CD/NivelServicoCD
+  ("Pós Venda - NS Saida CD - 1P + 3P Full" -> "Nível Serviço CD")
+
+Credenciais (SOMENTE via .env ou variáveis de ambiente — NUNCA hardcode no código!):
+  TABLEAU_SERVER_URL=https://bi.luizalabs.com
+  TABLEAU_SITE_URL=rede
+  TABLEAU_USER=<usuario>
+  TABLEAU_PASS=<senha>
+
+Uso:
+  py scripts/sync_tableau_ns_eclusa.py --once          (executa 1 vez e encerra)
+  py scripts/sync_tableau_ns_eclusa.py                 (ouve botão 'Atualizar Tableau' + auto a cada 30 min)
+  py scripts/sync_tableau_ns_eclusa.py --interval 0    (somente sob demanda via botão)
+  py scripts/sync_tableau_ns_eclusa.py --debug-views   (lista todas as views do workbook NS_CD)
+"""
+
+import argparse
+import csv
+import io
+import json
+import os
+import re
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import requests
+import urllib3
+
+urllib3.disable_warnings()
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import sync_pcp_api as pcp_sync  # reutiliza load_dotenv_file + upload_storage_json (R2)
+
+TABLEAU_API_VERSION = "3.19"
+STORAGE_PREFIX = "ns-eclusa-tableau"
+SYNC_CMD_KEY = "tableau_ns_eclusa_sync_command"
+WORKBOOK_CONTENT_URL = "NS_CD"
+
+
+def _get_supabase_cfg():
+    url = (os.environ.get("VITE_SUPABASE_URL") or "https://lihxhfcduoaftsvxhsio.supabase.co").rstrip("/")
+    key = (
+        os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+        or os.environ.get("VITE_SUPABASE_ANON_KEY")
+        or "sb_publishable_5nov7U2W5WelFQnB_c8vJQ_4D8gI4Sh"
+    )
+    return url, key
+
+
+def _update_sync_status(payload: dict):
+    try:
+        sb_url, sb_key = _get_supabase_cfg()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        body = {
+            "cell_key": SYNC_CMD_KEY,
+            "value": json.dumps({**payload, "updated_at": now_iso}, ensure_ascii=False),
+            "updated_at": now_iso,
+        }
+        requests.post(
+            f"{sb_url}/rest/v1/performance_metrics?on_conflict=cell_key",
+            json=body,
+            headers={
+                "apikey": sb_key,
+                "Authorization": f"Bearer {sb_key}",
+                "Content-Type": "application/json",
+                "Prefer": "resolution=merge-duplicates,return=minimal",
+            },
+            verify=False,
+            timeout=10,
+        )
+    except Exception:
+        pass
+
+
+def _poll_command():
+    try:
+        sb_url, sb_key = _get_supabase_cfg()
+        r = requests.get(
+            f"{sb_url}/rest/v1/performance_metrics?select=value&cell_key=eq.{SYNC_CMD_KEY}",
+            headers={"apikey": sb_key, "Authorization": f"Bearer {sb_key}"},
+            verify=False,
+            timeout=10,
+        )
+        if r.status_code != 200:
+            return None
+        rows = r.json()
+        if not rows or not rows[0].get("value"):
+            return None
+        return json.loads(rows[0]["value"])
+    except Exception:
+        return None
+
+
+def _decode_csv_bytes(raw: bytes) -> str:
+    for enc in ("utf-8-sig", "utf-8", "latin-1"):
+        try:
+            text = raw.decode(enc)
+            if "Ã" in text and enc == "latin-1":
+                continue
+            return text
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+def _parse_num(val: str) -> float:
+    s = str(val or "").strip().replace("%", "").strip()
+    if not s:
+        return 0.0
+    # Se tiver ponto e vírgula, padrão PT-BR (1.234,56)
+    if "." in s and "," in s:
+        s = s.replace(".", "").replace(",", ".")
+    elif "," in s:
+        s = s.replace(",", ".")
+    elif re.match(r"^\d{1,3}(\.\d{3})+$", s):
+        s = s.replace(".", "")
+    try:
+        return float(s)
+    except ValueError:
+        return 0.0
+
+
+def _norm_key(s: str) -> str:
+    return re.sub(r"\s+", " ", str(s or "").strip().lower())
+
+
+def _find_workbook_views(server: str, site_id: str, hdrs: dict):
+    """Localiza o workbook NS_CD e retorna suas views."""
+    page = 1
+    while page <= 20:
+        r = requests.get(
+            f"{server}/api/{TABLEAU_API_VERSION}/sites/{site_id}/workbooks?pageSize=100&pageNumber={page}",
+            headers=hdrs,
+            verify=False,
+            timeout=30,
+        )
+        if r.status_code != 200:
+            break
+        data = r.json()
+        wbs = (data.get("workbooks") or {}).get("workbook") or []
+        for wb in wbs:
+            cu = str(wb.get("contentUrl") or "").strip().lower()
+            nm = str(wb.get("name") or "").strip().lower()
+            if cu == WORKBOOK_CONTENT_URL.lower() or ("ns saida cd" in nm and "1p" in nm):
+                wb_id = wb["id"]
+                rv = requests.get(
+                    f"{server}/api/{TABLEAU_API_VERSION}/sites/{site_id}/workbooks/{wb_id}/views",
+                    headers=hdrs,
+                    verify=False,
+                    timeout=30,
+                )
+                views = ((rv.json().get("views") or {}).get("view") or []) if rv.status_code == 200 else []
+                return wb, views
+        pag = data.get("pagination") or {}
+        if page * int(pag.get("pageSize", 100)) >= int(pag.get("totalAvailable", 0)):
+            break
+        page += 1
+    return None, []
+
+
+def _fetch_view_csv(server: str, site_id: str, view_id: str, hdrs: dict, params=None):
+    url = f"{server}/api/{TABLEAU_API_VERSION}/sites/{site_id}/views/{view_id}/data"
+    r = requests.get(url, headers=hdrs, params=params or {}, verify=False, timeout=90)
+    if r.status_code != 200:
+        return [], []
+    text = _decode_csv_bytes(r.content)
+    reader = csv.reader(io.StringIO(text))
+    headers = next(reader, [])
+    rows = [row for row in reader if row and any(str(c).strip() for c in row)]
+    return headers, rows
+
+
+def _extract_pct_from_row(headers_norm: list, row: list):
+    """Tenta extrair %NS CD (0..100) da linha."""
+    for i, h in enumerate(headers_norm):
+        if ("%ns" in h or "ns cd" in h or "ns_cd" in h or "measure values" in h) and i < len(row):
+            v = _parse_num(row[i])
+            if 0 < v <= 1.0:
+                return round(v * 100.0, 2)
+            if 1.0 < v <= 100.0:
+                return round(v, 2)
+    return None
+
+
+def _extract_qtd_from_row(headers_norm: list, row: list) -> int:
+    for i, h in enumerate(headers_norm):
+        if ("qtd" in h or "ped" in h) and "%" not in h and i < len(row):
+            v = _parse_num(row[i])
+            if v > 0:
+                return int(round(v))
+    return 0
+
+
+def sync_tableau_ns_eclusa(debug_views: bool = False) -> dict:
+    t0 = time.time()
+    pcp_sync.load_dotenv_file()
+
+    server = (os.environ.get("TABLEAU_SERVER_URL") or "https://bi.luizalabs.com").rstrip("/")
+    site_content_url = (os.environ.get("TABLEAU_SITE_URL") or "rede").strip()
+    username = (os.environ.get("TABLEAU_USER") or "").strip()
+    password = (os.environ.get("TABLEAU_PASS") or "").strip()
+
+    if not username or not password:
+        msg = "Credenciais Tableau não configuradas (TABLEAU_USER / TABLEAU_PASS no .env)."
+        print(f"[NS ECLUSA TABLEAU ERRO] {msg}", flush=True)
+        _update_sync_status({"status": "error", "step": "Erro", "progress": 0, "message": msg})
+        return {"success": False, "error": msg}
+
+    print(f"[NS ECLUSA TABLEAU] Conectando em {server} (site='{site_content_url}')...", flush=True)
+    _update_sync_status({"status": "running", "step": "Conectando ao Tableau (NS_CD)...", "progress": 10})
+
+    r = requests.post(
+        f"{server}/api/{TABLEAU_API_VERSION}/auth/signin",
+        json={
+            "credentials": {
+                "name": username,
+                "password": password,
+                "site": {"contentUrl": site_content_url},
+            }
+        },
+        headers={"Accept": "application/json", "Content-Type": "application/json"},
+        verify=False,
+        timeout=25,
+    )
+    if r.status_code != 200:
+        msg = f"Falha na autenticação Tableau (HTTP {r.status_code})."
+        print(f"[NS ECLUSA TABLEAU ERRO] {msg}", flush=True)
+        _update_sync_status({"status": "error", "step": "Erro", "progress": 0, "message": msg})
+        return {"success": False, "error": msg}
+
+    creds = r.json()["credentials"]
+    tok = creds["token"]
+    site_id = creds["site"]["id"]
+    hdrs = {"X-Tableau-Auth": tok}
+
+    try:
+        wb, views = _find_workbook_views(server, site_id, hdrs)
+        if not wb:
+            msg = "Workbook 'NS_CD' (Pós Venda - NS Saida CD - 1P + 3P Full) não encontrado para este usuário."
+            print(f"[NS ECLUSA TABLEAU ERRO] {msg}", flush=True)
+            _update_sync_status({"status": "error", "step": "Erro", "progress": 0, "message": msg})
+            return {"success": False, "error": msg}
+
+        print(f"[NS ECLUSA TABLEAU] Workbook: {wb.get('name')} ({len(views)} views)", flush=True)
+        if debug_views:
+            for v in views:
+                print(f"  - view: '{v.get('name')}' | contentUrl='{v.get('contentUrl')}' | id={v.get('id')}", flush=True)
+
+        _update_sync_status({"status": "running", "step": "Baixando dados de Modal e NS Saída CD...", "progress": 35})
+
+        # Prioriza view específica de Modal Transportador e view NivelServicoCD
+        modal_view = None
+        daily_view = None
+        main_view = None
+        for v in views:
+            nm = _norm_key(v.get("name"))
+            cu = _norm_key(v.get("contentUrl"))
+            if "modal" in nm or "modal" in cu:
+                modal_view = v
+            if "dia a dia" in nm or "saida eclusa" in nm or "dia" in cu:
+                daily_view = v
+            if "nivelservicocd" in cu or nm == "nivel serviço cd" or nm == "nivel servico cd":
+                main_view = v
+
+        target_views = [v for v in [modal_view, main_view, daily_view] if v]
+        if not target_views:
+            target_views = views[:3]
+
+        # Filtros oficiais da tela (Screenshot 1): 1P CD, Normal, Mês Vigente, CD 994
+        filter_params_994 = {
+            "vf_CD Faturamento (grupo)": "994",
+            "vf_CD_FAT": "994",
+            "vf_tipo_malha (grupo)": "1P CD",
+            "vf_ECC": "Normal",
+            "vf_Mes_Vigente": "Mês Vigente",
+        }
+
+        modais_result = {}
+        total_pedidos = 0
+        total_ns_pct = None
+        daily_rows = []
+        source_updated_at = ""
+        debug_info = []
+
+        # Extrai de todas as views candidatas até preencher Modal (COURIER, MICRO, RODO) + Total + Diário
+        for v in target_views:
+            vid = v["id"]
+            vname = v.get("name", "")
+            headers, rows = _fetch_view_csv(server, site_id, vid, hdrs, params=filter_params_994)
+            if not rows:
+                headers, rows = _fetch_view_csv(server, site_id, vid, hdrs)
+            h_norm = [_norm_key(h) for h in headers]
+            debug_info.append({"view": vname, "id": vid, "headers": headers[:15], "row_count": len(rows)})
+            print(f"[NS ECLUSA TABLEAU] View '{vname}': {len(rows)} linhas | colunas={headers[:8]}", flush=True)
+
+            if not rows:
+                continue
+
+            # Detecta data de atualização se presente
+            for i, h in enumerate(h_norm):
+                if "atualiza" in h and i < len(rows[0]) and str(rows[0][i]).strip():
+                    source_updated_at = str(rows[0][i]).strip()
+
+            # Tenta extrair linhas de Modal Transportador (COURIER, MICRO, RODO)
+            for row in rows:
+                joined_up = " ".join(str(c).upper() for c in row)
+                for modal_key in ("MICRO", "COURIER", "RODO"):
+                    if re.search(rf"\b{modal_key}\b", joined_up):
+                        # Ignora 3P caso haja coluna de malha
+                        if "3P" in joined_up and "1P" not in joined_up:
+                            continue
+                        pct = _extract_pct_from_row(h_norm, row)
+                        qtd = _extract_qtd_from_row(h_norm, row)
+                        if pct is not None or qtd > 0:
+                            prev = modais_result.get(modal_key)
+                            if not prev or qtd >= prev.get("qtd", 0):
+                                modais_result[modal_key] = {
+                                    "modal": modal_key,
+                                    "qtd": qtd,
+                                    "ns_pct": pct if pct is not None else (prev["ns_pct"] if prev else 0.0),
+                                }
+
+                # Tenta extrair total geral (ex.: linha "994" ou "Total geral")
+                if ("994" in joined_up or "TOTAL" in joined_up) and not any(m in joined_up for m in ("MICRO", "COURIER", "RODO")):
+                    pct = _extract_pct_from_row(h_norm, row)
+                    qtd = _extract_qtd_from_row(h_norm, row)
+                    if pct is not None and total_ns_pct is None:
+                        total_ns_pct = pct
+                    if qtd > total_pedidos:
+                        total_pedidos = qtd
+
+            # Tenta extrair série diária (coluna com data DD/MM ou YYYY-MM-DD)
+            dt_idx = next((i for i, h in enumerate(h_norm) if "dt_eclusa" in h or "data" in h or "dt_" in h), None)
+            if dt_idx is not None and not daily_rows:
+                tmp_daily = []
+                for row in rows:
+                    if dt_idx >= len(row):
+                        continue
+                    dt_val = str(row[dt_idx]).strip()
+                    if not re.match(r"^\d{2}/\d{2}", dt_val) and not re.match(r"^\d{4}-\d{2}-\d{2}", dt_val):
+                        continue
+                    pct = _extract_pct_from_row(h_norm, row)
+                    qtd = _extract_qtd_from_row(h_norm, row)
+                    if pct is not None:
+                        tmp_daily.append({"data": dt_val, "ns_pct": pct, "qtd": qtd})
+                if tmp_daily:
+                    daily_rows = sorted(tmp_daily, key=lambda x: x["data"])
+
+        # Se temos os modais mas não o total ponderado, calcula automaticamente
+        modais_list = [modais_result[k] for k in ("MICRO", "COURIER", "RODO") if k in modais_result]
+        if modais_list:
+            sum_qtd = sum(m["qtd"] for m in modais_list)
+            if sum_qtd > 0:
+                if total_pedidos == 0:
+                    total_pedidos = sum_qtd
+                if total_ns_pct is None:
+                    weighted = sum((m["ns_pct"] or 0.0) * (m["qtd"] or 0) for m in modais_list)
+                    total_ns_pct = round(weighted / sum_qtd, 2)
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        latest_date = daily_rows[-1]["data"] if daily_rows else datetime.now().strftime("%d/%m/%Y")
+        daily_ns_pct = daily_rows[-1]["ns_pct"] if daily_rows else total_ns_pct
+
+        manifest = {
+            "updated_at": now_iso,
+            "source_updated_at": source_updated_at or latest_date,
+            "workbook": wb.get("name") or WORKBOOK_CONTENT_URL,
+            "cd": "994",
+            "total_pedidos": total_pedidos,
+            "ns_pct": total_ns_pct if total_ns_pct is not None else 0.0,
+            "diario_data": latest_date,
+            "diario_ns_pct": daily_ns_pct if daily_ns_pct is not None else 0.0,
+            "modais": modais_list,
+            "daily": daily_rows,
+            "views_debug": debug_info,
+        }
+
+        _update_sync_status({"status": "running", "step": "Publicando snapshot no Cloudflare R2...", "progress": 80})
+        ok = pcp_sync.upload_storage_json("manifest.json", manifest, bucket_name=STORAGE_PREFIX)
+        if not ok:
+            msg = "Falha ao enviar ns-eclusa-tableau/manifest.json para o R2."
+            print(f"[NS ECLUSA TABLEAU ERRO] {msg}", flush=True)
+            _update_sync_status({"status": "error", "step": "Erro", "progress": 0, "message": msg})
+            return {"success": False, "error": msg}
+
+        elapsed = round(time.time() - t0, 1)
+        msg = (
+            f"NS 1P Eclusa atualizado: {manifest['ns_pct']:.2f}% "
+            f"({total_pedidos:,} pedidos | {len(modais_list)} modais) em {elapsed}s."
+        )
+        print(f"[NS ECLUSA TABLEAU] {msg}", flush=True)
+        _update_sync_status({"status": "success", "step": "Concluído", "progress": 100, "message": msg})
+        return {"success": True, **manifest}
+    finally:
+        try:
+            requests.post(f"{server}/api/{TABLEAU_API_VERSION}/auth/signout", headers=hdrs, verify=False, timeout=10)
+        except Exception:
+            pass
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Sincronizador NS 1P Eclusa Tableau -> R2")
+    parser.add_argument("--once", action="store_true", help="Executa uma única vez e encerra")
+    parser.add_argument("--debug-views", action="store_true", help="Lista todas as views do workbook NS_CD")
+    parser.add_argument("--interval", type=int, default=30, help="Intervalo em minutos (0 = somente sob demanda)")
+    args = parser.parse_args()
+
+    if args.once or args.debug_views:
+        res = sync_tableau_ns_eclusa(debug_views=args.debug_views)
+        if not res.get("success"):
+            sys.exit(1)
+    else:
+        pcp_sync.load_dotenv_file()
+        interval_min = int(args.interval or 30)
+        interval_sec = max(60, interval_min * 60) if interval_min > 0 else 0
+        print("=" * 68, flush=True)
+        print("SINCRONIZADOR NS 1P ECLUSA TABLEAU ATIVO (NS_CD -> R2)", flush=True)
+        if interval_sec > 0:
+            print(f"  - Atualização automática a cada {interval_min} min + botão 'Atualizar Tableau'", flush=True)
+        else:
+            print("  - Modo sob demanda: aguardando clique em 'Atualizar Tableau' no site", flush=True)
+        print("  - Mantenha esta janela minimizada. Ctrl+C para sair.", flush=True)
+        print("=" * 68 + "\n", flush=True)
+        next_auto_ts = time.time() if interval_sec > 0 else 0
+        try:
+            while True:
+                cmd = _poll_command()
+                should_run_cmd = bool(cmd and cmd.get("status") == "requested")
+                should_run_auto = bool(interval_sec > 0 and time.time() >= next_auto_ts)
+                if should_run_cmd or should_run_auto:
+                    try:
+                        sync_tableau_ns_eclusa()
+                    except Exception as exc:
+                        msg = str(exc)[:300]
+                        print(f"[NS ECLUSA TABLEAU ERRO] {msg}", flush=True)
+                        _update_sync_status({"status": "error", "step": "Erro", "progress": 0, "message": msg})
+                    if interval_sec > 0:
+                        next_auto_ts = time.time() + interval_sec
+                time.sleep(5)
+        except KeyboardInterrupt:
+            print("\n[NS ECLUSA TABLEAU] Encerrado pelo usuário.", flush=True)

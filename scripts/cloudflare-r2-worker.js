@@ -17,6 +17,7 @@ const R2_PUBLIC_URL = 'https://pub-53871ee50c0e40e1b7ddb8d3777b792b.r2.dev'
 
 const ALLOWED_PREFIXES = [
   'ns-eclusa-base/',
+  'ns-eclusa-tableau/',
   'ns-1p-tableau/',
   'ns-base/',
   'pcp-api-orders/',

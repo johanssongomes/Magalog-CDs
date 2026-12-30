@@ -10,6 +10,7 @@ const R2_PUBLIC_URL = (
 
 const ALLOWED_PREFIXES = [
   'ns-eclusa-base/',
+  'ns-eclusa-tableau/',
   'ns-1p-tableau/',
   'ns-base/',
   'pcp-api-orders/',
