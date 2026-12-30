@@ -2696,7 +2696,7 @@ export const DashboardPage: React.FC = () => {
         let latestRodoKey = 0, latestRodoBr = ''
 
         for (const r of rows994) {
-          const q = Number(r.qtdPedidos || 0)
+          const q = Number(r.qtd || 0)
           if (q <= 0) continue
           const isOk = isStatusNoPrazo(r.status)
           tot += q
@@ -2729,7 +2729,7 @@ export const DashboardPage: React.FC = () => {
         if (latestBr) {
           for (const r of rows994) {
             if (r.dataPrevista !== latestBr) continue
-            const q = Number(r.qtdPedidos || 0)
+            const q = Number(r.qtd || 0)
             if (q <= 0) continue
             dayTot += q
             if (isStatusNoPrazo(r.status)) dayOk += q
