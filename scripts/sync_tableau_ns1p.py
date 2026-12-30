@@ -455,7 +455,7 @@ def _get_supabase_cfg():
 
 
 def _d1_api_url() -> str:
-    return (os.environ.get("D1_API_URL") or "").strip().rstrip("/")
+    return (os.environ.get("D1_API_URL") or "https://magalog-cds.pages.dev/api/db/rest").strip().rstrip("/")
 
 
 def _update_sync_status(payload: dict):

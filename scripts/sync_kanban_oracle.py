@@ -593,7 +593,7 @@ def r2_put(object_key: str, data_bytes: bytes, content_type: str = "application/
         raise RuntimeError(f"R2 HTTP {r.status_code}: {r.text[:200]}")
 
 
-D1_API_URL = os.environ.get("D1_API_URL", "").strip().rstrip("/")
+D1_API_URL = (os.environ.get("D1_API_URL", "") or "https://magalog-cds.pages.dev/api/db/rest").strip().rstrip("/")
 
 
 def update_sync_status(payload: dict):

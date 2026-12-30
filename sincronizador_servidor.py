@@ -171,6 +171,57 @@ DEFAULT_SUPABASE_KEY = "sb_publishable_5nov7U2W5WelFQnB_c8vJQ_4D8gI4Sh"
 SUPABASE_URL = os.environ.get("VITE_SUPABASE_URL", "") or DEFAULT_SUPABASE_URL
 SUPABASE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "") or os.environ.get("VITE_SUPABASE_ANON_KEY", "") or DEFAULT_SUPABASE_KEY
 
+# Cloudflare D1 (padrão definitivo — 0 egress / sem limite Supabase)
+D1_API_URL = (os.environ.get("D1_API_URL", "") or "https://magalog-cds.pages.dev/api/db/rest").strip().rstrip("/")
+
+
+def _pm_get(cell_key: str):
+    """Lê um registro da tabela performance_metrics via Cloudflare D1."""
+    try:
+        r = requests.post(
+            D1_API_URL,
+            json={
+                "op": "select",
+                "table": "performance_metrics",
+                "select": "value",
+                "filters": [{"col": "cell_key", "op": "eq", "val": cell_key}],
+                "maybeSingle": True,
+            },
+            headers={"Content-Type": "application/json"},
+            verify=False,
+            timeout=10,
+        )
+        if r.status_code == 200:
+            row = (r.json() or {}).get("data")
+            if row and row.get("value") is not None:
+                val = row["value"]
+                return json.loads(val) if isinstance(val, str) else val
+    except Exception:
+        pass
+    return None
+
+
+def _pm_upsert(cell_key: str, value_obj):
+    """Grava/atualiza um registro na tabela performance_metrics via Cloudflare D1."""
+    try:
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        val_str = value_obj if isinstance(value_obj, str) else json.dumps(value_obj, ensure_ascii=False)
+        r = requests.post(
+            D1_API_URL,
+            json={
+                "op": "upsert",
+                "table": "performance_metrics",
+                "onConflict": "cell_key",
+                "values": {"cell_key": cell_key, "value": val_str, "updated_at": now_iso},
+            },
+            headers={"Content-Type": "application/json"},
+            verify=False,
+            timeout=12,
+        )
+        return r.status_code == 200
+    except Exception:
+        return False
+
 # Query PCP Carteira (53 colunas)
 ORACLE_QUERY = """
 select 
@@ -341,40 +392,13 @@ def write_status(data):
     except Exception:
         pass
 
-    try:
-        url = f"{SUPABASE_URL}/rest/v1/performance_metrics"
-        headers = {
-            "apikey": SUPABASE_KEY,
-            "Authorization": f"Bearer {SUPABASE_KEY}",
-            "Content-Type": "application/json",
-            "Prefer": "resolution=merge-duplicates"
-        }
-        payload = {
-            "cell_key": "pcp_sync_command",
-            "value": json.dumps(data, ensure_ascii=False),
-            "updated_at": datetime.datetime.now().isoformat()
-        }
-        requests.post(url, headers=headers, json=payload, verify=False, timeout=8)
-    except Exception:
-        pass
+    _pm_upsert("pcp_sync_command", data)
 
 def write_supply_status(data):
-    """Atualiza status do Supply no Supabase"""
+    """Atualiza status do Supply no Cloudflare D1"""
     try:
         data["updated_at"] = datetime.datetime.now().isoformat()
-        url = f"{SUPABASE_URL}/rest/v1/performance_metrics"
-        headers = {
-            "apikey": SUPABASE_KEY,
-            "Authorization": f"Bearer {SUPABASE_KEY}",
-            "Content-Type": "application/json",
-            "Prefer": "resolution=merge-duplicates"
-        }
-        payload = {
-            "cell_key": "supply_sync_command",
-            "value": json.dumps(data, ensure_ascii=False),
-            "updated_at": datetime.datetime.now().isoformat()
-        }
-        requests.post(url, headers=headers, json=payload, verify=False, timeout=8)
+        _pm_upsert("supply_sync_command", data)
     except Exception:
         pass
 
@@ -782,40 +806,13 @@ def sync_supply():
                 pass
 
 def get_supabase_command():
-    try:
-        url = f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.pcp_sync_command&select=value"
-        res = requests.get(url, headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"}, verify=False, timeout=8)
-        if res.status_code == 200:
-            data = res.json()
-            if data and "value" in data[0]:
-                return json.loads(data[0]["value"])
-    except Exception:
-        pass
-    return None
+    return _pm_get("pcp_sync_command")
 
 def get_supabase_supply_command():
-    try:
-        url = f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.supply_sync_command&select=value"
-        res = requests.get(url, headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"}, verify=False, timeout=8)
-        if res.status_code == 200:
-            data = res.json()
-            if data and "value" in data[0]:
-                return json.loads(data[0]["value"])
-    except Exception:
-        pass
-    return None
+    return _pm_get("supply_sync_command")
 
 def get_supabase_estoque_command():
-    try:
-        url = f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.estoque_sync_command&select=value"
-        res = requests.get(url, headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"}, verify=False, timeout=8)
-        if res.status_code == 200:
-            data = res.json()
-            if data and "value" in data[0]:
-                return json.loads(data[0]["value"])
-    except Exception:
-        pass
-    return None
+    return _pm_get("estoque_sync_command")
 
 # Configuração ODBC WIS
 WIS_DSN = os.environ.get("WIS_DSN", "wis")
@@ -1705,33 +1702,12 @@ WHERE A.CD_EMPRESA = 1994
 
 
 def get_supabase_checkin_expedicao_command():
-    try:
-        url = f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.checkin_expedicao_sync_command&select=value"
-        res = SUPA_HTTP.get(url, headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"}, verify=False, timeout=8)
-        if res.status_code == 200:
-            data = res.json()
-            if data and "value" in data[0]:
-                val = data[0]["value"]
-                return json.loads(val) if isinstance(val, str) else val
-    except Exception:
-        pass
-    return None
+    return _pm_get("checkin_expedicao_sync_command")
 
 
 def get_supabase_checkin_autosync_config():
-    try:
-        url = f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.checkin_expedicao_autosync_config&select=value"
-        res = SUPA_HTTP.get(url, headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"}, verify=False, timeout=8)
-        if res.status_code == 200:
-            data = res.json()
-            if data and "value" in data[0]:
-                val = data[0]["value"]
-                parsed = json.loads(val) if isinstance(val, str) else val
-                if isinstance(parsed, dict):
-                    return parsed
-    except Exception:
-        pass
-    return None
+    parsed = _pm_get("checkin_expedicao_autosync_config")
+    return parsed if isinstance(parsed, dict) else None
 
 
 def update_checkin_expedicao_status(status, message, progress=0, total=0, elapsed_seconds=0, date_start="", date_end=""):
@@ -1747,25 +1723,8 @@ def update_checkin_expedicao_status(status, message, progress=0, total=0, elapse
             "date_end": date_end,
             "updated_at": now,
         }
-        headers = {
-            "apikey": SUPABASE_KEY,
-            "Authorization": f"Bearer {SUPABASE_KEY}",
-            "Content-Type": "application/json",
-            "Prefer": "resolution=merge-duplicates",
-        }
         for key in ["checkin_expedicao_sync_status", "checkin_expedicao_sync_command"]:
-            payload = {
-                "cell_key": key,
-                "value": json.dumps(status_obj, ensure_ascii=False),
-                "updated_at": now,
-            }
-            SUPA_HTTP.post(
-                f"{SUPABASE_URL}/rest/v1/performance_metrics?on_conflict=cell_key",
-                json=payload,
-                headers=headers,
-                timeout=10,
-                verify=False,
-            )
+            _pm_upsert(key, status_obj)
     except Exception as e:
         print("[STATUS ERROR CHECKIN EXPEDICAO]", e)
 
@@ -2041,61 +2000,16 @@ def _import_api_pcp_module():
     return sync_pcp_api
 
 def get_supabase_api_pcp_command():
-    try:
-        url = f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.pcp_api_sync_command&select=value"
-        res = requests.get(url, headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"}, verify=False, timeout=8)
-        if res.status_code == 200:
-            data = res.json()
-            if data and "value" in data[0]:
-                val = data[0]["value"]
-                return json.loads(val) if isinstance(val, str) else val
-    except Exception:
-        pass
-    return None
+    return _pm_get("pcp_api_sync_command")
 
 def get_supabase_api_pcp_query_command():
-    try:
-        url = f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.pcp_api_query_command&select=value"
-        res = requests.get(url, headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"}, verify=False, timeout=8)
-        if res.status_code == 200:
-            data = res.json()
-            if data and "value" in data[0]:
-                val = data[0]["value"]
-                return json.loads(val) if isinstance(val, str) else val
-    except Exception:
-        pass
-    return None
+    return _pm_get("pcp_api_query_command")
 
 def write_api_pcp_query_result(data):
-    try:
-        url = f"{SUPABASE_URL}/rest/v1/performance_metrics?on_conflict=cell_key"
-        headers = {
-            "apikey": SUPABASE_KEY,
-            "Authorization": f"Bearer {SUPABASE_KEY}",
-            "Content-Type": "application/json",
-            "Prefer": "resolution=merge-duplicates"
-        }
-        payload = {
-            "cell_key": "pcp_api_query_result",
-            "value": json.dumps(data, ensure_ascii=False),
-            "updated_at": datetime.datetime.now().isoformat()
-        }
-        requests.post(url, headers=headers, json=payload, verify=False, timeout=20)
-    except Exception as e:
-        print(f"[API PCP QUERY AVISO] {e}")
+    _pm_upsert("pcp_api_query_result", data)
 
 def get_supabase_pcp_carga_command():
-    try:
-        url = f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.pcp_carga_sync_command&select=value"
-        res = requests.get(url, headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"}, verify=False, timeout=8)
-        if res.status_code == 200:
-            data = res.json()
-            if data and "value" in data[0]:
-                val = data[0]["value"]
-                return json.loads(val) if isinstance(val, str) else val
-    except Exception:
-        pass
-    return None
+    return _pm_get("pcp_carga_sync_command")
 
 def _run_pcp_carga_sync_thread(days=90, force=False):
     active_syncs["pcp_carga"] = True
@@ -2140,35 +2054,10 @@ def _run_api_pcp_query_thread(cmd_payload):
         active_syncs["api_pcp_query"] = False
 
 def get_supabase_gchat_command():
-    try:
-        url = f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.pcp_gchat_send_command&select=value"
-        res = requests.get(url, headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"}, verify=False, timeout=8)
-        if res.status_code == 200:
-            data = res.json()
-            if data and "value" in data[0]:
-                val = data[0]["value"]
-                return json.loads(val) if isinstance(val, str) else val
-    except Exception:
-        pass
-    return None
+    return _pm_get("pcp_gchat_send_command")
 
 def write_gchat_command_status(data):
-    try:
-        url = f"{SUPABASE_URL}/rest/v1/performance_metrics"
-        headers = {
-            "apikey": SUPABASE_KEY,
-            "Authorization": f"Bearer {SUPABASE_KEY}",
-            "Content-Type": "application/json",
-            "Prefer": "resolution=merge-duplicates"
-        }
-        payload = {
-            "cell_key": "pcp_gchat_send_command",
-            "value": json.dumps(data, ensure_ascii=False),
-            "updated_at": datetime.datetime.now().isoformat()
-        }
-        requests.post(url, headers=headers, json=payload, verify=False, timeout=10)
-    except Exception:
-        pass
+    _pm_upsert("pcp_gchat_send_command", data)
 
 def _run_gchat_thread(origin="Agendado", cmd_payload=None):
     active_syncs["gchat"] = True
@@ -2266,48 +2155,19 @@ class SentinelLeaderLock:
         return h
 
     def _read_lock(self):
-        try:
-            r = SUPA_HTTP.get(
-                f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.{self.lock_key}&select=value",
-                headers=self._headers(None),
-                timeout=8,
-                verify=False,
-            )
-            if r.status_code == 200:
-                rows = r.json() or []
-                if rows and rows[0].get("value"):
-                    val = rows[0]["value"]
-                    return json.loads(val) if isinstance(val, str) else val
-        except Exception:
-            pass
-        return None
+        return _pm_get(self.lock_key)
 
     def _write_lock(self, heartbeat_ts: float):
-        try:
-            payload = {
-                "cell_key": self.lock_key,
-                "value": json.dumps(
-                    {
-                        "leader_id": self.instance_id,
-                        "host": self.host,
-                        "pid": self.pid,
-                        "heartbeat_ts": heartbeat_ts,
-                        "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                    },
-                    ensure_ascii=False,
-                ),
+        return _pm_upsert(
+            self.lock_key,
+            {
+                "leader_id": self.instance_id,
+                "host": self.host,
+                "pid": self.pid,
+                "heartbeat_ts": heartbeat_ts,
                 "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-            }
-            SUPA_HTTP.post(
-                f"{SUPABASE_URL}/rest/v1/performance_metrics?on_conflict=cell_key",
-                headers={**self._headers(), "Prefer": "resolution=merge-duplicates"},
-                json=payload,
-                timeout=8,
-                verify=False,
-            )
-            return True
-        except Exception:
-            return False
+            },
+        )
 
     def check_or_renew(self, force: bool = False) -> bool:
         now = time.time()
