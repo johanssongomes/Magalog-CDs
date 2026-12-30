@@ -134,11 +134,12 @@ def _norm_key(s: str) -> str:
 
 def _find_workbook_views(server: str, site_id: str, hdrs: dict):
     """Localiza o workbook NS_CD e retorna suas views."""
+    json_hdrs = {**hdrs, "Accept": "application/json"}
     page = 1
     while page <= 20:
         r = requests.get(
             f"{server}/api/{TABLEAU_API_VERSION}/sites/{site_id}/workbooks?pageSize=100&pageNumber={page}",
-            headers=hdrs,
+            headers=json_hdrs,
             verify=False,
             timeout=30,
         )
@@ -153,7 +154,7 @@ def _find_workbook_views(server: str, site_id: str, hdrs: dict):
                 wb_id = wb["id"]
                 rv = requests.get(
                     f"{server}/api/{TABLEAU_API_VERSION}/sites/{site_id}/workbooks/{wb_id}/views",
-                    headers=hdrs,
+                    headers=json_hdrs,
                     verify=False,
                     timeout=30,
                 )
