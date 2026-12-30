@@ -27,6 +27,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import sync_pcp_api as pcp_sync  # reutiliza load_dotenv_file + upload_storage_json (R2/Supabase)
+import sync_tableau_ns_eclusa as eclusa_sync  # unificado no mesmo runner (NS 1P + NS 1P Eclusa)
 
 TABLEAU_API_VERSION = "3.19"
 STORAGE_PREFIX = "ns-1p-tableau"
@@ -324,27 +325,38 @@ def sync_tableau_ns1p() -> dict:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Sincronizador NS 1P Tableau -> R2")
-    parser.add_argument("--once", action="store_true", help="Executa uma única vez e encerra (útil para Agendador de Tarefas)")
-    parser.add_argument("--interval", type=int, default=30, help="Intervalo de atualização em minutos no modo contínuo (padrão: 30)")
+    parser = argparse.ArgumentParser(description="Sincronizador Unificado Tableau (NS 1P + NS 1P Eclusa) -> R2")
+    parser.add_argument("--once", action="store_true", help="Executa uma única vez (NS 1P + NS 1P Eclusa) e encerra")
+    parser.add_argument("--debug-views", action="store_true", help="Lista todas as views do workbook NS_CD")
+    parser.add_argument("--interval", type=int, default=30, help="Intervalo de atualização em minutos (0 = somente sob demanda)")
     args = parser.parse_args()
 
     if args.once:
+        ok_all = True
         try:
-            res = sync_tableau_ns1p()
-            if not res.get("success"):
-                sys.exit(1)
+            res1 = sync_tableau_ns1p()
+            if not res1.get("success"):
+                ok_all = False
         except Exception as exc:
             print(f"[TABLEAU NS1P ERRO CRÍTICO] {exc}", flush=True)
+            ok_all = False
+        try:
+            res2 = eclusa_sync.sync_tableau_ns_eclusa(debug_views=args.debug_views)
+            if not res2.get("success"):
+                ok_all = False
+        except Exception as exc:
+            print(f"[NS ECLUSA TABLEAU ERRO CRÍTICO] {exc}", flush=True)
+            ok_all = False
+        if not ok_all:
             sys.exit(1)
     else:
         pcp_sync.load_dotenv_file()
         interval_min = int(args.interval or 30)
         interval_sec = max(60, interval_min * 60) if interval_min > 0 else 0
         print("=" * 68, flush=True)
-        print("SINCRONIZADOR NS 1P TABLEAU ATIVO (bi.luizalabs.com -> R2)", flush=True)
+        print("SINCRONIZADOR TABLEAU UNIFICADO ATIVO (NS 1P + NS 1P ECLUSA -> R2)", flush=True)
         if interval_sec > 0:
-            print(f"  - Atualização automática a cada {interval_min} min + botão 'Atualizar Tableau'", flush=True)
+            print(f"  - Atualização automática a cada {interval_min} min + botões 'Atualizar Tableau'", flush=True)
         else:
             print("  - Modo sob demanda: aguardando clique em 'Atualizar Tableau' no site", flush=True)
         print("  - Mantenha esta janela minimizada. Ctrl+C para sair.", flush=True)
@@ -352,20 +364,32 @@ if __name__ == "__main__":
         next_auto_ts = time.time() if interval_sec > 0 else 0
         try:
             while True:
-                cmd = _poll_command()
-                should_run_cmd = bool(cmd and cmd.get("status") == "requested")
-                should_run_auto = bool(interval_sec > 0 and time.time() >= next_auto_ts)
-                if should_run_cmd or should_run_auto:
+                cmd_ns1p = _poll_command()
+                cmd_eclusa = eclusa_sync._poll_command()
+                run_auto = bool(interval_sec > 0 and time.time() >= next_auto_ts)
+                run_ns1p = run_auto or bool(cmd_ns1p and cmd_ns1p.get("status") == "requested")
+                run_eclusa = run_auto or bool(cmd_eclusa and cmd_eclusa.get("status") == "requested")
+
+                if run_ns1p:
                     try:
                         sync_tableau_ns1p()
                     except Exception as exc:
                         msg = str(exc)[:300]
                         print(f"[TABLEAU NS1P ERRO] {msg}", flush=True)
                         _update_sync_status({"status": "error", "step": "Erro", "progress": 0, "message": msg})
-                    if interval_sec > 0:
-                        next_auto_ts = time.time() + interval_sec
-                        next_str = datetime.fromtimestamp(next_auto_ts).strftime("%d/%m/%Y %H:%M:%S")
-                        print(f"[TABLEAU NS1P] Próxima atualização automática em {interval_min} min ({next_str})...\n", flush=True)
+
+                if run_eclusa:
+                    try:
+                        eclusa_sync.sync_tableau_ns_eclusa(debug_views=args.debug_views)
+                    except Exception as exc:
+                        msg = str(exc)[:300]
+                        print(f"[NS ECLUSA TABLEAU ERRO] {msg}", flush=True)
+                        eclusa_sync._update_sync_status({"status": "error", "step": "Erro", "progress": 0, "message": msg})
+
+                if run_auto and interval_sec > 0:
+                    next_auto_ts = time.time() + interval_sec
+                    next_str = datetime.fromtimestamp(next_auto_ts).strftime("%d/%m/%Y %H:%M:%S")
+                    print(f"[TABLEAU] Próxima atualização automática (NS 1P + Eclusa) em {interval_min} min ({next_str})...\n", flush=True)
                 time.sleep(5)
         except KeyboardInterrupt:
-            print("\n[TABLEAU NS1P] Encerrado pelo usuário.", flush=True)
+            print("\n[TABLEAU] Encerrado pelo usuário.", flush=True)

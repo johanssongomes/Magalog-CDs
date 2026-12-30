@@ -96,7 +96,7 @@ export const NsEclusaTableauPage: React.FC = () => {
               status: 'requested',
               requested_at: nowIso,
               updated_at: nowIso,
-              step: 'Aguardando script sync_tableau_ns_eclusa.py...',
+              step: 'Aguardando script sync_tableau_ns1p.py...',
               progress: 5,
             }),
             updated_at: nowIso,
@@ -130,7 +130,7 @@ export const NsEclusaTableauPage: React.FC = () => {
           } else if (parsed.status === 'requested' && ticks >= 8) {
             setSyncInfo({
               ...parsed,
-              step: 'Aguardando script sync_tableau_ns_eclusa.py rodando no servidor...',
+              step: 'Aguardando script sync_tableau_ns1p.py rodando no servidor...',
             })
           }
         } catch {}
@@ -231,7 +231,7 @@ export const NsEclusaTableauPage: React.FC = () => {
         <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center space-y-2">
           <p className="text-sm font-bold text-slate-700">Nenhum snapshot encontrado ainda no R2.</p>
           <p className="text-xs text-slate-500">
-            Execute <code className="px-1.5 py-0.5 rounded bg-slate-100 font-mono">py scripts\sync_tableau_ns_eclusa.py --once</code> no servidor (ou deixe rodando para o botão <strong>Atualizar Tableau</strong>).
+            Execute <code className="px-1.5 py-0.5 rounded bg-slate-100 font-mono">py scripts\sync_tableau_ns1p.py</code> no servidor para sincronizar <strong>NS 1P</strong> e <strong>NS 1P Eclusa</strong> juntos.
           </p>
         </div>
       ) : (
