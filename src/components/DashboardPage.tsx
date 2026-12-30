@@ -19,6 +19,7 @@ import initialNovMatrix from '../data/pmt_nov_2026_matrix.json'
 import initialEstoqueCategoria from '../data/estoque_categoria_summary.json'
 import { getAderenciaData, type AderenciaDataState } from '../lib/aderenciaService'
 import { getPmtDailyMatrixFromSupabase, type PmtDailyMatrixResponse } from '../lib/pmtService'
+import { fetchNs1pTableauDataset, isStatusNoPrazo } from '../lib/ns1pTableauService'
 import { SAMPLE_RECEBIMENTO_DATA, type RecebimentoItem, CSV_URL, parseRecebimentoRows } from './PmtRecebimentoPage'
 
 // =====================================================================
@@ -2642,6 +2643,125 @@ export const DashboardPage: React.FC = () => {
     lastDay: '30/out'
   })
 
+  // Dados ao vivo do NS 1P Tableau (CD 994, mês vigente) — alimentam o card NS Cliente
+  const [ns1pClienteData, setNs1pClienteData] = useState<{
+    value: string
+    micro: string
+    rodo: string
+    courrie: string
+    diario: string
+    mensal: string
+    dates: {
+      micro: string
+      rodo: string
+      courrie: string
+      diario: string
+      mensal: string
+    }
+    lastDay: string
+  } | null>(null)
+
+  useEffect(() => {
+    let active = true
+    const fmtPctBr = (ok: number, total: number) =>
+      total > 0
+        ? `${((ok / total) * 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`
+        : '-'
+    const monthsShort = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
+    const toShortBr = (br: string) => {
+      const m = String(br || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/)
+      if (!m) return ''
+      const mi = Math.max(0, Math.min(11, Number(m[2]) - 1))
+      return `${m[1]}/${monthsShort[mi]}`
+    }
+
+    fetchNs1pTableauDataset(false)
+      .then(ds => {
+        if (!active || !ds || !Array.isArray(ds.rows) || ds.rows.length === 0) return
+        const now = new Date()
+        const curMonth = String(now.getMonth() + 1).padStart(2, '0')
+        const curYear = String(now.getFullYear())
+        const curSuffix = `/${curMonth}/${curYear}`
+
+        const rows994 = ds.rows.filter(r => r.cd === '994' && String(r.dataPrevista || '').endsWith(curSuffix))
+        if (rows994.length === 0) return
+
+        let tot = 0, ok = 0
+        let microTot = 0, microOk = 0
+        let courTot = 0, courOk = 0
+        let rodoTot = 0, rodoOk = 0
+        let latestKey = 0, latestBr = ''
+        let latestMicroKey = 0, latestMicroBr = ''
+        let latestCourKey = 0, latestCourBr = ''
+        let latestRodoKey = 0, latestRodoBr = ''
+
+        for (const r of rows994) {
+          const q = Number(r.qtdPedidos || 0)
+          if (q <= 0) continue
+          const isOk = isStatusNoPrazo(r.status)
+          tot += q
+          if (isOk) ok += q
+
+          const mBr = String(r.dataPrevista || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/)
+          const dKey = mBr ? Number(`${mBr[3]}${mBr[2]}${mBr[1]}`) : 0
+          if (dKey > latestKey) {
+            latestKey = dKey
+            latestBr = r.dataPrevista
+          }
+
+          const mod = String(r.modal || '').toUpperCase()
+          if (mod.includes('MICRO')) {
+            microTot += q
+            if (isOk) microOk += q
+            if (dKey > latestMicroKey) { latestMicroKey = dKey; latestMicroBr = r.dataPrevista }
+          } else if (mod.includes('COURIER')) {
+            courTot += q
+            if (isOk) courOk += q
+            if (dKey > latestCourKey) { latestCourKey = dKey; latestCourBr = r.dataPrevista }
+          } else if (mod.includes('RODO')) {
+            rodoTot += q
+            if (isOk) rodoOk += q
+            if (dKey > latestRodoKey) { latestRodoKey = dKey; latestRodoBr = r.dataPrevista }
+          }
+        }
+
+        let dayTot = 0, dayOk = 0
+        if (latestBr) {
+          for (const r of rows994) {
+            if (r.dataPrevista !== latestBr) continue
+            const q = Number(r.qtdPedidos || 0)
+            if (q <= 0) continue
+            dayTot += q
+            if (isStatusNoPrazo(r.status)) dayOk += q
+          }
+        }
+
+        const srcShort = toShortBr(String(ds.manifest?.source_updated_at || '').split(' ')[0])
+        const shortMensal = srcShort || toShortBr(latestBr) || 'mês'
+        const mainVal = fmtPctBr(ok, tot)
+
+        setNs1pClienteData({
+          value: mainVal,
+          micro: fmtPctBr(microOk, microTot),
+          courrie: fmtPctBr(courOk, courTot),
+          rodo: fmtPctBr(rodoOk, rodoTot),
+          diario: fmtPctBr(dayOk, dayTot),
+          mensal: mainVal,
+          dates: {
+            micro: toShortBr(latestMicroBr) || shortMensal,
+            courrie: toShortBr(latestCourBr) || shortMensal,
+            rodo: toShortBr(latestRodoBr) || shortMensal,
+            diario: toShortBr(latestBr) || shortMensal,
+            mensal: shortMensal,
+          },
+          lastDay: shortMensal,
+        })
+      })
+      .catch(() => {})
+
+    return () => { active = false }
+  }, [])
+
   // Estado integrado para dados do NS RLE
   const [rleData, setRleData] = useState<{
     value: string
@@ -4041,7 +4161,7 @@ export const DashboardPage: React.FC = () => {
           icon={<User size={15} />}
           tone="bg-purple-50 text-purple-600"
           title="NS Cliente"
-          value={clienteData.value}
+          value={(ns1pClienteData || clienteData).value}
           meta="Meta: 97,0%"
           metaTiers={[
             { label: '>= 97,0%', ating: '100%', dotColor: 'bg-blue-500' },
@@ -4049,9 +4169,9 @@ export const DashboardPage: React.FC = () => {
             { label: '<= 94,5%', ating: '50%', dotColor: 'bg-rose-500' }
           ]}
           items={[
-            ['Micro', clienteData.micro, clienteData.dates.micro],
-            ['Diário', clienteData.diario, clienteData.dates.diario],
-            ['Mensal', clienteData.mensal, clienteData.dates.mensal]
+            ['Micro', (ns1pClienteData || clienteData).micro, (ns1pClienteData || clienteData).dates.micro],
+            ['Courier', (ns1pClienteData || clienteData).courrie, (ns1pClienteData || clienteData).dates.courrie],
+            ['Rodo', (ns1pClienteData || clienteData).rodo, (ns1pClienteData || clienteData).dates.rodo]
           ]}
         />
         <KpiNs
