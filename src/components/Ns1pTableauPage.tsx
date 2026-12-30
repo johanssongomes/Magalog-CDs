@@ -111,7 +111,20 @@ function prazoOrder(p: string): number {
   return 99
 }
 
+function getCurrentMonthRange(): { from: string; to: string } {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = now.getMonth()
+  const lastDay = new Date(y, m + 1, 0).getDate()
+  const mm = String(m + 1).padStart(2, '0')
+  return {
+    from: `${y}-${mm}-01`,
+    to: `${y}-${mm}-${String(lastDay).padStart(2, '0')}`,
+  }
+}
+
 export const Ns1pTableauPage: React.FC = () => {
+  const defaultMonthRange = useMemo(() => getCurrentMonthRange(), [])
   const [dataset, setDataset] = useState<Ns1pTableauDataset | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -128,8 +141,8 @@ export const Ns1pTableauPage: React.FC = () => {
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL')
   const [selectedTransp, setSelectedTransp] = useState<string>('ALL')
   const [selectedLinha, setSelectedLinha] = useState<string>('ALL')
-  const [dateFrom, setDateFrom] = useState<string>('')
-  const [dateTo, setDateTo] = useState<string>('')
+  const [dateFrom, setDateFrom] = useState<string>(defaultMonthRange.from)
+  const [dateTo, setDateTo] = useState<string>(defaultMonthRange.to)
   const [searchTerm, setSearchTerm] = useState<string>('')
   const [activeTab, setActiveTab] = useState<'geral' | 'cds' | 'transp' | 'base'>('geral')
   const [basePage, setBasePage] = useState(1)
@@ -360,8 +373,8 @@ export const Ns1pTableauPage: React.FC = () => {
     setSelectedStatus('ALL')
     setSelectedTransp('ALL')
     setSelectedLinha('ALL')
-    setDateFrom('')
-    setDateTo('')
+    setDateFrom(defaultMonthRange.from)
+    setDateTo(defaultMonthRange.to)
     setSearchTerm('')
   }
 
