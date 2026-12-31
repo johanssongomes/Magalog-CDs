@@ -246,10 +246,23 @@ export async function onRequest(context) {
     let prevCacheTabs = null
     let prevBySheet = {}
     try {
-      const { data: rows } = await supabase
-        .from('performance_metrics')
-        .select('cell_key, value')
-        .in('cell_key', ['pcp_carga_grade_config', 'pcp_carga_grade_cache', 'pcp_carga_grade_cache_by_sheet'])
+      let rows = []
+      if (env?.DB && typeof env.DB.prepare === 'function') {
+        const d1Res = await env.DB
+          .prepare(
+            'SELECT "cell_key", "value" FROM "performance_metrics" WHERE "cell_key" IN (?, ?, ?)'
+          )
+          .bind('pcp_carga_grade_config', 'pcp_carga_grade_cache', 'pcp_carga_grade_cache_by_sheet')
+          .all()
+        rows = d1Res?.results || []
+      }
+      if (!rows.length) {
+        const { data: sbRows } = await supabase
+          .from('performance_metrics')
+          .select('cell_key, value')
+          .in('cell_key', ['pcp_carga_grade_config', 'pcp_carga_grade_cache', 'pcp_carga_grade_cache_by_sheet'])
+        rows = sbRows || []
+      }
 
       for (const row of rows || []) {
         if (row.cell_key === 'pcp_carga_grade_config' && row.value) {
@@ -337,32 +350,38 @@ export async function onRequest(context) {
       (anyStale ? ' (cache)' : '')
 
     try {
-      await supabase
-        .from('performance_metrics')
-        .upsert(
-          [
-            {
-              cell_key: 'pcp_carga_grade_cache',
-              value: JSON.stringify({
-                spreadsheetId,
-                sheetUrl,
-                sheetUrls,
-                lotes,
-                count: lotes.length,
-                tabName: labelTab,
-                checked_at: checkedAt,
-                tabs,
-              }),
-              updated_at: new Date().toISOString(),
-            },
-            {
-              cell_key: 'pcp_carga_grade_cache_by_sheet',
-              value: JSON.stringify(nextBySheet),
-              updated_at: new Date().toISOString(),
-            },
-          ],
-          { onConflict: 'cell_key' }
-        )
+      const nowIso = new Date().toISOString()
+      const mainVal = JSON.stringify({
+        spreadsheetId,
+        sheetUrl,
+        sheetUrls,
+        lotes,
+        count: lotes.length,
+        tabName: labelTab,
+        checked_at: checkedAt,
+        tabs,
+      })
+      const bySheetVal = JSON.stringify(nextBySheet)
+      if (env?.DB && typeof env.DB.prepare === 'function') {
+        await env.DB.batch([
+          env.DB.prepare(
+            'INSERT INTO "performance_metrics" ("cell_key", "value", "updated_at") VALUES (?, ?, ?) ON CONFLICT("cell_key") DO UPDATE SET "value" = excluded."value", "updated_at" = excluded."updated_at"'
+          ).bind('pcp_carga_grade_cache', mainVal, nowIso),
+          env.DB.prepare(
+            'INSERT INTO "performance_metrics" ("cell_key", "value", "updated_at") VALUES (?, ?, ?) ON CONFLICT("cell_key") DO UPDATE SET "value" = excluded."value", "updated_at" = excluded."updated_at"'
+          ).bind('pcp_carga_grade_cache_by_sheet', bySheetVal, nowIso),
+        ])
+      } else {
+        await supabase
+          .from('performance_metrics')
+          .upsert(
+            [
+              { cell_key: 'pcp_carga_grade_cache', value: mainVal, updated_at: nowIso },
+              { cell_key: 'pcp_carga_grade_cache_by_sheet', value: bySheetVal, updated_at: nowIso },
+            ],
+            { onConflict: 'cell_key' }
+          )
+      }
     } catch {}
 
     return jsonResponse(

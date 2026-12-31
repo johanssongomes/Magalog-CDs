@@ -404,15 +404,26 @@ export async function onRequest(context) {
     let prevBySheet = {}
 
     try {
-      // Apenas a config leve (<1 KB) vem do Supabase; os caches pesados (~740 KB) ficam no R2 (0 egress Supabase!)
-      const { data: cfgRow } = await supabase
-        .from('performance_metrics')
-        .select('value')
-        .eq('cell_key', 'pcp_carga_grade_config')
-        .maybeSingle()
+      // Config leve (<1 KB) lida direto do Cloudflare D1 (env.DB) — 0 dependência do Supabase!
+      let cfgValue = null
+      if (env?.DB && typeof env.DB.prepare === 'function') {
+        const d1Row = await env.DB
+          .prepare('SELECT "value" FROM "performance_metrics" WHERE "cell_key" = ? LIMIT 1')
+          .bind('pcp_carga_grade_config')
+          .first()
+        cfgValue = d1Row?.value ?? null
+      }
+      if (!cfgValue) {
+        const { data: cfgRow } = await supabase
+          .from('performance_metrics')
+          .select('value')
+          .eq('cell_key', 'pcp_carga_grade_config')
+          .maybeSingle()
+        cfgValue = cfgRow?.value ?? null
+      }
 
-      if (cfgRow?.value) {
-        const parsed = typeof cfgRow.value === 'string' ? JSON.parse(cfgRow.value) : cfgRow.value
+      if (cfgValue) {
+        const parsed = typeof cfgValue === 'string' ? JSON.parse(cfgValue) : cfgValue
         if (Array.isArray(parsed?.sheetUrls) && parsed.sheetUrls.length > 0) {
           configSheetUrls = parsed.sheetUrls
         } else if (parsed?.sheetUrl) {
