@@ -47,11 +47,15 @@ def d1_upsert(api_url: str, table: str, rows: list, chunk_size: int = 200):
     total = len(rows)
     if table == "performance_metrics":
         chunk_size = 40
+    on_conflict = "email" if table == "app_users" else None
     for i in range(0, total, chunk_size):
         chunk = rows[i : i + chunk_size]
+        payload = {"op": "upsert", "table": table, "values": chunk}
+        if on_conflict:
+            payload["onConflict"] = on_conflict
         r = requests.post(
             api_url,
-            json={"op": "upsert", "table": table, "values": chunk},
+            json=payload,
             headers={"Content-Type": "application/json"},
             timeout=90,
             verify=False,
@@ -62,11 +66,11 @@ def d1_upsert(api_url: str, table: str, rows: list, chunk_size: int = 200):
 
 
 def preserve_existing_passwords(api_url: str, rows: list) -> list:
-    """Preserva password_hash já gravados no D1 para não perder acesso de admins/usuários existentes."""
+    """Preserva id e password_hash já gravados no D1 e remove emails duplicados no dump."""
     try:
         r = requests.post(
             api_url,
-            json={"op": "select", "table": "app_users", "select": "email,password_hash"},
+            json={"op": "select", "table": "app_users", "select": "id,email,password_hash"},
             headers={"Content-Type": "application/json"},
             timeout=20,
             verify=False,
@@ -75,17 +79,25 @@ def preserve_existing_passwords(api_url: str, rows: list) -> list:
         if r.status_code == 200:
             for row in (r.json() or {}).get("data") or []:
                 em = str(row.get("email") or "").strip().lower()
-                if em and row.get("password_hash"):
-                    existing[em] = row["password_hash"]
+                if em:
+                    existing[em] = row
     except Exception:
         existing = {}
 
+    seen_emails = set()
     out = []
     for row in rows:
         item = dict(row)
         em = str(item.get("email") or "").strip().lower()
-        if not item.get("password_hash") and em in existing:
-            item["password_hash"] = existing[em]
+        if not em or em in seen_emails:
+            continue
+        seen_emails.add(em)
+        item["email"] = em
+        if em in existing:
+            if existing[em].get("id"):
+                item["id"] = existing[em]["id"]
+            if not item.get("password_hash") and existing[em].get("password_hash"):
+                item["password_hash"] = existing[em]["password_hash"]
         out.append(item)
     return out
 
