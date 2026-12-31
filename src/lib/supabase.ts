@@ -98,6 +98,10 @@ class D1QueryBuilder {
     this.filters.push({ col, op: 'in', val: vals })
     return this
   }
+  or(expr: string) {
+    this.filters.push({ col: '__or__', op: 'or', val: expr })
+    return this
+  }
   is(col: string, val: any) {
     this.filters.push({ col, op: 'is', val })
     return this

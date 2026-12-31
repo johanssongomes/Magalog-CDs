@@ -105,10 +105,61 @@ function buildWhere(filters = []) {
   const clauses = []
   const params = []
   for (const f of filters) {
-    if (!f || !f.col || !f.op) continue
-    const colSql = safeIdent(f.col)
+    if (!f || !f.op) continue
     const op = String(f.op).toLowerCase()
     const val = f.val
+
+    if (op === 'or') {
+      const expr = String(val || '').trim()
+      if (!expr) continue
+      const orParts = []
+      for (const rawPart of expr.split(',')) {
+        const part = rawPart.trim()
+        if (!part) continue
+        const firstDot = part.indexOf('.')
+        if (firstDot <= 0) continue
+        const secondDot = part.indexOf('.', firstDot + 1)
+        if (secondDot <= firstDot) continue
+        const rawCol = part.slice(0, firstDot).trim()
+        const subOp = part.slice(firstDot + 1, secondDot).trim().toLowerCase()
+        const rawVal = part.slice(secondDot + 1)
+        if (!IDENT_RE.test(rawCol)) continue
+        const subCol = `"${rawCol}"`
+        if (subOp === 'eq') {
+          orParts.push(`${subCol} = ?`)
+          params.push(rawVal)
+        } else if (subOp === 'neq') {
+          orParts.push(`${subCol} != ?`)
+          params.push(rawVal)
+        } else if (subOp === 'gt') {
+          orParts.push(`${subCol} > ?`)
+          params.push(rawVal)
+        } else if (subOp === 'gte') {
+          orParts.push(`${subCol} >= ?`)
+          params.push(rawVal)
+        } else if (subOp === 'lt') {
+          orParts.push(`${subCol} < ?`)
+          params.push(rawVal)
+        } else if (subOp === 'lte') {
+          orParts.push(`${subCol} <= ?`)
+          params.push(rawVal)
+        } else if (subOp === 'like' || subOp === 'ilike') {
+          orParts.push(`LOWER(${subCol}) LIKE LOWER(?)`)
+          params.push(rawVal.replace(/\*/g, '%'))
+        } else if (subOp === 'is') {
+          if (rawVal.toLowerCase() === 'null') orParts.push(`${subCol} IS NULL`)
+          else if (rawVal.toLowerCase() === 'true') orParts.push(`${subCol} = 1`)
+          else if (rawVal.toLowerCase() === 'false') orParts.push(`${subCol} = 0`)
+        }
+      }
+      if (orParts.length > 0) {
+        clauses.push(`(${orParts.join(' OR ')})`)
+      }
+      continue
+    }
+
+    if (!f.col) continue
+    const colSql = safeIdent(f.col)
 
     if (op === 'eq') {
       if (val === null) {
@@ -138,7 +189,7 @@ function buildWhere(filters = []) {
       params.push(val)
     } else if (op === 'like' || op === 'ilike') {
       clauses.push(`LOWER(${colSql}) LIKE LOWER(?)`)
-      params.push(String(val ?? ''))
+      params.push(String(val ?? '').replace(/\*/g, '%'))
     } else if (op === 'in') {
       const arr = Array.isArray(val) ? val : []
       if (arr.length === 0) {
