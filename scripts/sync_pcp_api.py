@@ -160,24 +160,48 @@ def supa_headers(content_type="application/json"):
     return h
 
 
+D1_API_URL = (os.environ.get("D1_API_URL", "") or "https://magalog-cds.pages.dev/api/db/rest").strip().rstrip("/")
+
+
+def _d1_pm_upsert(cell_key: str, data_obj: dict):
+    now_str = now_iso()
+    if isinstance(data_obj, dict):
+        data_obj["updated_at"] = now_str
+    val_str = data_obj if isinstance(data_obj, str) else json.dumps(data_obj, ensure_ascii=False)
+    SUPA_SESSION.post(
+        D1_API_URL,
+        json={
+            "op": "upsert",
+            "table": "performance_metrics",
+            "onConflict": "cell_key",
+            "values": {"cell_key": cell_key, "value": val_str, "updated_at": now_str},
+        },
+        headers={"Content-Type": "application/json"},
+        timeout=20,
+        verify=False,
+    )
+
+
+def _d1_pm_delete(cell_key: str):
+    SUPA_SESSION.post(
+        D1_API_URL,
+        json={
+            "op": "delete",
+            "table": "performance_metrics",
+            "filters": [{"col": "cell_key", "op": "eq", "val": cell_key}],
+        },
+        headers={"Content-Type": "application/json"},
+        timeout=15,
+        verify=False,
+    )
+
+
 def update_sync_status(payload: dict):
-    """Atualiza o status da sincronização em performance_metrics (pcp_api_sync_command)."""
+    """Atualiza o status da sincronização em performance_metrics (pcp_api_sync_command) via Cloudflare D1."""
     try:
-        payload["updated_at"] = now_iso()
-        body = {
-            "cell_key": "pcp_api_sync_command",
-            "value": json.dumps(payload, ensure_ascii=False),
-            "updated_at": payload["updated_at"],
-        }
-        requests.post(
-            f"{SUPABASE_URL}/rest/v1/performance_metrics?on_conflict=cell_key",
-            headers={**supa_headers(), "Prefer": "resolution=merge-duplicates"},
-            json=body,
-            timeout=20,
-            verify=False,
-        )
+        _d1_pm_upsert("pcp_api_sync_command", payload)
     except Exception as e:
-        print(f"[API PCP] Aviso ao atualizar status no Supabase: {e}", flush=True)
+        print(f"[API PCP] Aviso ao atualizar status no D1: {e}", flush=True)
 
 
 def ensure_storage_bucket(bucket_name: str = STORAGE_BUCKET):
@@ -315,23 +339,11 @@ def upload_storage_json(filename: str, data_obj, bucket_name: str = STORAGE_BUCK
 
 
 def update_carga_sync_status(payload: dict):
-    """Atualiza o status da sincronização de Controle de Carga em performance_metrics."""
+    """Atualiza o status da sincronização de Controle de Carga em performance_metrics via Cloudflare D1."""
     try:
-        payload["updated_at"] = now_iso()
-        body = {
-            "cell_key": "pcp_carga_sync_command",
-            "value": json.dumps(payload, ensure_ascii=False),
-            "updated_at": payload["updated_at"],
-        }
-        SUPA_SESSION.post(
-            f"{SUPABASE_URL}/rest/v1/performance_metrics?on_conflict=cell_key",
-            headers={**supa_headers(), "Prefer": "resolution=merge-duplicates"},
-            json=body,
-            timeout=20,
-            verify=False,
-        )
+        _d1_pm_upsert("pcp_carga_sync_command", payload)
     except Exception as e:
-        print(f"[CARGA] Aviso ao atualizar status no Supabase: {e}", flush=True)
+        print(f"[CARGA] Aviso ao atualizar status no D1: {e}", flush=True)
 
 
 class PcpApiClient:
@@ -2017,23 +2029,11 @@ def run_carga_live_query(filters: dict, client: PcpApiClient = None) -> dict:
 # =========================================================================
 
 def update_entregas_sync_status(payload: dict):
-    """Atualiza o status da sincronização de Mobile Entregas em performance_metrics."""
+    """Atualiza o status da sincronização de Mobile Entregas em performance_metrics via Cloudflare D1."""
     try:
-        payload["updated_at"] = now_iso()
-        body = {
-            "cell_key": "pcp_entregas_sync_command",
-            "value": json.dumps(payload, ensure_ascii=False),
-            "updated_at": payload["updated_at"],
-        }
-        SUPA_SESSION.post(
-            f"{SUPABASE_URL}/rest/v1/performance_metrics?on_conflict=cell_key",
-            headers={**supa_headers(), "Prefer": "resolution=merge-duplicates"},
-            json=body,
-            timeout=20,
-            verify=False,
-        )
+        _d1_pm_upsert("pcp_entregas_sync_command", payload)
     except Exception as e:
-        print(f"[ENTREGAS] Aviso ao atualizar status no Supabase: {e}", flush=True)
+        print(f"[ENTREGAS] Aviso ao atualizar status no D1: {e}", flush=True)
 
 
 def normalize_mobile_delivery(rec: dict) -> dict:
@@ -2552,30 +2552,14 @@ def sync_expedicao_comandas(days: int = 15, shared_client: PcpApiClient = None) 
 
 def _upsert_metric(cell_key: str, data_obj: dict):
     try:
-        payload = {
-            "cell_key": cell_key,
-            "value": json.dumps(data_obj, ensure_ascii=False),
-            "updated_at": now_iso(),
-        }
-        SUPA_SESSION.post(
-            f"{SUPABASE_URL}/rest/v1/performance_metrics?on_conflict=cell_key",
-            headers={**supa_headers(), "Prefer": "resolution=merge-duplicates"},
-            json=payload,
-            timeout=20,
-            verify=False,
-        )
+        _d1_pm_upsert(cell_key, data_obj)
     except Exception as e:
-        print(f"[API PCP LIVE] Aviso ao gravar {cell_key}: {e}", flush=True)
+        print(f"[API PCP LIVE] Aviso ao gravar {cell_key} no D1: {e}", flush=True)
 
 
 def _delete_metric(cell_key: str):
     try:
-        SUPA_SESSION.delete(
-            f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.{urllib.parse.quote(cell_key, safe='')}",
-            headers=supa_headers(None),
-            timeout=15,
-            verify=False,
-        )
+        _d1_pm_delete(cell_key)
     except Exception:
         pass
 
