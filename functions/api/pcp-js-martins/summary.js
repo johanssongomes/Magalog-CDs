@@ -23,27 +23,22 @@ export async function onRequest(context) {
   const expectedVersion = (url.searchParams.get('v') || '').trim()
   const force = url.searchParams.get('force') === '1'
 
-  // 1) Sempre tenta servir direto do Cloudflare R2 (0 egress no Supabase!)
+  // 1) Sempre serve direto do Cloudflare R2 (0 egress no Supabase!)
   if (!force && env?.R2 && typeof env.R2.get === 'function') {
     try {
       const obj = await env.R2.get(SNAPSHOT_KEY)
       if (obj) {
         const metaVersion = String(obj.customMetadata?.version || '').trim()
-        const versionMatches = !expectedVersion || (metaVersion && metaVersion === expectedVersion)
-        if (versionMatches) {
-          return new Response(obj.body, {
-            status: 200,
-            headers: {
-              'Content-Type': 'application/json; charset=utf-8',
-              ...corsHeaders('GET, OPTIONS'),
-              'Cache-Control': expectedVersion
-                ? 'public, max-age=300, s-maxage=3600'
-                : 'public, max-age=60, s-maxage=120',
-              'X-Cache': 'R2-HIT',
-              'X-Snapshot-Version': metaVersion,
-            },
-          })
-        }
+        return new Response(obj.body, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            ...corsHeaders('GET, OPTIONS'),
+            'Cache-Control': 'public, max-age=0, s-maxage=30, stale-while-revalidate=60',
+            'X-Cache': 'R2-HIT',
+            'X-Snapshot-Version': metaVersion,
+          },
+        })
       }
     } catch {}
   }

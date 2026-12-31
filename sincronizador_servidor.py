@@ -542,101 +542,38 @@ def sync_carteira():
             })
             return {"success": True, "count": 0}
 
-        write_status({
-            "status": "running",
-            "step": "clearing",
-            "progress": 50,
-            "total_found": total_rows,
-            "message": f"{total_rows:,} registros obtidos. Limpando dados antigos no Supabase..."
-        })
-
-        # Limpa dados antigos da filial 994
-        t_del = time.time()
-        del_headers = {
-            "apikey": SUPABASE_KEY,
-            "Authorization": f"Bearer {SUPABASE_KEY}"
-        }
-        del_res = SUPA_HTTP.delete(
-            f"{SUPABASE_URL}/rest/v1/pcp_js_martins?filorig=eq.994",
-            headers=del_headers,
-            verify=False,
-            timeout=45
-        )
-        if del_res.status_code not in (200, 204):
-            print(f"[SUPABASE WARNING] Limpeza retornou status {del_res.status_code}")
-        print(f"[SUPABASE] Limpeza concluída em {round(time.time() - t_del, 1)}s.")
-
+        # Grava snapshot completo diretamente no Cloudflare R2 (0 egress / sem limite Supabase!)
+        t_up = time.time()
+        serialized = [serialize_row(col_names, r) for r in rows]
+        version_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
         write_status({
             "status": "running",
             "step": "uploading",
-            "progress": 60,
+            "progress": 65,
             "total_found": total_rows,
-            "message": f"Gravando {total_rows:,} registros em paralelo no Supabase..."
+            "message": f"Publicando {total_rows:,} registros no Cloudflare R2..."
         })
 
-        t_up = time.time()
-        batch_size = 500
-        serialized = [serialize_row(col_names, r) for r in rows]
-        batches = [
-            (i // batch_size + 1, serialized[i : i + batch_size])
-            for i in range(0, total_rows, batch_size)
-        ]
-        total_batches = len(batches)
-
-        headers = {
-            "apikey": SUPABASE_KEY,
-            "Authorization": f"Bearer {SUPABASE_KEY}",
-            "Content-Type": "application/json",
-            "Prefer": "return=minimal"
+        snapshot_payload = {
+            "version": version_iso,
+            "updated_at": version_iso,
+            "count": total_rows,
+            "rows": serialized,
         }
+        snapshot_bytes = json.dumps(snapshot_payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
-        def _upload_batch(b_idx, batch):
-            last_err = None
-            for attempt in range(3):
-                try:
-                    res = SUPA_HTTP.post(
-                        f"{SUPABASE_URL}/rest/v1/pcp_js_martins",
-                        headers=headers,
-                        json=batch,
-                        verify=False,
-                        timeout=45
-                    )
-                    if res.status_code in (200, 201):
-                        return b_idx, len(batch)
-                    last_err = f"{res.status_code} - {res.text[:200]}"
-                except Exception as e:
-                    last_err = str(e)
-                time.sleep(1.0 * (attempt + 1))
-            raise RuntimeError(f"Erro ao inserir lote {b_idx}: {last_err}")
-
-        inserted_total = 0
-        completed_batches = 0
-        last_status_ts = 0.0
-
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            futs = [pool.submit(_upload_batch, b_idx, batch) for b_idx, batch in batches]
-            for fut in as_completed(futs):
-                _, batch_len = fut.result()
-                inserted_total += batch_len
-                completed_batches += 1
-                now_ts = time.time()
-                if completed_batches == total_batches or (now_ts - last_status_ts) >= 1.5:
-                    last_status_ts = now_ts
-                    pct = 60 + int((inserted_total / total_rows) * 35)
-                    write_status({
-                        "status": "running",
-                        "step": "uploading",
-                        "progress": pct,
-                        "current_batch": completed_batches,
-                        "total_batches": total_batches,
-                        "inserted": inserted_total,
-                        "total": total_rows,
-                        "message": f"Gravando lote {completed_batches}/{total_batches} ({inserted_total:,}/{total_rows:,})..."
-                    })
+        if _r2_is_configured_embedded():
+            ok_r2 = _r2_upload_bytes_embedded("pcp-js-martins/snapshot.json", snapshot_bytes, "application/json; charset=utf-8")
+            if not ok_r2:
+                raise RuntimeError("Falha ao enviar pcp-js-martins/snapshot.json para o Cloudflare R2.")
+            inserted_total = total_rows
+            print(f"[R2] pcp-js-martins/snapshot.json publicado ({len(snapshot_bytes)/1024/1024:.2f} MB · {total_rows:,} registros).")
+        else:
+            raise RuntimeError("Credenciais R2 não configuradas no .env (R2_ACCOUNT_ID / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY).")
 
         t_up_elapsed = round(time.time() - t_up, 1)
         elapsed = round(time.time() - start_time, 1)
-        success_msg = f"Carteira atualizada com sucesso! {inserted_total:,} itens sincronizados em {elapsed}s (Oracle {t_oracle_elapsed}s · Upload {t_up_elapsed}s)."
+        success_msg = f"Carteira atualizada com sucesso! {inserted_total:,} itens sincronizados no R2 em {elapsed}s (Oracle {t_oracle_elapsed}s · Upload {t_up_elapsed}s)."
         print(f"\n[SUCESSO] {success_msg}\n")
 
         write_status({
@@ -724,51 +661,50 @@ def sync_supply():
             "message": f"Obtidos {total_rows:,} registros. Limpando tabela antiga no Supabase..."
         })
 
-        # Limpa dados de supply_lojas
-        print("[SUPABASE] Limpando tabela antiga de supply_lojas...")
-        del_res = requests.delete(
-            f"{SUPABASE_URL}/rest/v1/supply_lojas?codfil=eq.994",
-            headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"},
+        # Limpa dados antigos de supply_lojas no Cloudflare D1
+        print("[D1] Limpando tabela antiga de supply_lojas...")
+        del_res = requests.post(
+            D1_API_URL,
+            json={
+                "op": "delete",
+                "table": "supply_lojas",
+                "filters": [{"col": "codfil", "op": "eq", "val": 994}],
+            },
+            headers={"Content-Type": "application/json"},
             verify=False,
-            timeout=30
+            timeout=30,
         )
-        print(f"[SUPABASE] Limpeza concluída (Status {del_res.status_code}).")
+        print(f"[D1] Limpeza concluída (Status {del_res.status_code}).")
 
         write_supply_status({
             "status": "running",
             "step": "uploading",
             "progress": 60,
             "total_found": total_rows,
-            "message": f"Gravando {total_rows:,} registros em lotes no Supabase..."
+            "message": f"Gravando {total_rows:,} registros em lotes no Cloudflare D1..."
         })
 
-        batch_size = 500
+        batch_size = 200
         serialized = [serialize_row(col_names, r) for r in rows]
         inserted = 0
         total_batches = (total_rows + batch_size - 1) // batch_size
-        headers = {
-            "apikey": SUPABASE_KEY,
-            "Authorization": f"Bearer {SUPABASE_KEY}",
-            "Content-Type": "application/json",
-            "Prefer": "return=minimal"
-        }
 
         for i in range(0, total_rows, batch_size):
             batch = serialized[i : i + batch_size]
             b_idx = i // batch_size + 1
             res = requests.post(
-                f"{SUPABASE_URL}/rest/v1/supply_lojas",
-                headers=headers,
-                json=batch,
+                D1_API_URL,
+                json={"op": "insert", "table": "supply_lojas", "values": batch},
+                headers={"Content-Type": "application/json"},
                 verify=False,
-                timeout=45
+                timeout=60,
             )
             if res.status_code not in (200, 201):
-                raise RuntimeError(f"Erro ao inserir lote Supply {b_idx}: {res.status_code} - {res.text}")
+                raise RuntimeError(f"Erro ao inserir lote Supply {b_idx}: {res.status_code} - {res.text[:200]}")
             inserted += len(batch)
             pct = 60 + int((inserted / total_rows) * 35)
             if b_idx % 10 == 0 or inserted == total_rows:
-                print(f"[SUPABASE] Progresso Supply: lote {b_idx}/{total_batches} ({inserted:,}/{total_rows:,} registros)...")
+                print(f"[D1] Progresso Supply: lote {b_idx}/{total_batches} ({inserted:,}/{total_rows:,} registros)...")
             write_supply_status({
                 "status": "running",
                 "step": "uploading",
@@ -983,19 +919,8 @@ def update_estoque_status(status, message, progress=0, total=0, elapsed_seconds=
             "elapsed_seconds": elapsed_seconds,
             "updated_at": now
         }
-        headers = {
-            "apikey": SUPABASE_KEY,
-            "Authorization": f"Bearer {SUPABASE_KEY}",
-            "Content-Type": "application/json",
-            "Prefer": "resolution=merge-duplicates"
-        }
         for key in ["estoque_sync_status", "estoque_sync_command"]:
-            payload = {
-                "cell_key": key,
-                "value": json.dumps(status_obj, ensure_ascii=False),
-                "updated_at": now
-            }
-            requests.post(f"{SUPABASE_URL}/rest/v1/performance_metrics", json=payload, headers=headers, timeout=10)
+            _pm_upsert(key, status_obj)
     except Exception as e:
         print("[STATUS ERROR ESTOQUE]", e)
 
@@ -1129,18 +1054,26 @@ def sync_estoque():
 
     missing_codes = [c for c in distinct_codes if c not in mapa_custos]
     if missing_codes:
-        print(f"[WIS] Buscando custos de {len(missing_codes):,} produtos no Supabase (tabela base_valores)...")
-        update_estoque_status("running", f"Buscando custos de {len(missing_codes):,} produtos no Supabase...", 60)
-        batch_size = 300
+        print(f"[WIS] Buscando custos de {len(missing_codes):,} produtos no Cloudflare D1 (tabela base_valores)...")
+        update_estoque_status("running", f"Buscando custos de {len(missing_codes):,} produtos no D1...", 60)
+        batch_size = 200
         for i in range(0, len(missing_codes), batch_size):
             batch = missing_codes[i : i + batch_size]
-            in_clause = ",".join(batch)
             try:
-                url = f"{SUPABASE_URL}/rest/v1/base_valores?select=codigo,custo_inv&codigo=in.({in_clause})"
-                headers = {"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"}
-                res = requests.get(url, headers=headers, verify=False, timeout=15)
+                res = requests.post(
+                    D1_API_URL,
+                    json={
+                        "op": "select",
+                        "table": "base_valores",
+                        "select": "codigo,custo_inv",
+                        "filters": [{"col": "codigo", "op": "in", "val": batch}],
+                    },
+                    headers={"Content-Type": "application/json"},
+                    verify=False,
+                    timeout=15,
+                )
                 if res.status_code == 200:
-                    for item in res.json():
+                    for item in (res.json() or {}).get("data") or []:
                         c_code = str(item.get("codigo") or "").strip()
                         c_val = float(item.get("custo_inv") or 0.0)
                         if c_code:
@@ -1382,19 +1315,8 @@ def sync_estoque():
 
     try:
         now_str = datetime.datetime.now().isoformat()
-        sb_payload = {
-            "cell_key": "estoque_categoria_summary",
-            "value": json.dumps(full_payload, ensure_ascii=False),
-            "updated_at": now_str
-        }
-        headers = {
-            "apikey": SUPABASE_KEY,
-            "Authorization": f"Bearer {SUPABASE_KEY}",
-            "Content-Type": "application/json",
-            "Prefer": "resolution=merge-duplicates"
-        }
-        requests.post(f"{SUPABASE_URL}/rest/v1/performance_metrics", json=sb_payload, headers=headers, timeout=15)
-        print("[WIS] Supabase atualizado com sucesso em estoque_categoria_summary!")
+        _pm_upsert("estoque_categoria_summary", full_payload)
+        print("[WIS] Cloudflare D1 atualizado com sucesso em estoque_categoria_summary!")
     except Exception as e:
         print("[ERRO SUPABASE ESTOQUE]", e)
 
