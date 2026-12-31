@@ -196,6 +196,54 @@ def _d1_pm_delete(cell_key: str):
     )
 
 
+def _d1_pm_get(cell_key: str):
+    try:
+        r = SUPA_SESSION.post(
+            D1_API_URL,
+            json={
+                "op": "select",
+                "table": "performance_metrics",
+                "select": "value",
+                "filters": [{"col": "cell_key", "op": "eq", "val": cell_key}],
+                "maybeSingle": True,
+            },
+            headers={"Content-Type": "application/json"},
+            timeout=10,
+            verify=False,
+        )
+        if r.status_code == 200:
+            body = r.json() or {}
+            row = body.get("data")
+            if isinstance(row, dict) and row.get("value") is not None:
+                val = row["value"]
+                return json.loads(val) if isinstance(val, str) else val
+    except Exception:
+        pass
+    return None
+
+
+def _d1_pm_like(prefix: str) -> list:
+    try:
+        r = SUPA_SESSION.post(
+            D1_API_URL,
+            json={
+                "op": "select",
+                "table": "performance_metrics",
+                "select": "cell_key,value",
+                "filters": [{"col": "cell_key", "op": "like", "val": f"{prefix}%"}],
+            },
+            headers={"Content-Type": "application/json"},
+            timeout=10,
+            verify=False,
+        )
+        if r.status_code == 200:
+            body = r.json() or {}
+            return body.get("data") or []
+    except Exception:
+        pass
+    return []
+
+
 def update_sync_status(payload: dict):
     """Atualiza o status da sincronização em performance_metrics (pcp_api_sync_command) via Cloudflare D1."""
     try:
@@ -2849,44 +2897,19 @@ class ApiPcpLeaderLock:
         self._released = False
 
     def _read_lock(self):
-        try:
-            r = SUPA_SESSION.get(
-                f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.{self.lock_key}&select=value",
-                headers=supa_headers(None),
-                timeout=8,
-                verify=False,
-            )
-            if r.status_code == 200:
-                rows = r.json() or []
-                if rows and rows[0].get("value"):
-                    val = rows[0]["value"]
-                    return json.loads(val) if isinstance(val, str) else val
-        except Exception:
-            pass
-        return None
+        return _d1_pm_get(self.lock_key)
 
     def _write_lock(self, heartbeat_ts: float):
         try:
-            payload = {
-                "cell_key": self.lock_key,
-                "value": json.dumps(
-                    {
-                        "leader_id": self.instance_id,
-                        "host": self.host,
-                        "pid": self.pid,
-                        "heartbeat_ts": heartbeat_ts,
-                        "updated_at": now_iso(),
-                    },
-                    ensure_ascii=False,
-                ),
-                "updated_at": now_iso(),
-            }
-            SUPA_SESSION.post(
-                f"{SUPABASE_URL}/rest/v1/performance_metrics?on_conflict=cell_key",
-                headers={**supa_headers(), "Prefer": "resolution=merge-duplicates"},
-                json=payload,
-                timeout=8,
-                verify=False,
+            _d1_pm_upsert(
+                self.lock_key,
+                {
+                    "leader_id": self.instance_id,
+                    "host": self.host,
+                    "pid": self.pid,
+                    "heartbeat_ts": heartbeat_ts,
+                    "updated_at": now_iso(),
+                },
             )
             return True
         except Exception:
@@ -2961,9 +2984,17 @@ def _cleanup_old_live_queries():
             "pcp_entregas_qreq_", "pcp_entregas_qres_",
             "pcp_san_qreq_", "pcp_san_qres_",
         ):
-            SUPA_SESSION.delete(
-                f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=like.{prefix}*&updated_at=lt.{urllib.parse.quote(cutoff, safe='')}",
-                headers=supa_headers(None),
+            SUPA_SESSION.post(
+                D1_API_URL,
+                json={
+                    "op": "delete",
+                    "table": "performance_metrics",
+                    "filters": [
+                        {"col": "cell_key", "op": "like", "val": f"{prefix}%"},
+                        {"col": "updated_at", "op": "lt", "val": cutoff},
+                    ],
+                },
+                headers={"Content-Type": "application/json"},
                 timeout=15,
                 verify=False,
             )
@@ -3043,105 +3074,68 @@ def start_live_query_listener(shared_client: PcpApiClient = None):
                     time.sleep(2.5)
                     continue
                 # 1. Busca todas as requisições pendentes multiusuário (pcp_api_qreq_*)
-                r = SUPA_SESSION.get(
-                    f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=like.pcp_api_qreq_*&select=cell_key,value",
-                    headers=supa_headers(None),
-                    timeout=10,
-                    verify=False,
-                )
-                if r.status_code == 200:
-                    for row in (r.json() or []):
-                        ck = row.get("cell_key") or ""
-                        val = row.get("value")
-                        if not val:
-                            continue
-                        cmd = json.loads(val) if isinstance(val, str) else val
-                        if not isinstance(cmd, dict) or cmd.get("status") != "requested":
-                            continue
-                        req_id = str(cmd.get("request_id") or "")
-                        if req_id and req_id not in _PROCESSED_QUERY_IDS:
-                            _PROCESSED_QUERY_IDS.add(req_id)
-                            query_pool.submit(_handle_one_query, ck, cmd, False, "orders")
+                for row in _d1_pm_like("pcp_api_qreq_"):
+                    ck = row.get("cell_key") or ""
+                    val = row.get("value")
+                    if not val:
+                        continue
+                    cmd = json.loads(val) if isinstance(val, str) else val
+                    if not isinstance(cmd, dict) or cmd.get("status") != "requested":
+                        continue
+                    req_id = str(cmd.get("request_id") or "")
+                    if req_id and req_id not in _PROCESSED_QUERY_IDS:
+                        _PROCESSED_QUERY_IDS.add(req_id)
+                        query_pool.submit(_handle_one_query, ck, cmd, False, "orders")
 
                 # 1b. Busca todas as requisições pendentes de Controle de Carga (pcp_carga_qreq_*)
-                r_c = SUPA_SESSION.get(
-                    f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=like.pcp_carga_qreq_*&select=cell_key,value",
-                    headers=supa_headers(None),
-                    timeout=10,
-                    verify=False,
-                )
-                if r_c.status_code == 200:
-                    for row in (r_c.json() or []):
-                        ck = row.get("cell_key") or ""
-                        val = row.get("value")
-                        if not val:
-                            continue
-                        cmd = json.loads(val) if isinstance(val, str) else val
-                        if not isinstance(cmd, dict) or cmd.get("status") != "requested":
-                            continue
-                        req_id = str(cmd.get("request_id") or "")
-                        if req_id and req_id not in _PROCESSED_QUERY_IDS:
-                            _PROCESSED_QUERY_IDS.add(req_id)
-                            query_pool.submit(_handle_one_query, ck, cmd, False, "carga")
+                for row in _d1_pm_like("pcp_carga_qreq_"):
+                    ck = row.get("cell_key") or ""
+                    val = row.get("value")
+                    if not val:
+                        continue
+                    cmd = json.loads(val) if isinstance(val, str) else val
+                    if not isinstance(cmd, dict) or cmd.get("status") != "requested":
+                        continue
+                    req_id = str(cmd.get("request_id") or "")
+                    if req_id and req_id not in _PROCESSED_QUERY_IDS:
+                        _PROCESSED_QUERY_IDS.add(req_id)
+                        query_pool.submit(_handle_one_query, ck, cmd, False, "carga")
 
                 # 1c. Busca todas as requisições pendentes de Mobile Entregas (pcp_entregas_qreq_*)
-                r_e = SUPA_SESSION.get(
-                    f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=like.pcp_entregas_qreq_*&select=cell_key,value",
-                    headers=supa_headers(None),
-                    timeout=10,
-                    verify=False,
-                )
-                if r_e.status_code == 200:
-                    for row in (r_e.json() or []):
-                        ck = row.get("cell_key") or ""
-                        val = row.get("value")
-                        if not val:
-                            continue
-                        cmd = json.loads(val) if isinstance(val, str) else val
-                        if not isinstance(cmd, dict) or cmd.get("status") != "requested":
-                            continue
-                        req_id = str(cmd.get("request_id") or "")
-                        if req_id and req_id not in _PROCESSED_QUERY_IDS:
-                            _PROCESSED_QUERY_IDS.add(req_id)
-                            query_pool.submit(_handle_one_query, ck, cmd, False, "entregas")
+                for row in _d1_pm_like("pcp_entregas_qreq_"):
+                    ck = row.get("cell_key") or ""
+                    val = row.get("value")
+                    if not val:
+                        continue
+                    cmd = json.loads(val) if isinstance(val, str) else val
+                    if not isinstance(cmd, dict) or cmd.get("status") != "requested":
+                        continue
+                    req_id = str(cmd.get("request_id") or "")
+                    if req_id and req_id not in _PROCESSED_QUERY_IDS:
+                        _PROCESSED_QUERY_IDS.add(req_id)
+                        query_pool.submit(_handle_one_query, ck, cmd, False, "entregas")
 
                 # 1d. Busca todas as requisições pendentes do San Diego (pcp_san_qreq_*)
-                r_s = SUPA_SESSION.get(
-                    f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=like.pcp_san_qreq_*&select=cell_key,value",
-                    headers=supa_headers(None),
-                    timeout=10,
-                    verify=False,
-                )
-                if r_s.status_code == 200:
-                    for row in (r_s.json() or []):
-                        ck = row.get("cell_key") or ""
-                        val = row.get("value")
-                        if not val:
-                            continue
-                        cmd = json.loads(val) if isinstance(val, str) else val
-                        if not isinstance(cmd, dict) or cmd.get("status") != "requested":
-                            continue
-                        req_id = str(cmd.get("request_id") or "")
-                        if req_id and req_id not in _PROCESSED_QUERY_IDS:
-                            _PROCESSED_QUERY_IDS.add(req_id)
-                            query_pool.submit(_handle_one_query, ck, cmd, False, "san")
+                for row in _d1_pm_like("pcp_san_qreq_"):
+                    ck = row.get("cell_key") or ""
+                    val = row.get("value")
+                    if not val:
+                        continue
+                    cmd = json.loads(val) if isinstance(val, str) else val
+                    if not isinstance(cmd, dict) or cmd.get("status") != "requested":
+                        continue
+                    req_id = str(cmd.get("request_id") or "")
+                    if req_id and req_id not in _PROCESSED_QUERY_IDS:
+                        _PROCESSED_QUERY_IDS.add(req_id)
+                        query_pool.submit(_handle_one_query, ck, cmd, False, "san")
 
                 # 2. Compatibilidade com canal legado (pcp_api_query_command)
-                r_leg = SUPA_SESSION.get(
-                    f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.pcp_api_query_command&select=value",
-                    headers=supa_headers(None),
-                    timeout=10,
-                    verify=False,
-                )
-                if r_leg.status_code == 200:
-                    rows_leg = r_leg.json() or []
-                    if rows_leg and rows_leg[0].get("value"):
-                        cmd = json.loads(rows_leg[0]["value"]) if isinstance(rows_leg[0]["value"], str) else rows_leg[0]["value"]
-                        if isinstance(cmd, dict) and cmd.get("status") == "requested":
-                            req_id = str(cmd.get("request_id") or "")
-                            if req_id and req_id not in _PROCESSED_QUERY_IDS:
-                                _PROCESSED_QUERY_IDS.add(req_id)
-                                query_pool.submit(_handle_one_query, "pcp_api_query_command", cmd, True)
+                cmd = _d1_pm_get("pcp_api_query_command")
+                if isinstance(cmd, dict) and cmd.get("status") == "requested":
+                    req_id = str(cmd.get("request_id") or "")
+                    if req_id and req_id not in _PROCESSED_QUERY_IDS:
+                        _PROCESSED_QUERY_IDS.add(req_id)
+                        query_pool.submit(_handle_one_query, "pcp_api_query_command", cmd, True)
 
                 # Limpeza periódica a cada 3 minutos
                 if time.time() - last_cleanup > 180:
@@ -3186,119 +3180,83 @@ def run_sentinel_forever(shared_client: PcpApiClient = None):
             if not API_PCP_LEADER.check_or_renew():
                 time.sleep(3.0)
                 continue
-            r = SUPA_SESSION.get(
-                f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.pcp_api_sync_command&select=value",
-                headers=supa_headers(None),
-                timeout=10,
-                verify=False,
-            )
-            if r.status_code == 200:
-                rows = r.json() or []
-                if rows and rows[0].get("value"):
-                    cmd = json.loads(rows[0]["value"]) if isinstance(rows[0]["value"], str) else rows[0]["value"]
-                    if isinstance(cmd, dict) and cmd.get("status") == "requested":
-                        req_at = str(cmd.get("requested_at") or "")
-                        if req_at and req_at != last_sync_req and not _SYNC_ACTIVE_FLAG["running"]:
-                            last_sync_req = req_at
-                            days_arg = int(cmd.get("days") or 90)
-                            force_arg = bool(cmd.get("force"))
-                            fast_arg = bool(cmd.get("fast"))
-                            print(f"\n[API PCP] Comando recebido do site ({req_at}): days={days_arg}, fast={fast_arg}, force={force_arg}", flush=True)
+            cmd = _d1_pm_get("pcp_api_sync_command")
+            if isinstance(cmd, dict) and cmd.get("status") == "requested":
+                req_at = str(cmd.get("requested_at") or "")
+                if req_at and req_at != last_sync_req and not _SYNC_ACTIVE_FLAG["running"]:
+                    last_sync_req = req_at
+                    days_arg = int(cmd.get("days") or 90)
+                    force_arg = bool(cmd.get("force"))
+                    fast_arg = bool(cmd.get("fast"))
+                    print(f"\n[API PCP] Comando recebido do site ({req_at}): days={days_arg}, fast={fast_arg}, force={force_arg}", flush=True)
 
-                            def _bg_sync(d=days_arg, f=force_arg, fa=fast_arg):
-                                _SYNC_ACTIVE_FLAG["running"] = True
-                                try:
-                                    sync_pcp_api_orders(days=d, force=f, fast_only=fa)
-                                finally:
-                                    _SYNC_ACTIVE_FLAG["running"] = False
+                    def _bg_sync(d=days_arg, f=force_arg, fa=fast_arg):
+                        _SYNC_ACTIVE_FLAG["running"] = True
+                        try:
+                            sync_pcp_api_orders(days=d, force=f, fast_only=fa)
+                        finally:
+                            _SYNC_ACTIVE_FLAG["running"] = False
 
-                            threading.Thread(target=_bg_sync, daemon=True).start()
+                    threading.Thread(target=_bg_sync, daemon=True).start()
 
             # Canal Controle de Carga (pcp_carga_sync_command)
-            r_carga = SUPA_SESSION.get(
-                f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.pcp_carga_sync_command&select=value",
-                headers=supa_headers(None),
-                timeout=10,
-                verify=False,
-            )
-            if r_carga.status_code == 200:
-                rows_c = r_carga.json() or []
-                if rows_c and rows_c[0].get("value"):
-                    cmd_c = json.loads(rows_c[0]["value"]) if isinstance(rows_c[0]["value"], str) else rows_c[0]["value"]
-                    if isinstance(cmd_c, dict) and cmd_c.get("status") == "requested":
-                        req_at_c = str(cmd_c.get("requested_at") or "")
-                        if req_at_c and req_at_c != last_carga_sync_req and not _SYNC_ACTIVE_FLAG["carga_running"]:
-                            last_carga_sync_req = req_at_c
-                            days_c = int(cmd_c.get("days") or 90)
-                            force_c = bool(cmd_c.get("force"))
-                            print(f"\n[CARGA] Comando recebido do site ({req_at_c}): days={days_c}, force={force_c}", flush=True)
+            cmd_c = _d1_pm_get("pcp_carga_sync_command")
+            if isinstance(cmd_c, dict) and cmd_c.get("status") == "requested":
+                req_at_c = str(cmd_c.get("requested_at") or "")
+                if req_at_c and req_at_c != last_carga_sync_req and not _SYNC_ACTIVE_FLAG["carga_running"]:
+                    last_carga_sync_req = req_at_c
+                    days_c = int(cmd_c.get("days") or 90)
+                    force_c = bool(cmd_c.get("force"))
+                    print(f"\n[CARGA] Comando recebido do site ({req_at_c}): days={days_c}, force={force_c}", flush=True)
 
-                            def _bg_carga_sync(d=days_c, f=force_c):
-                                _SYNC_ACTIVE_FLAG["carga_running"] = True
-                                try:
-                                    sync_controle_carga(days=d, force=f)
-                                finally:
-                                    _SYNC_ACTIVE_FLAG["carga_running"] = False
+                    def _bg_carga_sync(d=days_c, f=force_c):
+                        _SYNC_ACTIVE_FLAG["carga_running"] = True
+                        try:
+                            sync_controle_carga(days=d, force=f)
+                        finally:
+                            _SYNC_ACTIVE_FLAG["carga_running"] = False
 
-                            threading.Thread(target=_bg_carga_sync, daemon=True).start()
+                    threading.Thread(target=_bg_carga_sync, daemon=True).start()
 
             # Canal Mobile Entregas (pcp_entregas_sync_command)
-            r_ent = SUPA_SESSION.get(
-                f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.pcp_entregas_sync_command&select=value",
-                headers=supa_headers(None),
-                timeout=10,
-                verify=False,
-            )
-            if r_ent.status_code == 200:
-                rows_e = r_ent.json() or []
-                if rows_e and rows_e[0].get("value"):
-                    cmd_e = json.loads(rows_e[0]["value"]) if isinstance(rows_e[0]["value"], str) else rows_e[0]["value"]
-                    if isinstance(cmd_e, dict) and cmd_e.get("status") == "requested":
-                        req_at_e = str(cmd_e.get("requested_at") or "")
-                        if req_at_e and req_at_e != last_entregas_sync_req and not _SYNC_ACTIVE_FLAG["entregas_running"]:
-                            last_entregas_sync_req = req_at_e
-                            days_e = int(cmd_e.get("days") or 2)
-                            print(f"\n[ENTREGAS] Comando recebido do site ({req_at_e}): days={days_e}", flush=True)
+            cmd_e = _d1_pm_get("pcp_entregas_sync_command")
+            if isinstance(cmd_e, dict) and cmd_e.get("status") == "requested":
+                req_at_e = str(cmd_e.get("requested_at") or "")
+                if req_at_e and req_at_e != last_entregas_sync_req and not _SYNC_ACTIVE_FLAG["entregas_running"]:
+                    last_entregas_sync_req = req_at_e
+                    days_e = int(cmd_e.get("days") or 2)
+                    print(f"\n[ENTREGAS] Comando recebido do site ({req_at_e}): days={days_e}", flush=True)
 
-                            def _bg_entregas_sync(d=days_e):
-                                _SYNC_ACTIVE_FLAG["entregas_running"] = True
-                                try:
-                                    sync_mobile_entregas(days=d)
-                                finally:
-                                    _SYNC_ACTIVE_FLAG["entregas_running"] = False
+                    def _bg_entregas_sync(d=days_e):
+                        _SYNC_ACTIVE_FLAG["entregas_running"] = True
+                        try:
+                            sync_mobile_entregas(days=d)
+                        finally:
+                            _SYNC_ACTIVE_FLAG["entregas_running"] = False
 
-                            threading.Thread(target=_bg_entregas_sync, daemon=True).start()
+                    threading.Thread(target=_bg_entregas_sync, daemon=True).start()
 
             # Canal Comandas Expedição (pcp_comandas_sync_command) + Auto-sync leve a cada 2 minutos
-            r_com = SUPA_SESSION.get(
-                f"{SUPABASE_URL}/rest/v1/performance_metrics?cell_key=eq.pcp_comandas_sync_command&select=value",
-                headers=supa_headers(None),
-                timeout=10,
-                verify=False,
-            )
-            if r_com.status_code == 200:
-                rows_cm = r_com.json() or []
-                if rows_cm and rows_cm[0].get("value"):
-                    cmd_cm = json.loads(rows_cm[0]["value"]) if isinstance(rows_cm[0]["value"], str) else rows_cm[0]["value"]
-                    if isinstance(cmd_cm, dict) and cmd_cm.get("status") == "requested":
-                        req_at_cm = str(cmd_cm.get("requested_at") or "")
-                        if req_at_cm and req_at_cm != last_comandas_sync_req and not _SYNC_ACTIVE_FLAG["comandas_running"]:
-                            last_comandas_sync_req = req_at_cm
-                            days_cm = int(cmd_cm.get("days") or 15)
-                            last_comandas_auto_run = time.time()
-                            print(f"\n[COMANDAS] Comando recebido do site ({req_at_cm}): days={days_cm}", flush=True)
+            cmd_cm = _d1_pm_get("pcp_comandas_sync_command")
+            if isinstance(cmd_cm, dict) and cmd_cm.get("status") == "requested":
+                req_at_cm = str(cmd_cm.get("requested_at") or "")
+                if req_at_cm and req_at_cm != last_comandas_sync_req and not _SYNC_ACTIVE_FLAG["comandas_running"]:
+                    last_comandas_sync_req = req_at_cm
+                    days_cm = int(cmd_cm.get("days") or 15)
+                    last_comandas_auto_run = time.time()
+                    print(f"\n[COMANDAS] Comando recebido do site ({req_at_cm}): days={days_cm}", flush=True)
 
-                            def _bg_comandas_sync(d=days_cm):
-                                _SYNC_ACTIVE_FLAG["comandas_running"] = True
-                                try:
-                                    sync_expedicao_comandas(days=d, shared_client=client)
-                                except Exception as ex_cm:
-                                    print(f"[COMANDAS ERRO THREAD] {ex_cm}", flush=True)
-                                    _upsert_metric("pcp_comandas_sync_command", {"status": "error", "message": str(ex_cm), "updated_at": now_iso()})
-                                finally:
-                                    _SYNC_ACTIVE_FLAG["comandas_running"] = False
+                    def _bg_comandas_sync(d=days_cm):
+                        _SYNC_ACTIVE_FLAG["comandas_running"] = True
+                        try:
+                            sync_expedicao_comandas(days=d, shared_client=client)
+                        except Exception as ex_cm:
+                            print(f"[COMANDAS ERRO THREAD] {ex_cm}", flush=True)
+                            _upsert_metric("pcp_comandas_sync_command", {"status": "error", "message": str(ex_cm), "updated_at": now_iso()})
+                        finally:
+                            _SYNC_ACTIVE_FLAG["comandas_running"] = False
 
-                            threading.Thread(target=_bg_comandas_sync, daemon=True).start()
+                    threading.Thread(target=_bg_comandas_sync, daemon=True).start()
 
             now_cm = time.time()
             if (now_cm - last_comandas_auto_run) >= 120.0 and not _SYNC_ACTIVE_FLAG["comandas_running"]:
