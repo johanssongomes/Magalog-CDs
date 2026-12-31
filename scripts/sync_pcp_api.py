@@ -2970,7 +2970,7 @@ class ApiPcpLeaderLock:
                 pass
 
 
-API_PCP_LEADER = ApiPcpLeaderLock("sentinel_leader_api_pcp", lease_ttl=30.0, heartbeat_interval=10.0)
+API_PCP_LEADER = ApiPcpLeaderLock("sentinel_leader_api_pcp", lease_ttl=90.0, heartbeat_interval=30.0)
 atexit.register(API_PCP_LEADER.release)
 
 

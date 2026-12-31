@@ -809,7 +809,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const cleanEmail = user.email.trim().toLowerCase()
     const presenceKey = `_presence_${cleanEmail}`
-    const ONLINE_WINDOW_MS = 3 * 60 * 1000 // 3 minutos sem heartbeat = offline (vai para Últimos Acessos)
+    const ONLINE_WINDOW_MS = 4 * 60 * 1000 // 4 minutos sem heartbeat = offline (vai para Últimos Acessos)
 
     let loginTime = sessionStorage.getItem(`login_time_${user.email}`)
     if (!loginTime) {
@@ -915,8 +915,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     sendHeartbeat().then(() => fetchPresenceList())
-    const heartbeatTimer = window.setInterval(sendHeartbeat, 45_000)
-    const pollTimer = window.setInterval(fetchPresenceList, 20_000)
+    const heartbeatTimer = window.setInterval(sendHeartbeat, 90_000)
+    const pollTimer = window.setInterval(fetchPresenceList, 30_000)
 
     return () => {
       cancelled = true

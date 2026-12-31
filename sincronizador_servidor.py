@@ -2149,7 +2149,7 @@ class SentinelLeaderLock:
             pass
 
 
-ORACLE_LEADER = SentinelLeaderLock("sentinel_leader_oracle", lease_ttl=30.0, heartbeat_interval=10.0)
+ORACLE_LEADER = SentinelLeaderLock("sentinel_leader_oracle", lease_ttl=90.0, heartbeat_interval=30.0)
 atexit.register(ORACLE_LEADER.release)
 
 
