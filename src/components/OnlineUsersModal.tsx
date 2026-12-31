@@ -17,7 +17,7 @@ interface OnlineUsersModalProps {
 }
 
 export const OnlineUsersModal: React.FC<OnlineUsersModalProps> = ({ isOpen, onClose }) => {
-  const { onlineUsers, user: currentUser } = useAuth()
+  const { onlineUsers, recentUsers, user: currentUser } = useAuth()
   const modalRef = useRef<HTMLDivElement>(null)
 
   // Fechar ao clicar fora ou pressionar ESC
@@ -52,6 +52,10 @@ export const OnlineUsersModal: React.FC<OnlineUsersModalProps> = ({ isOpen, onCl
         const diffHours = Math.floor(diffMin / 60)
         if (diffHours === 1) relative = 'Há 1 hora'
         else if (diffHours < 24) relative = `Há ${diffHours} horas`
+        else {
+          const diffDays = Math.floor(diffHours / 24)
+          relative = diffDays === 1 ? 'Há 1 dia' : `Há ${diffDays} dias`
+        }
       }
 
       const formatted = d.toLocaleTimeString('pt-BR', {
@@ -222,13 +226,72 @@ export const OnlineUsersModal: React.FC<OnlineUsersModalProps> = ({ isOpen, onCl
               )
             })
           )}
+          {/* Últimos Acessos (offline recentes) */}
+          {recentUsers.length > 0 && (
+            <div className="pt-4 mt-2 border-t border-slate-800/80 space-y-2.5">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Últimos Acessos
+                </span>
+                <span className="text-[10px] font-semibold text-slate-500">
+                  {recentUsers.length} {recentUsers.length === 1 ? 'registro' : 'registros'}
+                </span>
+              </div>
+              {recentUsers.map((recUser) => {
+                const timeInfo = formatLoginTime(recUser.online_at || recUser.logged_at)
+                const initials = recUser.name
+                  ? recUser.name.split(' ').map(n => n[0]).slice(0, 2).join('').toUpperCase()
+                  : 'US'
+                return (
+                  <div
+                    key={`recent-${recUser.email || recUser.id}`}
+                    className="p-3 rounded-2xl border bg-slate-950/30 border-slate-800/60 flex items-center justify-between gap-3 opacity-90"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="relative shrink-0">
+                        <div className="w-9 h-9 rounded-xl flex items-center justify-center font-bold text-[11px] border bg-slate-800/80 border-slate-700/80 text-slate-300 overflow-hidden">
+                          {recUser.avatar_url ? (
+                            <img src={recUser.avatar_url} alt={recUser.name} className="w-full h-full object-cover" />
+                          ) : (
+                            initials
+                          )}
+                        </div>
+                        <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full bg-slate-500 border-2 border-slate-900" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-xs font-semibold text-slate-200 truncate">{recUser.name}</span>
+                          <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.2 rounded bg-slate-800/80 text-slate-400 border border-slate-700/60">
+                            {recUser.cargo || recUser.role}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[10px] text-slate-500 truncate mt-0.5">
+                          <Mail size={10} className="shrink-0" />
+                          <span className="truncate font-mono">{recUser.email}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="flex items-center justify-end gap-1 text-[10px] font-semibold text-slate-300">
+                        <Clock size={11} className="shrink-0 text-slate-500" />
+                        <span>{typeof timeInfo === 'string' ? timeInfo : timeInfo.full}</span>
+                      </div>
+                      <div className="text-[10px] text-slate-500 mt-0.5">
+                        {typeof timeInfo === 'object' && timeInfo.relative ? timeInfo.relative : ''}
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
         </div>
 
         {/* Rodapé com Atualização em Tempo Real */}
         <div className="p-3.5 sm:p-4 border-t border-slate-800/80 bg-slate-950/80 flex items-center justify-between text-[11px] text-slate-400">
           <div className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            <span>Sincronização em tempo real via Supabase Presence</span>
+            <span>Sincronização em tempo real via Cloudflare D1</span>
           </div>
 
           <button

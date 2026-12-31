@@ -237,6 +237,7 @@ interface AuthContextType {
   user: AppUserProfile | null
   loading: boolean
   onlineUsers: OnlineUser[]
+  recentUsers: OnlineUser[]
   login: (email: string, password: string) => Promise<{ error?: string }>
   logout: () => Promise<void>
   hasPermission: (pageId: string, subpageId?: string) => boolean
@@ -283,6 +284,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<AppUserProfile | null>(null)
   const [loading, setLoading] = useState(true)
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([])
+  const [recentUsers, setRecentUsers] = useState<OnlineUser[]>([])
 
   // Helper para persistência dedicada e imediata do avatar por e-mail no navegador
   const getStoredAvatar = (email?: string): string => {
@@ -797,88 +799,129 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [])
 
-  // 7. Supabase Realtime Presence - Rastreamento de Usuários Online e Horário de Login
+  // 7. Presença Online & Últimos Acessos via Cloudflare D1 (substitui Supabase Presence suspenso)
   useEffect(() => {
     if (!user) {
       setOnlineUsers([])
+      setRecentUsers([])
       return
     }
 
-    // Identificar ou registrar momento do login atual
+    const cleanEmail = user.email.trim().toLowerCase()
+    const presenceKey = `_presence_${cleanEmail}`
+    const ONLINE_WINDOW_MS = 3 * 60 * 1000 // 3 minutos sem heartbeat = offline (vai para Últimos Acessos)
+
     let loginTime = sessionStorage.getItem(`login_time_${user.email}`)
     if (!loginTime) {
       loginTime = new Date().toISOString()
       sessionStorage.setItem(`login_time_${user.email}`, loginTime)
     }
 
-    const presenceChannel = supabase.channel('online_users_presence', {
-      config: {
-        presence: {
-          key: user.email.toLowerCase()
-        }
-      }
-    })
+    let cancelled = false
 
-    const syncPresence = () => {
-      const state = presenceChannel.presenceState()
-      const list: OnlineUser[] = []
-
-      Object.keys(state).forEach((key) => {
-        const presences = state[key] as any[]
-        if (presences && presences.length > 0) {
-          const latest = presences[presences.length - 1]
-          const colabInfo = (initialColaboradores as any[]).find(c =>
-            (c.login && (latest.email || key).toLowerCase().includes(c.login.toLowerCase())) ||
-            (c.contratado && latest.name && c.contratado.toLowerCase() === latest.name.toLowerCase())
-          )
-          list.push({
-            id: latest.id || key,
-            name: latest.name || key.split('@')[0],
-            email: latest.email || key,
-            role: latest.role || 'colaborador',
-            cargo: latest.cargo || colabInfo?.cargo || latest.role || 'colaborador',
-            avatar_url: latest.avatar_url || getStoredAvatar(latest.email || key) || undefined,
-            logged_at: latest.logged_at || latest.online_at || new Date().toISOString(),
-            online_at: latest.online_at || new Date().toISOString()
-          })
-        }
-      })
-
-      // Filtrar e-mails legados/descontinuados ou duplicados (ex: e-mail antigo magazineluiza de Osvaldo)
-      const sanitized = list.filter(u => (u.email || '').toLowerCase() !== 'osvaldo.sobrinho@magazineluiza.com.br')
-
-      // Ordenar por horário de login (mais recentes primeiro)
-      sanitized.sort((a, b) => new Date(b.logged_at).getTime() - new Date(a.logged_at).getTime())
-      setOnlineUsers(sanitized)
+    const safeAvatarUrl = (raw?: string | null) => {
+      if (!raw) return undefined
+      return raw.startsWith('http://') || raw.startsWith('https://') ? raw : undefined
     }
 
-    presenceChannel
-      .on('presence', { event: 'sync' }, () => {
-        syncPresence()
-      })
-      .on('presence', { event: 'join' }, () => {
-        syncPresence()
-      })
-      .on('presence', { event: 'leave' }, () => {
-        syncPresence()
-      })
-      .subscribe(async (status) => {
-        if (status === 'SUBSCRIBED') {
-          await presenceChannel.track({
+    const sendHeartbeat = async () => {
+      const nowIso = new Date().toISOString()
+      const payload: OnlineUser = {
+        id: user.id,
+        name: user.name,
+        email: cleanEmail,
+        role: user.role,
+        cargo: user.cargo || user.role,
+        avatar_url: safeAvatarUrl(user.avatar_url || getStoredAvatar(user.email)),
+        logged_at: loginTime!,
+        online_at: nowIso,
+      }
+      try {
+        await supabase.from('performance_metrics').upsert(
+          {
+            cell_key: presenceKey,
+            value: JSON.stringify(payload),
+            updated_at: nowIso,
+          },
+          { onConflict: 'cell_key' }
+        )
+      } catch {}
+    }
+
+    const fetchPresenceList = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('performance_metrics')
+          .select('cell_key,value,updated_at')
+          .like('cell_key', '_presence_%')
+
+        if (cancelled || error || !Array.isArray(data)) return
+
+        const nowMs = Date.now()
+        const active: OnlineUser[] = []
+        const recent: OnlineUser[] = []
+
+        for (const row of data) {
+          if (!row?.value) continue
+          try {
+            const p = typeof row.value === 'string' ? JSON.parse(row.value) : row.value
+            const em = String(p?.email || '').trim().toLowerCase()
+            if (!em || em === 'osvaldo.sobrinho@magazineluiza.com.br') continue
+            const colabInfo = (initialColaboradores as any[]).find(c =>
+              (c.login && em.includes(c.login.toLowerCase())) ||
+              (c.contratado && p.name && c.contratado.toLowerCase() === String(p.name).toLowerCase())
+            )
+            const entry: OnlineUser = {
+              id: p.id || em,
+              name: p.name || em.split('@')[0],
+              email: em,
+              role: p.role || 'colaborador',
+              cargo: p.cargo || colabInfo?.cargo || p.role || 'colaborador',
+              avatar_url: p.avatar_url || getStoredAvatar(em) || undefined,
+              logged_at: p.logged_at || p.online_at || row.updated_at || new Date().toISOString(),
+              online_at: p.online_at || row.updated_at || new Date().toISOString(),
+            }
+            const lastSeenMs = new Date(entry.online_at).getTime()
+            if (em === cleanEmail || (!Number.isNaN(lastSeenMs) && nowMs - lastSeenMs <= ONLINE_WINDOW_MS)) {
+              active.push(entry)
+            } else {
+              recent.push(entry)
+            }
+          } catch {}
+        }
+
+        // Garante o próprio usuário na lista de ativos
+        if (!active.some(u => u.email === cleanEmail)) {
+          active.unshift({
             id: user.id,
             name: user.name,
-            email: user.email.toLowerCase(),
+            email: cleanEmail,
             role: user.role,
             cargo: user.cargo || user.role,
             avatar_url: user.avatar_url || getStoredAvatar(user.email) || undefined,
-            logged_at: loginTime,
-            online_at: new Date().toISOString()
+            logged_at: loginTime!,
+            online_at: new Date().toISOString(),
           })
         }
-      })
+
+        active.sort((a, b) => new Date(b.online_at).getTime() - new Date(a.online_at).getTime())
+        recent.sort((a, b) => new Date(b.online_at).getTime() - new Date(a.online_at).getTime())
+
+        if (!cancelled) {
+          setOnlineUsers(active)
+          setRecentUsers(recent.slice(0, 30))
+        }
+      } catch {}
+    }
+
+    sendHeartbeat().then(() => fetchPresenceList())
+    const heartbeatTimer = window.setInterval(sendHeartbeat, 45_000)
+    const pollTimer = window.setInterval(fetchPresenceList, 20_000)
 
     return () => {
-      supabase.removeChannel(presenceChannel)
+      cancelled = true
+      window.clearInterval(heartbeatTimer)
+      window.clearInterval(pollTimer)
     }
   }, [user?.email, user?.name, user?.role, user?.cargo, user?.id, user?.avatar_url])
 
@@ -1230,7 +1273,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, onlineUsers, login, logout, hasPermission, refreshProfile, updateProfile }}>
+    <AuthContext.Provider value={{ user, loading, onlineUsers, recentUsers, login, logout, hasPermission, refreshProfile, updateProfile }}>
       {children}
     </AuthContext.Provider>
   )
