@@ -45,18 +45,49 @@ TABLES = [
 
 def d1_upsert(api_url: str, table: str, rows: list, chunk_size: int = 200):
     total = len(rows)
+    if table == "performance_metrics":
+        chunk_size = 40
     for i in range(0, total, chunk_size):
         chunk = rows[i : i + chunk_size]
         r = requests.post(
             api_url,
             json={"op": "upsert", "table": table, "values": chunk},
             headers={"Content-Type": "application/json"},
-            timeout=60,
+            timeout=90,
             verify=False,
         )
         if r.status_code != 200:
             raise RuntimeError(f"Erro D1 ({table}, HTTP {r.status_code}): {r.text[:300]}")
         print(f"  [{table}] {min(i + chunk_size, total)}/{total} enviados", flush=True)
+
+
+def preserve_existing_passwords(api_url: str, rows: list) -> list:
+    """Preserva password_hash já gravados no D1 para não perder acesso de admins/usuários existentes."""
+    try:
+        r = requests.post(
+            api_url,
+            json={"op": "select", "table": "app_users", "select": "email,password_hash"},
+            headers={"Content-Type": "application/json"},
+            timeout=20,
+            verify=False,
+        )
+        existing = {}
+        if r.status_code == 200:
+            for row in (r.json() or {}).get("data") or []:
+                em = str(row.get("email") or "").strip().lower()
+                if em and row.get("password_hash"):
+                    existing[em] = row["password_hash"]
+    except Exception:
+        existing = {}
+
+    out = []
+    for row in rows:
+        item = dict(row)
+        em = str(item.get("email") or "").strip().lower()
+        if not item.get("password_hash") and em in existing:
+            item["password_hash"] = existing[em]
+        out.append(item)
+    return out
 
 
 def seed_admin(api_url: str, email: str, name: str, password: str):
@@ -83,11 +114,43 @@ def main():
     parser = argparse.ArgumentParser(description="Migra tabelas JSON para Cloudflare D1")
     parser.add_argument("--api", default=DEFAULT_D1_API, help="URL do endpoint /api/db/rest")
     parser.add_argument("--dir", help="Pasta com arquivos <table>.json exportados do Supabase")
+    parser.add_argument("--bundle", help="Arquivo único JSON contendo todas as tabelas (exportação única do Supabase)")
     parser.add_argument("--seed-admin", nargs=3, metavar=("EMAIL", "NOME", "SENHA"), help="Cria/atualiza admin direto no D1")
     args = parser.parse_args()
 
     if args.seed_admin:
         seed_admin(args.api, args.seed_admin[0], args.seed_admin[1], args.seed_admin[2])
+        return
+
+    if args.bundle:
+        bf = Path(args.bundle)
+        if not bf.exists():
+            print(f"[ERRO] Arquivo não encontrado: {bf}", flush=True)
+            sys.exit(1)
+        raw = json.loads(bf.read_text(encoding="utf-8"))
+        # Suporta [{"bundle": {...}}], [{"json_build_object": {...}}] ou {...} direto
+        bundle = raw
+        if isinstance(raw, list) and len(raw) == 1 and isinstance(raw[0], dict):
+            first = raw[0]
+            if "bundle" in first and isinstance(first["bundle"], dict):
+                bundle = first["bundle"]
+            elif "json_build_object" in first and isinstance(first["json_build_object"], dict):
+                bundle = first["json_build_object"]
+            else:
+                bundle = first
+        if not isinstance(bundle, dict):
+            print("[ERRO] Formato inválido de bundle JSON.", flush=True)
+            sys.exit(1)
+        for table in TABLES:
+            rows = bundle.get(table) or []
+            if not rows:
+                print(f"  [{table}] vazio, pulando.", flush=True)
+                continue
+            if table == "app_users":
+                rows = preserve_existing_passwords(args.api, rows)
+            print(f"[{table}] migrando {len(rows)} registros...", flush=True)
+            d1_upsert(args.api, table, rows)
+        print("\n[OK] Migração completa (bundle único) para Cloudflare D1 concluída!", flush=True)
         return
 
     if not args.dir:
@@ -114,6 +177,8 @@ def main():
         if not rows:
             print(f"  [{table}] vazio, pulando.", flush=True)
             continue
+        if table == "app_users":
+            rows = preserve_existing_passwords(args.api, rows)
         print(f"[{table}] migrando {len(rows)} registros...", flush=True)
         d1_upsert(args.api, table, rows)
 
